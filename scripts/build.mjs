@@ -1,0 +1,219 @@
+#!/usr/bin/env node
+/**
+ * Builds the unpacked extension into `dist/`.
+ *
+ *   npm run build          production bundle (real Kokoro engine)
+ *   npm run build:fake     same bundle with the deterministic fake engine (FAKE_ENGINE=1)
+ *   npm run watch          rebuild on change
+ *
+ * `__FAKE_ENGINE__` is a compile-time boolean; the engine worker picks FakeEngine or KokoroEngine
+ * from it and the unused branch is eliminated.
+ */
+
+import * as esbuild from 'esbuild';
+import { copyFile, cp, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const DIST = join(ROOT, 'dist');
+const STATIC = join(ROOT, 'static');
+
+const WATCH = process.argv.includes('--watch');
+const FAKE_ENGINE = process.env.FAKE_ENGINE === '1' || process.env.FAKE_ENGINE === 'true';
+
+/**
+ * ONNX Runtime files loaded by @huggingface/transformers 3.8.1 at runtime. Its bundled `ort` build
+ * requests exactly these two names, by URL derived from `env.backends.onnx.wasm.wasmPaths`:
+ *   - the `.mjs` Emscripten factory (also bootstraps pthread workers),
+ *   - the `.wasm` binary (JSEP build = WASM + WebGPU).
+ * They are copied from the same package as the JS so version skew is impossible.
+ */
+const ORT_DIR = join(ROOT, 'node_modules', '@huggingface', 'transformers', 'dist');
+const ORT_FILES = ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm'];
+
+const SHARED = {
+  bundle: true,
+  target: 'chrome124',
+  platform: 'browser',
+  define: { __FAKE_ENGINE__: FAKE_ENGINE ? 'true' : 'false' },
+  logLevel: 'warning',
+  // Keep license comments (Apache-2.0 attribution) in the bundled output.
+  legalComments: 'eof',
+};
+
+const BUILDS = [
+  {
+    entry: 'src/background/index.ts',
+    outfile: 'background.js',
+    format: 'esm',
+  },
+  {
+    entry: 'src/content/index.ts',
+    outfile: 'content.js',
+    format: 'iife',
+  },
+  {
+    entry: 'src/offscreen/index.ts',
+    outfile: 'offscreen.js',
+    format: 'esm',
+  },
+  {
+    entry: 'src/engine/worker.ts',
+    outfile: 'engine-worker.js',
+    format: 'esm',
+  },
+  {
+    entry: 'src/options/index.ts',
+    outfile: 'options.js',
+    format: 'esm',
+  },
+  {
+    entry: 'src/popup/index.ts',
+    outfile: 'popup.js',
+    format: 'esm',
+  },
+];
+
+const EXPECTED_PERMISSIONS = ['activeTab', 'scripting', 'offscreen', 'storage', 'unlimitedStorage'];
+
+async function checkManifest() {
+  const path = join(STATIC, 'manifest.json');
+  const manifest = JSON.parse(await readFile(path, 'utf8'));
+
+  if (manifest.manifest_version !== 3) throw new Error('manifest.json must be Manifest V3');
+  if (manifest.background?.type !== 'module') {
+    throw new Error('manifest.json background.service_worker must have "type": "module"');
+  }
+  if (manifest.minimum_chrome_version !== '124') {
+    throw new Error('manifest.json minimum_chrome_version must be "124"');
+  }
+  if ('host_permissions' in manifest) {
+    throw new Error('manifest.json must not declare host_permissions');
+  }
+  if ('default_popup' in (manifest.action ?? {})) {
+    throw new Error('manifest.json action must not declare default_popup (set dynamically)');
+  }
+  const permissions = [...(manifest.permissions ?? [])].sort();
+  const expected = [...EXPECTED_PERMISSIONS].sort();
+  if (JSON.stringify(permissions) !== JSON.stringify(expected)) {
+    throw new Error(
+      `manifest.json permissions must be exactly ${EXPECTED_PERMISSIONS.join(', ')} (got ${permissions.join(', ') || 'none'})`,
+    );
+  }
+  if (!manifest.commands?.['toggle-reading']) {
+    throw new Error('manifest.json must declare the toggle-reading command');
+  }
+  for (const icon of Object.values(manifest.icons ?? {})) {
+    if (!existsSync(join(STATIC, icon))) {
+      throw new Error(`Missing icon ${icon} — run npm run icons`);
+    }
+  }
+  for (const page of ['offscreen.html', 'popup.html', 'options.html']) {
+    if (!existsSync(join(STATIC, page))) throw new Error(`Missing static page ${page}`);
+  }
+}
+
+async function copyStatic() {
+  await cp(STATIC, DIST, { recursive: true });
+}
+
+async function copyOrt() {
+  const target = join(DIST, 'ort');
+  await mkdir(target, { recursive: true });
+  for (const file of ORT_FILES) {
+    const source = join(ORT_DIR, file);
+    if (!existsSync(source)) {
+      throw new Error(
+        `Missing ONNX Runtime asset ${file} in @huggingface/transformers. ` +
+          'Run npm install, or update ORT_FILES in scripts/build.mjs if the package changed.',
+      );
+    }
+    await copyFile(source, join(target, file));
+  }
+}
+
+/** Serializes asset copies so concurrent watch rebuilds cannot race on the same files. */
+let copyQueue = Promise.resolve();
+function scheduleCopy() {
+  copyQueue = copyQueue.then(async () => {
+    await copyStatic();
+    await copyOrt();
+  });
+  return copyQueue;
+}
+
+/** In watch mode, refreshes static assets after each successful rebuild. */
+function copyAssetsPlugin() {
+  return {
+    name: 'copy-assets',
+    setup(build) {
+      build.onEnd((result) => {
+        if (!WATCH) return;
+        if (result.errors.length > 0) return;
+        void scheduleCopy();
+      });
+    },
+  };
+}
+
+function buildOptions(entry, outfile, format) {
+  return {
+    ...SHARED,
+    entryPoints: [join(ROOT, entry)],
+    outfile: join(DIST, outfile),
+    format,
+    // ESM pages and the module worker must not be split into chunks: Chrome loads one file per
+    // manifest entry, and the worker URL is fixed.
+    splitting: false,
+    sourcemap: WATCH ? 'inline' : false,
+    plugins: [copyAssetsPlugin()],
+  };
+}
+
+async function summarize() {
+  const files = ['manifest.json', 'background.js', 'content.js', 'offscreen.html', 'offscreen.js', 'engine-worker.js', 'popup.html', 'options.html'];
+  for (const file of files) {
+    try {
+      const info = await stat(join(DIST, file));
+      console.log(`  dist/${file.padEnd(18)} ${(info.size / 1024).toFixed(1)} kB`);
+    } catch {
+      throw new Error(`Build did not produce dist/${file}`);
+    }
+  }
+  const ort = await stat(join(DIST, 'ort', ORT_FILES[1]));
+  console.log(`  dist/ort/${ORT_FILES[1].padEnd(14)} ${(ort.size / 1024 / 1024).toFixed(1)} MB`);
+}
+
+async function main() {
+  const mode = FAKE_ENGINE ? 'FAKE engine' : 'Kokoro engine';
+  console.log(`${WATCH ? 'Watching' : 'Building'} Kokoro Read Aloud (${mode})${WATCH ? '' : ` → ${DIST}`}`);
+
+  await checkManifest();
+  await rm(DIST, { recursive: true, force: true });
+  await mkdir(DIST, { recursive: true });
+
+  if (WATCH) {
+    const contexts = await Promise.all(
+      BUILDS.map(({ entry, outfile, format }) => esbuild.context(buildOptions(entry, outfile, format))),
+    );
+    await Promise.all(contexts.map((context) => context.watch()));
+    // Initial asset copy; the plugin repeats it after each successful rebuild.
+    await scheduleCopy();
+    console.log('Watching for changes…');
+    return;
+  }
+
+  await Promise.all(
+    BUILDS.map(({ entry, outfile, format }) => esbuild.build(buildOptions(entry, outfile, format))),
+  );
+  await copyStatic();
+  await copyOrt();
+  await summarize();
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});

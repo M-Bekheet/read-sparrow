@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kokoro Read Aloud — Options</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="options">
+    <main class="page">
+      <h1>Kokoro Read Aloud</h1>
+      <p class="lede">
+        Local neural text-to-speech for English and Spanish. Page text never leaves this device; the
+        only download is the voice model.
+      </p>
+
+      <section class="panel" aria-labelledby="status-heading">
+        <h2 id="status-heading">Status</h2>
+        <dl class="status-list">
+          <div>
+            <dt>Voices</dt>
+            <dd id="voices">Loading…</dd>
+          </div>
+          <div>
+            <dt>Speed</dt>
+            <dd id="speed">Loading…</dd>
+          </div>
+          <div>
+            <dt>Engine</dt>
+            <dd id="engine">Loading…</dd>
+          </div>
+          <div>
+            <dt>Model</dt>
+            <dd id="model">Loading…</dd>
+          </div>
+        </dl>
+      </section>
+
+      <p class="hint">
+        Settings UI (model variant, download status, auto-scroll, reset preferences) arrives in a
+        later milestone.
+      </p>
+    </main>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

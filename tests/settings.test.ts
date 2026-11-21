@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_LOCAL_SETTINGS,
+  DEFAULT_SYNC_SETTINGS,
+  MAX_SPEED,
+  MIN_SPEED,
+  clampSpeed,
+  isEnginePreference,
+  isLangOverride,
+  normalizeLocalSettings,
+  normalizeSyncSettings,
+  resolveLang,
+  resolveVoice,
+} from '../src/shared/settings';
+
+describe('settings defaults', () => {
+  it('matches the storage contract', () => {
+    expect(DEFAULT_SYNC_SETTINGS).toEqual({
+      voiceByLang: { en: 'af_heart', es: 'ef_dora' },
+      speed: 1,
+      langOverride: 'auto',
+      autoScroll: true,
+    });
+    expect(DEFAULT_LOCAL_SETTINGS).toEqual({
+      engine: 'webgpu',
+      modelDownloaded: false,
+      playerPosition: null,
+    });
+  });
+
+  it('returns defaults for empty or garbage input', () => {
+    expect(normalizeSyncSettings(undefined)).toEqual(DEFAULT_SYNC_SETTINGS);
+    expect(normalizeSyncSettings(null)).toEqual(DEFAULT_SYNC_SETTINGS);
+    expect(normalizeSyncSettings('nope')).toEqual(DEFAULT_SYNC_SETTINGS);
+    expect(normalizeSyncSettings({})).toEqual(DEFAULT_SYNC_SETTINGS);
+  });
+
+  it('merges partial sync settings and repairs invalid fields', () => {
+    const normalized = normalizeSyncSettings({
+      voiceByLang: { en: 'ef_dora', es: 'nope' },
+      speed: 9,
+      langOverride: 'fr',
+      autoScroll: 'yes',
+    });
+    expect(normalized).toEqual({
+      voiceByLang: { en: 'af_heart', es: 'ef_dora' },
+      speed: MAX_SPEED,
+      langOverride: 'auto',
+      autoScroll: true,
+    });
+
+    expect(normalizeSyncSettings({ voiceByLang: { en: 'bf_emma', es: 'em_santa' } }).voiceByLang).toEqual({
+      en: 'bf_emma',
+      es: 'ef_dora',
+    });
+  });
+
+  it('clamps speed to the 0.5–2.0 range in 0.1 steps', () => {
+    expect(clampSpeed(1)).toBe(1);
+    expect(clampSpeed(0.1)).toBe(MIN_SPEED);
+    expect(clampSpeed(3)).toBe(MAX_SPEED);
+    expect(clampSpeed(1.04)).toBe(1);
+    expect(clampSpeed(0.86)).toBe(0.9);
+    expect(clampSpeed(Number.NaN)).toBe(1);
+    expect(clampSpeed(Number.POSITIVE_INFINITY)).toBe(1);
+  });
+
+  it('normalizes local settings and player position', () => {
+    expect(normalizeLocalSettings({ engine: 'wasm', modelDownloaded: true })).toEqual({
+      engine: 'wasm',
+      modelDownloaded: true,
+      playerPosition: null,
+    });
+    expect(normalizeLocalSettings({ engine: 'cpu' }).engine).toBe('webgpu');
+    expect(normalizeLocalSettings({ playerPosition: { x: 12, y: 8 } }).playerPosition).toEqual({ x: 12, y: 8 });
+    expect(normalizeLocalSettings({ playerPosition: { x: 'left', y: 8 } }).playerPosition).toBeNull();
+    expect(normalizeLocalSettings({ playerPosition: { x: Number.NaN, y: 0 } }).playerPosition).toBeNull();
+  });
+
+  it('narrows overrides and engine preferences', () => {
+    expect(isLangOverride('auto')).toBe(true);
+    expect(isLangOverride('es')).toBe(true);
+    expect(isLangOverride('fr')).toBe(false);
+    expect(isEnginePreference('webgpu')).toBe(true);
+    expect(isEnginePreference('wasm')).toBe(true);
+    expect(isEnginePreference('gpu')).toBe(false);
+  });
+});
+
+describe('setting resolution', () => {
+  it('resolves the language override', () => {
+    expect(resolveLang('auto', 'es')).toBe('es');
+    expect(resolveLang('auto', 'en')).toBe('en');
+    expect(resolveLang('en', 'es')).toBe('en');
+    expect(resolveLang('es', 'en')).toBe('es');
+  });
+
+  it('resolves a voice per language, falling back to the default', () => {
+    const settings = { ...DEFAULT_SYNC_SETTINGS, voiceByLang: { en: 'bf_emma', es: 'bogus' } };
+    expect(resolveVoice(settings, 'en')).toBe('bf_emma');
+    expect(resolveVoice(settings, 'es')).toBe('ef_dora');
+  });
+});

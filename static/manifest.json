@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Kokoro Read Aloud",
+  "version": "0.1.0",
+  "description": "Read web pages aloud with local neural voices in English and Spanish.",
+  "minimum_chrome_version": "124",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["activeTab", "scripting", "offscreen", "storage", "unlimitedStorage"],
+  "action": {
+    "default_title": "Kokoro Read Aloud",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "commands": {
+    "toggle-reading": {
+      "suggested_key": {
+        "default": "Alt+Shift+R"
+      },
+      "description": "Start or pause reading"
+    }
+  },
+  "options_page": "options.html",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}
