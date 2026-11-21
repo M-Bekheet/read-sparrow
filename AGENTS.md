@@ -1,0 +1,84 @@
+# Kokoro Read Aloud — engineering contract
+
+Product spec: `docs/PRD.md` (read the sections relevant to your task). This file records the
+load-bearing technical decisions. Do not change them without being told to.
+
+## Stack
+
+- TypeScript (strict), no framework for UI (plain DOM + Shadow DOM). Node >= 20.
+- Build: `esbuild` via `scripts/build.mjs` → `dist/` (the unpacked extension). `npm run build`.
+- Tests: `vitest` (+ `happy-dom` for DOM tests). `npm test`. Typecheck: `npm run typecheck`.
+  Lint: `npm run lint` (eslint flat config, typescript-eslint).
+- e2e: Playwright with the unpacked extension (`npm run e2e`), using the fake engine (below).
+
+## Contexts (one owner each)
+
+| Context | Entry | Owns | Must not |
+| --- | --- | --- | --- |
+| Service worker | `src/background/index.ts` | action click, `chrome.commands`, inject content script (`activeTab`+`scripting`), create offscreen doc, relay messages, badge | hold state in memory that matters after being killed (use `chrome.storage.session`) |
+| Content script | `src/content/index.ts` (IIFE bundle) | extraction, segment map (sentence → DOM Range), highlight (CSS Custom Highlight API), auto-scroll, dblclick seek, player UI (closed Shadow DOM) | touch audio or the model; mutate page DOM except one host element for the player |
+| Offscreen document | `src/offscreen/index.ts` + `offscreen.html` | THE playback state machine, job queue, look-ahead (2 sentences), Web Audio playback, position clock | read any page DOM |
+| TTS worker | `src/engine/worker.ts` (module Worker spawned by offscreen) | load model, phonemize EN/ES, tokenize, synthesize, word timings | know about playback state |
+
+Shared code lives in `src/shared/` (message types, language/voice data, settings, ids). Pure logic
+(text pipeline, G2P, timing, state machine) lives in plain modules with unit tests, separate from
+the chrome-API glue.
+
+## Messaging
+
+- All messages are typed discriminated unions in `src/shared/messages.ts`.
+- Content ↔ offscreen go through the service worker via `chrome.runtime` messages (or a long-lived
+  `chrome.runtime.connect` port per tab, preferred: port disconnect = tab gone → stop session).
+- Every playback-related message carries `sessionId` and `generationId`. Any seek, paragraph jump,
+  voice/speed/language change increments `generationId`; the controller stops & disconnects all
+  scheduled `AudioBufferSourceNode`s, clears the queue, sends `cancel` to the engine, and requests
+  from the new position. Anything arriving with a stale id is dropped. New session ⇒ new sessionId.
+- Page text goes only content → offscreen → worker. Never logged, never sent anywhere else.
+
+## Model / engine decisions
+
+- Do NOT use the `KokoroTTS` class from kokoro-js (it rejects non-English voices). Use
+  `@huggingface/transformers` directly: `StyleTextToSpeech2Model.from_pretrained` +
+  `AutoTokenizer.from_pretrained` on `onnx-community/Kokoro-82M-v1.0-ONNX-timestamped`, pinned
+  revision `dd4401a9add81ac692d20e240d22ec9dda82cc29`. Model inputs: `input_ids`, `style`
+  (Float32 [1,256] = voice.bin slice at offset `256 * min(max(numTokens-2,0),509)`), `speed`
+  (Float32 [1]). Outputs: `waveform` (24 kHz mono float32) and `durations` (frames per input token,
+  40 frames/s, already scaled by speed; index 0 is the start pad token).
+- Voices: `https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/<id>.bin`
+  (Float32 array, 510×256), cached with the Cache API.
+- Device/dtype: WebGPU → `fp32`; no WebGPU or GPU failure → WASM `q8` (`model_quantized.onnx`).
+- ONNX Runtime WASM files are bundled into `dist/ort/` and `env.backends.onnx.wasm.wasmPaths` points
+  at the extension URL (passed into the worker). `env.allowLocalModels = false`. Nothing remote
+  is ever loaded as code (MV3). CSP `extension_pages`: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`.
+- English phonemization: port kokoro-js's normalize+phonemize pipeline (en-us for `a*` voices, en
+  for `b*` voices) using the `phonemizer` package (English-only build, Apache-2.0).
+- Spanish phonemization: the `phonemizer` package has NO Spanish. We ship our own rule-based
+  Spanish G2P in `src/engine/g2p-es.ts` (no GPL code) that emits eSpeak-NG `es` style IPA using
+  only symbols in the Kokoro tokenizer vocab.
+- Word timings: phonemize word by word, keep a map token-index → word-index, sum `durations` per
+  word. Validate (monotonic, non-zero, total ≈ waveform length ±10%); if invalid, return no word
+  timings and the UI uses estimated mode (character-proportional, underline-only styling).
+- Engine interface (`src/engine/types.ts`): `load(opts)`, `synthesize({text, lang, voice, speed})
+  → {audio: Float32Array, sampleRate, words?: {start,end,charStart,charEnd}[]}`, `cancel()`.
+  A **fake engine** (`src/engine/fake.ts`, tone/silence with deterministic timings) is selectable
+  via build flag `FAKE_ENGINE=1` for e2e tests.
+
+## Languages and voices
+
+Language support is data in `src/shared/languages.ts` (locale, splitter locale, phonemizer, curated
+voices, default voice, hidden voices). Only `en` and `es`. Curated list and defaults: see PRD
+"Languages and voices" table. `em_santa` hidden.
+
+## Storage
+
+- `chrome.storage.sync`: `{ voiceByLang: {en, es}, speed, langOverride: 'auto'|'en'|'es', autoScroll }`.
+- `chrome.storage.local`: `{ engine: 'webgpu'|'wasm', modelDownloaded, playerPosition }`.
+- Model binaries: Cache API (Transformers.js cache + voices cache).
+
+## Rules for implementers
+
+- Keep changes scoped to the task you were given. No unrelated refactors.
+- Do not `git add` / `git commit`. The orchestrator commits.
+- All gates must pass before you finish: `npm run typecheck && npm run lint && npm test && npm run build`.
+- Prefer small pure functions with unit tests over clever glue.
+- No telemetry, no analytics, no network calls except model/voice downloads from huggingface.co.
