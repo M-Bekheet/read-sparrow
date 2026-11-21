@@ -157,6 +157,25 @@ export interface SetLangOverrideMessage extends Scope {
   langOverride: LangOverride;
 }
 
+/**
+ * The page DOM no longer lets us build a highlight range for this sentence (EX-7 / AC-HL-6), so
+ * the controller should move on. Sent at most once per sentence by the content script.
+ */
+export interface SkipSentenceMessage extends Scope {
+  type: 'skipSentence';
+  sentenceId: string;
+}
+
+/** The user accepted the one-time model download in the player (first-run consent). */
+export interface ConsentDownloadMessage extends Scope {
+  type: 'consentDownload';
+}
+
+/** The user declined the one-time model download; the controller leaves the consent state. */
+export interface DeclineDownloadMessage extends Scope {
+  type: 'declineDownload';
+}
+
 export type ContentCommand =
   | StartSessionMessage
   | PlayMessage
@@ -168,7 +187,10 @@ export type ContentCommand =
   | PrevBlockMessage
   | SetVoiceMessage
   | SetSpeedMessage
-  | SetLangOverrideMessage;
+  | SetLangOverrideMessage
+  | SkipSentenceMessage
+  | ConsentDownloadMessage
+  | DeclineDownloadMessage;
 
 export type ContentCommandType = ContentCommand['type'];
 
@@ -190,6 +212,11 @@ export interface StateMessage extends Scope {
   type: 'state';
   state: PlaybackState;
   error?: PlaybackError;
+  /**
+   * Size of the model that would be downloaded, for the first-run consent prompt and progress
+   * labels ("Download voice model (92 MB, one time)?"). Optional: the UI degrades gracefully.
+   */
+  downloadSizeBytes?: number;
 }
 
 export interface PositionMessage extends Scope {
@@ -376,6 +403,11 @@ export function isContentCommand(value: unknown): value is ContentCommand {
         hasVariant(value, 'setLangOverride') &&
         (value.langOverride === 'auto' || value.langOverride === 'en' || value.langOverride === 'es')
       );
+    case 'skipSentence':
+      return hasVariant(value, 'skipSentence') && isString(value.sentenceId);
+    case 'consentDownload':
+    case 'declineDownload':
+      return hasVariant(value, value.type);
     default:
       return false;
   }
@@ -387,7 +419,8 @@ export function isOffscreenEvent(value: unknown): value is OffscreenEvent {
     case 'state':
       return (
         isPlaybackState(value.state) &&
-        (value.error === undefined || isPlaybackError(value.error))
+        (value.error === undefined || isPlaybackError(value.error)) &&
+        (value.downloadSizeBytes === undefined || isNumber(value.downloadSizeBytes))
       );
     case 'position':
       return (

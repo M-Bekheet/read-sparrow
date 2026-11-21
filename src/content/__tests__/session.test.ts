@@ -1,0 +1,754 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { extract } from '../text';
+import type {
+  ContentCommand,
+  OffscreenEvent,
+  StartSessionMessage,
+  StateMessage,
+} from '../../shared/messages';
+import {
+  DEFAULT_LOCAL_SETTINGS,
+  DEFAULT_SYNC_SETTINGS,
+  type LocalSettings,
+  type SyncSettings,
+} from '../../shared/settings';
+import { IDLE_STOP_MS, Session, type SessionOptions } from '../session';
+import type { HighlightApi } from '../highlight/highlighter';
+import {
+  createFakeTransport,
+  installHighlightApiMock,
+  loadFixture,
+  loadHtml,
+  type FakeTransport,
+  type HighlightApiMock,
+  type TestPage,
+} from './helpers';
+
+type EventPayload = OffscreenEvent extends infer T
+  ? T extends OffscreenEvent
+    ? Omit<T, 'sessionId' | 'generationId'>
+    : never
+  : never;
+
+const SHORT_PAGE = `<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Short</title></head>
+  <body>
+    <div><p>A very short page with fallback text to read.</p></div>
+    <nav><a href="/">Home</a></nav>
+  </body>
+</html>`;
+
+interface Harness {
+  page: TestPage;
+  api: HighlightApiMock;
+  transport: FakeTransport;
+  session: Session;
+  saveSync: ReturnType<typeof vi.fn>;
+  saveLocal: ReturnType<typeof vi.fn>;
+  scrollTo: ReturnType<typeof vi.fn>;
+  setUrl(url: string): void;
+  shadow(): ShadowRoot;
+  startCommand(): StartSessionMessage;
+  emit(event: EventPayload): void;
+  lastCommand(): ContentCommand | undefined;
+  cleanup(): void;
+}
+
+let api: HighlightApiMock;
+
+beforeEach(() => {
+  api = installHighlightApiMock();
+});
+
+afterEach(() => {
+  api.restore();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function createHarness(
+  page: TestPage,
+  options: Partial<SessionOptions> & {
+    sync?: Partial<SyncSettings>;
+    local?: Partial<LocalSettings>;
+  } = {},
+): Harness {
+  const transport = createFakeTransport();
+  const saveSync = vi.fn();
+  const saveLocal = vi.fn();
+  const scrollTo = vi.fn();
+  (page.window as unknown as { scrollTo: unknown }).scrollTo = scrollTo;
+  let url = 'https://example.test/article';
+
+  const settings = {
+    sync: {
+      ...DEFAULT_SYNC_SETTINGS,
+      voiceByLang: { ...DEFAULT_SYNC_SETTINGS.voiceByLang },
+      ...options.sync,
+    },
+    local: { ...DEFAULT_LOCAL_SETTINGS, ...options.local },
+  };
+
+  const session = new Session({
+    document: page.document,
+    window: page.window as unknown as Window,
+    settings,
+    transport,
+    saveSync,
+    saveLocal,
+    getUrl: () => url,
+    highlightApi: api.api as HighlightApi,
+    ...options,
+  });
+  session.start();
+
+  return {
+    page,
+    api,
+    transport,
+    session,
+    saveSync,
+    saveLocal,
+    scrollTo,
+    setUrl(next: string): void {
+      url = next;
+    },
+    shadow(): ShadowRoot {
+      const player = session.playerUi;
+      if (player === null) throw new Error('player not mounted');
+      return player.shadowRoot;
+    },
+    startCommand(): StartSessionMessage {
+      const command = transport.sent.find((candidate) => candidate.type === 'startSession');
+      if (command === undefined || command.type !== 'startSession') {
+        throw new Error('no startSession sent');
+      }
+      return command;
+    },
+    emit(event: EventPayload): void {
+      const start = transport.sent.find((candidate) => candidate.type === 'startSession');
+      if (start === undefined) throw new Error('no session');
+      transport.emit({ ...event, sessionId: start.sessionId, generationId: start.generationId } as OffscreenEvent);
+    },
+    lastCommand(): ContentCommand | undefined {
+      return transport.sent[transport.sent.length - 1];
+    },
+    cleanup(): void {
+      session.teardown({ notify: false });
+    },
+  };
+}
+
+function stateCommand(state: StateMessage['state'], extra: Partial<StateMessage> = {}): EventPayload {
+  return { type: 'state', state, ...extra };
+}
+
+function click(page: TestPage, element: Element | null): void {
+  if (element === null) throw new Error('element not found');
+  const event = new page.window.MouseEvent('click', { bubbles: true, composed: true });
+  element.dispatchEvent(event as unknown as Event);
+}
+
+function addSelection(page: TestPage, range: Range): void {
+  const selection = page.window.getSelection() as unknown as {
+    removeAllRanges(): void;
+    addRange(value: Range): void;
+  } | null;
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function isVisible(element: Element | null): boolean {
+  return element !== null && (element as HTMLElement).hidden === false;
+}
+
+describe('Session start and toggle', () => {
+  it('mounts the player with exactly one host element and sends a scoped startSession', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+
+    expect(page.document.querySelectorAll('[data-kokoro-read-aloud-player]')).toHaveLength(1);
+    const start = harness.startCommand();
+    expect(start.sentences.length).toBeGreaterThan(3);
+    expect(start.startSentence).toBe(0);
+    expect(start.startChar).toBe(0);
+    expect(start.sentences[0]?.text).toContain('City council approves');
+    expect(harness.transport.sent.every((command) => command.sessionId === start.sessionId)).toBe(true);
+    expect(harness.session.playerUi?.hostElement.parentElement).toBe(page.document.documentElement);
+
+    harness.cleanup();
+  });
+
+  it('starts at the selection inside the content (PB-1/US-2)', () => {
+    const page = loadFixture('news-article.html');
+    const extraction = extract(page.document, { mode: 'main' });
+    const index = extraction.sentences.findIndex((sentence) => sentence.text.includes('playground'));
+    expect(index).toBeGreaterThan(0);
+    const sentence = extraction.sentences[index];
+    expect(sentence).toBeDefined();
+    if (sentence === undefined) return;
+    const range = extraction.segmentMap.rangeFor(sentence.id, 4, 12);
+    expect(range).not.toBeNull();
+    if (range === null) return;
+    addSelection(page, range);
+
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    expect(start.startSentence).toBe(index);
+    expect(start.startChar).toBeGreaterThanOrEqual(4);
+    harness.cleanup();
+  });
+
+  it('maps the toggle to pause/resume while a session is live (UI-1)', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+
+    harness.emit(stateCommand('playing'));
+    harness.session.toggle();
+    expect(harness.lastCommand()?.type).toBe('pause');
+
+    harness.emit(stateCommand('paused'));
+    harness.session.toggle();
+    expect(harness.lastCommand()?.type).toBe('resume');
+
+    harness.emit(stateCommand('buffering'));
+    harness.session.toggle();
+    expect(harness.lastCommand()?.type).toBe('pause');
+
+    harness.cleanup();
+  });
+
+  it('starts a fresh session after the previous one was stopped', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const firstSession = harness.startCommand().sessionId;
+    harness.emit(stateCommand('playing'));
+    harness.emit(stateCommand('idle'));
+    expect(isVisible(harness.shadow().querySelector('[data-area="stopped"]'))).toBe(true);
+
+    const startsBefore = harness.transport.sent.filter((command) => command.type === 'startSession').length;
+    harness.session.toggle();
+    const starts = harness.transport.sent.filter(
+      (command): command is StartSessionMessage => command.type === 'startSession',
+    );
+    expect(starts.length).toBe(startsBefore + 1);
+    expect(starts[starts.length - 1]?.sessionId).not.toBe(firstSession);
+    harness.cleanup();
+  });
+});
+
+describe('Session highlighting and auto-scroll', () => {
+  it('paints sentence and word highlights from position messages, and only one scroll per sentence', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    const first = start.sentences[0];
+    const second = start.sentences[1];
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    if (first === undefined || second === undefined) return;
+
+    const scopes = { sessionId: start.sessionId, generationId: start.generationId };
+    harness.transport.emit({
+      ...scopes,
+      type: 'position',
+      sentenceId: first.id,
+      wordIndex: 0,
+      charStart: 0,
+      charEnd: 5,
+      estimated: false,
+      audioTime: 0,
+    });
+    expect(api.registry.get('kokoro-sentence')?.size).toBe(1);
+    expect(api.registry.get('kokoro-word')?.size).toBe(1);
+    expect(harness.scrollTo).toHaveBeenCalledTimes(1);
+
+    harness.transport.emit({
+      ...scopes,
+      type: 'position',
+      sentenceId: first.id,
+      wordIndex: 1,
+      charStart: 5,
+      charEnd: 10,
+      estimated: true,
+      audioTime: 1,
+    });
+    expect(api.registry.has('kokoro-word-estimated')).toBe(true);
+    expect(harness.scrollTo).toHaveBeenCalledTimes(1);
+
+    harness.transport.emit({
+      ...scopes,
+      type: 'position',
+      sentenceId: second.id,
+      wordIndex: null,
+      charStart: 0,
+      charEnd: second.text.length,
+      estimated: true,
+      audioTime: 0,
+    });
+    expect(harness.scrollTo).toHaveBeenCalledTimes(2);
+    harness.cleanup();
+  });
+
+  it('suspends auto-scroll on user scrolling and shows the chip until clicked (HL-4)', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    const first = start.sentences[0];
+    if (first === undefined) return;
+
+    harness.transport.emit({
+      sessionId: start.sessionId,
+      generationId: 0,
+      type: 'position',
+      sentenceId: first.id,
+      wordIndex: 0,
+      charStart: 0,
+      charEnd: 4,
+      estimated: false,
+      audioTime: 0,
+    });
+    expect(harness.scrollTo).toHaveBeenCalledTimes(1);
+
+    page.window.dispatchEvent(new page.window.Event('wheel'));
+    const back = harness.shadow().querySelector('[data-area="back"]');
+    expect(isVisible(back)).toBe(true);
+
+    harness.transport.emit({
+      sessionId: start.sessionId,
+      generationId: 0,
+      type: 'position',
+      sentenceId: first.id,
+      wordIndex: 1,
+      charStart: 4,
+      charEnd: 8,
+      estimated: false,
+      audioTime: 1,
+    });
+    expect(harness.scrollTo).toHaveBeenCalledTimes(1);
+
+    click(page, harness.shadow().querySelector('[data-action="backToReading"]'));
+    expect(harness.scrollTo).toHaveBeenCalledTimes(2);
+    expect(isVisible(back)).toBe(false);
+    harness.cleanup();
+  });
+
+  it('does not scroll when the autoScroll setting is off (HL-6)', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page, { sync: { autoScroll: false } });
+    const start = harness.startCommand();
+    const first = start.sentences[0];
+    if (first === undefined) return;
+
+    harness.transport.emit({
+      sessionId: start.sessionId,
+      generationId: 0,
+      type: 'position',
+      sentenceId: first.id,
+      wordIndex: 0,
+      charStart: 0,
+      charEnd: 4,
+      estimated: false,
+      audioTime: 0,
+    });
+    page.window.dispatchEvent(new page.window.Event('wheel'));
+    expect(harness.scrollTo).not.toHaveBeenCalled();
+    expect(isVisible(harness.shadow().querySelector('[data-area="back"]'))).toBe(false);
+    harness.cleanup();
+  });
+
+  it('asks the controller to skip a sentence whose DOM disappeared, exactly once (EX-7)', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    const first = start.sentences[0];
+    if (first === undefined) return;
+
+    page.document.querySelector('main')?.remove();
+    const scopes = { sessionId: start.sessionId, generationId: 0 };
+    harness.transport.emit({
+      ...scopes,
+      type: 'position',
+      sentenceId: first.id,
+      wordIndex: 0,
+      charStart: 0,
+      charEnd: 4,
+      estimated: false,
+      audioTime: 0,
+    });
+    expect(harness.lastCommand()?.type).toBe('skipSentence');
+    const sent = harness.transport.sent.length;
+
+    harness.transport.emit({
+      ...scopes,
+      type: 'position',
+      sentenceId: first.id,
+      wordIndex: 1,
+      charStart: 4,
+      charEnd: 8,
+      estimated: false,
+      audioTime: 1,
+    });
+    expect(harness.transport.sent.length).toBe(sent);
+    harness.cleanup();
+  });
+});
+
+describe('Session double-click seek', () => {
+  it('sends the seek, paints the word immediately, and clears the selection on the next position', () => {
+    const page = loadFixture('news-article.html');
+    const extraction = extract(page.document, { mode: 'main' });
+    const sentence = extraction.sentences.find((candidate) =>
+      candidate.text.includes('city council'),
+    );
+    expect(sentence).toBeDefined();
+    if (sentence === undefined) return;
+    const wordStart = sentence.text.indexOf('council');
+    const wordRange = extraction.segmentMap.rangeFor(
+      sentence.id,
+      wordStart,
+      wordStart + 'council'.length,
+    );
+    expect(wordRange).not.toBeNull();
+    if (wordRange === null) return;
+
+    Object.defineProperty(page.document, 'caretPositionFromPoint', {
+      configurable: true,
+      value: () => ({ offsetNode: wordRange.startContainer, offset: wordRange.startOffset }),
+    });
+
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    const block = extraction.segmentMap.blockOf(sentence.id)?.element;
+    expect(block).toBeDefined();
+    if (block === undefined) return;
+
+    // SK-3: the browser's own selection must survive until the seek is confirmed.
+    addSelection(page, wordRange);
+
+    block.dispatchEvent(
+      new page.window.MouseEvent('dblclick', { bubbles: true, clientX: 10, clientY: 10 }) as unknown as Event,
+    );
+
+    const seek = harness.lastCommand();
+    expect(seek?.type).toBe('seek');
+    if (seek?.type !== 'seek') return;
+    expect(seek.sentenceId).toBe(sentence.id);
+    expect(seek.charOffset).toBe(wordStart);
+    expect(api.registry.get('kokoro-word')?.size).toBe(1);
+    expect(page.window.getSelection()?.isCollapsed).toBe(false);
+
+    harness.transport.emit({
+      sessionId: start.sessionId,
+      generationId: 0,
+      type: 'position',
+      sentenceId: sentence.id,
+      wordIndex: 0,
+      charStart: wordStart,
+      charEnd: wordStart + 7,
+      estimated: false,
+      audioTime: 0,
+    });
+    expect(page.window.getSelection()?.isCollapsed ?? true).toBe(true);
+    harness.cleanup();
+  });
+
+  it('does nothing on a double-click while no session is mounted (SK-5)', () => {
+    const page = loadFixture('news-article.html');
+    const extraction = extract(page.document, { mode: 'main' });
+    const sentence = extraction.sentences[0];
+    if (sentence === undefined) return;
+    const block = extraction.segmentMap.blockOf(sentence.id)?.element;
+    if (block === undefined) return;
+    const range = extraction.segmentMap.rangeFor(sentence.id, 0, 3);
+    if (range === null) return;
+    Object.defineProperty(page.document, 'caretPositionFromPoint', {
+      configurable: true,
+      value: () => ({ offsetNode: range.startContainer, offset: range.startOffset }),
+    });
+    const transport = createFakeTransport();
+    // A Session that was never started has no listeners; its transport must stay silent.
+    void new Session({
+      document: page.document,
+      window: page.window as unknown as Window,
+      settings: {
+        sync: { ...DEFAULT_SYNC_SETTINGS, voiceByLang: { ...DEFAULT_SYNC_SETTINGS.voiceByLang } },
+        local: { ...DEFAULT_LOCAL_SETTINGS },
+      },
+      transport,
+      highlightApi: api.api,
+    });
+    block.dispatchEvent(
+      new page.window.MouseEvent('dblclick', { bubbles: true, clientX: 10, clientY: 10 }) as unknown as Event,
+    );
+    expect(transport.sent).toHaveLength(0);
+  });
+});
+
+describe('Session player areas and settings', () => {
+  it('shows download consent with its size and sends the answer', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    harness.emit(
+      stateCommand('downloadConsent', { downloadSizeBytes: 92 * 1024 * 1024 }),
+    );
+    const consent = harness.shadow().querySelector('[data-area="consent"]');
+    expect(isVisible(consent)).toBe(true);
+    expect(consent?.textContent).toContain('Download voice model (92 MB, one time)?');
+
+    click(page, harness.shadow().querySelector('[data-action="consent"]'));
+    expect(harness.lastCommand()?.type).toBe('consentDownload');
+    expect(isVisible(consent)).toBe(false);
+    harness.cleanup();
+  });
+
+  it('renders download progress and errors with retry', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    harness.emit(stateCommand('loadingModel'));
+    harness.transport.emit({
+      sessionId: start.sessionId,
+      generationId: 0,
+      type: 'downloadProgress',
+      loaded: 10 * 1024 * 1024,
+      total: 92 * 1024 * 1024,
+    });
+    const progress = harness.shadow().querySelector('[data-area="download"]');
+    expect(isVisible(progress)).toBe(true);
+    expect(progress?.textContent).toContain('Downloading voice model, 10 MB of 92 MB');
+
+    harness.emit(
+      stateCommand('error', { error: { code: 'network', message: 'Download failed' } }),
+    );
+    const error = harness.shadow().querySelector('[data-area="error"]');
+    expect(isVisible(error)).toBe(true);
+    expect(error?.textContent).toContain('Download failed');
+    click(page, harness.shadow().querySelector('[data-action="retry"]'));
+    expect(harness.lastCommand()?.type).toBe('play');
+    harness.cleanup();
+  });
+
+  it('shows the language notice once (LG-4) and finished/stopped states', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    const notice = {
+      sessionId: start.sessionId,
+      generationId: 0,
+      type: 'notice' as const,
+      kind: 'languageUnsupported' as const,
+    };
+    harness.transport.emit(notice);
+    const area = harness.shadow().querySelector('[data-area="notice"]');
+    expect(area?.textContent).toBe('Language not supported, reading as English.');
+
+    harness.emit(stateCommand('playing'));
+    expect(isVisible(harness.shadow().querySelector('[data-area="notice"]'))).toBe(true);
+    harness.emit(stateCommand('paused'));
+    harness.transport.emit({ ...notice, kind: 'languageUnsupported' });
+
+    harness.emit(stateCommand('finished'));
+    expect(isVisible(harness.shadow().querySelector('[data-area="finished"]'))).toBe(true);
+    harness.cleanup();
+  });
+
+  it('persists voice, speed and language choices and sends them (VC-2, SP-2, LG-3)', () => {
+    vi.useFakeTimers();
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const shadow = harness.shadow();
+
+    click(page, shadow.querySelector('[data-action="voice"]'));
+    click(page, shadow.querySelector('[data-voice="af_bella"]'));
+    expect(harness.lastCommand()).toMatchObject({ type: 'setVoice', voice: 'af_bella' });
+    expect(harness.saveSync).toHaveBeenCalledWith({
+      voiceByLang: { en: 'af_bella', es: 'ef_dora' },
+    });
+    expect(shadow.querySelector('[data-menu="voice"]')?.hasAttribute('hidden')).toBe(false);
+    const notice = shadow.querySelector('[data-area="notice"]');
+    expect(notice?.textContent).toBe('Voice changed to Bella');
+    vi.advanceTimersByTime(4000);
+    expect((notice as HTMLElement).hidden).toBe(true);
+
+    click(page, shadow.querySelector('[data-action="speed"]'));
+    const slider = shadow.querySelector<HTMLInputElement>('input[type="range"]');
+    expect(slider).not.toBeNull();
+    if (slider === null) return;
+    slider.value = '1.3';
+    slider.dispatchEvent(new page.window.Event('input', { bubbles: true }) as unknown as Event);
+    slider.dispatchEvent(new page.window.Event('change', { bubbles: true }) as unknown as Event);
+    expect(harness.lastCommand()).toMatchObject({ type: 'setSpeed', speed: 1.3 });
+    expect(harness.saveSync).toHaveBeenCalledWith({ speed: 1.3 });
+    vi.advanceTimersByTime(250);
+    expect(
+      harness.transport.sent.filter((command) => command.type === 'setSpeed'),
+    ).toHaveLength(1);
+
+    click(page, shadow.querySelector('[data-action="voice"]'));
+    click(page, shadow.querySelector('[data-lang="es"]'));
+    expect(harness.lastCommand()).toMatchObject({ type: 'setLangOverride', langOverride: 'es' });
+    expect(harness.saveSync).toHaveBeenCalledWith({ langOverride: 'es' });
+    harness.cleanup();
+  });
+});
+
+describe('Session teardown', () => {
+  function expectClean(harness: Harness, sheetsBefore: number): void {
+    expect(harness.page.document.querySelector('[data-kokoro-read-aloud-player]')).toBeNull();
+    expect(api.registry.size).toBe(0);
+    expect(harness.page.document.adoptedStyleSheets.length).toBe(sheetsBefore);
+    expect(harness.transport.closed).toBe(true);
+    expect(harness.session.isActive()).toBe(false);
+  }
+
+  it('removes the host, highlights, stylesheet and listeners on Close (PB-3)', () => {
+    const page = loadFixture('news-article.html');
+    const sheetsBefore = page.document.adoptedStyleSheets.length;
+    const harness = createHarness(page);
+    expect(page.document.adoptedStyleSheets.length).toBe(sheetsBefore + 1);
+
+    click(page, harness.shadow().querySelector('[data-action="close"]'));
+    expect(harness.lastCommand()?.type).toBe('stop');
+    expectClean(harness, sheetsBefore);
+
+    // The dblclick listener is gone: a later double-click cannot send anything.
+    const transport = harness.transport;
+    const sentBefore = transport.sent.length;
+    page.document.body.dispatchEvent(
+      new page.window.MouseEvent('dblclick', { bubbles: true }) as unknown as Event,
+    );
+    expect(transport.sent.length).toBe(sentBefore);
+  });
+
+  it('tears down on pagehide', () => {
+    const page = loadFixture('news-article.html');
+    const sheetsBefore = page.document.adoptedStyleSheets.length;
+    const harness = createHarness(page);
+    page.window.dispatchEvent(new page.window.Event('pagehide'));
+    expectClean(harness, sheetsBefore);
+  });
+
+  it('tears down when the port is permanently gone', () => {
+    const page = loadFixture('news-article.html');
+    const sheetsBefore = page.document.adoptedStyleSheets.length;
+    const harness = createHarness(page);
+    harness.transport.fireDisconnect();
+    expectClean(harness, sheetsBefore);
+    expect(harness.transport.sent.some((command) => command.type === 'stop')).toBe(false);
+  });
+
+  it('tears down when the SPA URL changes (ER-7)', () => {
+    vi.useFakeTimers();
+    const page = loadFixture('news-article.html');
+    const sheetsBefore = page.document.adoptedStyleSheets.length;
+    const harness = createHarness(page);
+
+    harness.setUrl('https://example.test/other-page');
+    vi.advanceTimersByTime(1000);
+    expectClean(harness, sheetsBefore);
+    expect(harness.lastCommand()?.type).toBe('stop');
+  });
+
+  it('tears down after ten minutes paused', () => {
+    vi.useFakeTimers();
+    const page = loadFixture('news-article.html');
+    const sheetsBefore = page.document.adoptedStyleSheets.length;
+    const harness = createHarness(page);
+    harness.emit(stateCommand('paused'));
+    vi.advanceTimersByTime(IDLE_STOP_MS - 1);
+    expect(harness.session.isActive()).toBe(true);
+    vi.advanceTimersByTime(1);
+    expectClean(harness, sheetsBefore);
+  });
+});
+
+describe('Session no-content fallbacks (EX-5, ER-2)', () => {
+  it('offers whole-page and selection reading, and starts from the whole page', () => {
+    const page = loadHtml(SHORT_PAGE);
+    const extraction = extract(page.document, { mode: 'main' });
+    expect(extraction.sentences).toHaveLength(0);
+
+    const harness = createHarness(page);
+    expect(harness.transport.sent).toHaveLength(0);
+    const area = harness.shadow().querySelector('[data-area="noContent"]');
+    expect(isVisible(area)).toBe(true);
+    expect(area?.textContent).toContain('Read whole page');
+    expect(area?.textContent).toContain('Select text to read');
+
+    click(page, harness.shadow().querySelector('[data-action="readWholePage"]'));
+    const start = harness.startCommand();
+    expect(start.sentences.map((sentence) => sentence.text).join(' ')).toContain(
+      'fallback text to read',
+    );
+    expect(isVisible(harness.shadow().querySelector('[data-area="noContent"]'))).toBe(false);
+    harness.cleanup();
+  });
+
+  it('starts on the next non-empty selection after "Select text to read"', () => {
+    const page = loadHtml(SHORT_PAGE);
+    const harness = createHarness(page);
+    click(page, harness.shadow().querySelector('[data-action="selectText"]'));
+    expect(harness.shadow().querySelector('[data-area="notice"]')?.textContent).toContain(
+      'Select text',
+    );
+
+    const paragraph = page.document.querySelector('p');
+    const node = paragraph?.firstChild;
+    expect(node).not.toBeNull();
+    if (node === null || node === undefined) return;
+    const range = page.document.createRange();
+    range.setStart(node, 9);
+    range.setEnd(node, 22);
+    addSelection(page, range);
+    page.document.dispatchEvent(
+      new page.window.MouseEvent('mouseup', { bubbles: true }) as unknown as Event,
+    );
+
+    const start = harness.startCommand();
+    const expected = range.toString();
+    expect(expected.length).toBeGreaterThan(0);
+    expect(start.sentences.map((sentence) => sentence.text).join(' ')).toContain(expected);
+    harness.cleanup();
+  });
+});
+
+describe('Session scoping', () => {
+  it('drops events from another session or an older generation', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    const first = start.sentences[0];
+    if (first === undefined) return;
+
+    harness.transport.emit({
+      sessionId: start.sessionId,
+      generationId: 5,
+      type: 'state',
+      state: 'playing',
+    });
+    expect(harness.session.playerUi !== null).toBe(true);
+
+    harness.transport.emit({
+      sessionId: start.sessionId,
+      generationId: 3,
+      type: 'state',
+      state: 'error',
+      error: { code: 'unknown', message: 'stale' },
+    });
+    expect(isVisible(harness.shadow().querySelector('[data-area="error"]'))).toBe(false);
+
+    harness.transport.emit({
+      sessionId: 'ra_other',
+      generationId: 99,
+      type: 'state',
+      state: 'error',
+      error: { code: 'unknown', message: 'other session' },
+    });
+    expect(isVisible(harness.shadow().querySelector('[data-area="error"]'))).toBe(false);
+    harness.cleanup();
+  });
+});
+

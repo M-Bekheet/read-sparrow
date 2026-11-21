@@ -12,6 +12,12 @@ const FIXTURE = join(HERE, 'fixtures', 'article.html');
 
 const PERMISSIONS = ['activeTab', 'scripting', 'offscreen', 'storage', 'unlimitedStorage'];
 
+const HIGHLIGHT_KEYS = 'kokoro-sentence,kokoro-word';
+
+function normalized(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 test('unpacked extension registers its MV3 service worker', async () => {
   // `npm run e2e` expects a fake-engine build; fail with an actionable message if it is missing.
   await access(join(DIST, 'manifest.json')).catch(() => {
@@ -149,6 +155,135 @@ test('fake engine pipeline reaches playback through the offscreen document', asy
     expect(events.some((event) => event.type === 'state' && event.state === 'playing')).toBe(true);
     expect(events.some((event) => event.type === 'position')).toBe(true);
     expect(events.some((event) => event.type === 'state' && event.state === 'error')).toBe(false);
+  } finally {
+    await context?.close();
+    await rm(userDataDir, { recursive: true, force: true });
+  }
+});
+
+test('content UI: player host, closed shadow root and CSS highlights', async () => {
+  await access(join(DIST, 'manifest.json')).catch(() => {
+    throw new Error('dist/manifest.json is missing — run `npm run build:fake` before `npm run e2e`.');
+  });
+
+  // Automation cannot grant `activeTab`: that requires a real toolbar-action click, which
+  // Playwright cannot perform. The content script is therefore loaded as a same-origin page script
+  // on an extension page whose body is replaced with the fixture article. It still runs the real
+  // extractor, transport, highlighter, player and offscreen fake-engine pipeline; only the
+  // injection path (background → scripting.executeScript) is exercised by the first test.
+  const fixture = await readFile(FIXTURE, 'utf8');
+  const userDataDir = await mkdtemp(join(tmpdir(), 'kokoro-read-aloud-ui-'));
+  let context: BrowserContext | null = null;
+  try {
+    context = await chromium.launchPersistentContext(userDataDir, {
+      channel: 'chromium',
+      headless: true,
+      args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`],
+    });
+
+    let [worker] = context.serviceWorkers();
+    if (worker === undefined) {
+      worker = await context.waitForEvent('serviceworker', { timeout: 20_000 });
+    }
+    const extensionId = new URL(worker.url()).host;
+
+    // The action handler normally creates the offscreen document before injecting the script.
+    await worker.evaluate(async () => {
+      const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+      if (contexts.length > 0) return;
+      await chrome.offscreen.createDocument({
+        url: 'offscreen.html',
+        reasons: [chrome.offscreen.Reason.WORKERS, chrome.offscreen.Reason.AUDIO_PLAYBACK],
+        justification: 'e2e test of the content-script player',
+      });
+    });
+
+    const page = await context.newPage();
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    page.on('console', (message) => {
+      if (message.type() === 'error') consoleErrors.push(message.text());
+    });
+
+    await page.goto(`chrome-extension://${extensionId}/options.html`);
+    await page.evaluate((html) => {
+      const parsed = new DOMParser().parseFromString(html, 'text/html');
+      const article = parsed.querySelector('main');
+      document.body.innerHTML = article === null ? html : article.outerHTML;
+    }, fixture);
+    await page.addScriptTag({ url: 'content.js' });
+
+    // The player is appended to <html> as a single host element with a closed shadow root.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const host = document.querySelector('[data-kokoro-read-aloud-player]');
+            return host !== null && host.shadowRoot === null;
+          }),
+        { timeout: 20_000 },
+      )
+      .toBe(true);
+
+    // The first position message paints the sentence and word highlights. Capture the ranges in
+    // the same evaluation that observes them: the fake engine can reach the end of this short
+    // article, and `finished` clears the highlight ranges.
+    interface HighlightSnapshot {
+      keys: string;
+      text: string;
+      words: number;
+    }
+    let snapshot: HighlightSnapshot = { keys: '', text: '', words: 0 };
+    await expect
+      .poll(
+        async () => {
+          snapshot = await page.evaluate(() => {
+            const sentence = CSS.highlights?.get('kokoro-sentence');
+            const word =
+              CSS.highlights?.get('kokoro-word') ??
+              CSS.highlights?.get('kokoro-word-estimated');
+            const text =
+              sentence === undefined || sentence === null
+                ? ''
+                : [...sentence].map((range) => range.toString()).join('');
+            return {
+              keys: CSS.highlights ? [...CSS.highlights.keys()].sort().join(',') : '',
+              text,
+              words:
+                (word === undefined || word === null ? 0 : [...word].length),
+            };
+          });
+          return snapshot.keys === HIGHLIGHT_KEYS && snapshot.text.length > 0;
+        },
+        { timeout: 20_000 },
+      )
+      .toBe(true);
+
+    expect(normalized(snapshot.text).length).toBeGreaterThan(0);
+    expect(normalized(fixture)).toContain(normalized(snapshot.text));
+    expect(snapshot.words).toBe(1);
+    expect(HIGHLIGHT_KEYS.split(',').every((key) => snapshot.keys.includes(key))).toBe(true);
+
+    // Closed shadow DOM is invisible to selectors but stays in the accessibility tree: the real
+    // browser exposes exactly the six named controls and the polite live region.
+    const client = await context.newCDPSession(page);
+    const { nodes } = (await client.send('Accessibility.getFullAXTree')) as {
+      nodes: Array<{ role?: { value?: string }; name?: { value?: string } }>;
+    };
+    const buttonNames = nodes
+      .filter((node) => node.role?.value === 'button')
+      .map((node) => node.name?.value ?? '');
+    expect(buttonNames).toEqual(
+      expect.arrayContaining(['Previous paragraph', 'Next paragraph', 'Stop reading']),
+    );
+    expect(buttonNames.filter((name) => name === 'Play' || name === 'Pause')).toHaveLength(1);
+    expect(buttonNames.some((name) => name.startsWith('Voice and language:'))).toBe(true);
+    expect(buttonNames.some((name) => name.startsWith('Speed:'))).toBe(true);
+    expect(nodes.some((node) => node.role?.value === 'status')).toBe(true);
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
   } finally {
     await context?.close();
     await rm(userDataDir, { recursive: true, force: true });
