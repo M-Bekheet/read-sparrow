@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Shared article title</title>
+  </head>
+  <body>
+    <article>
+      <h1>Shared article title</h1>
+      <div class="article-body">
+        <p>
+          The title above sits outside the inner body container that Readability selects, so it is
+          a sibling of the content root rather than a descendant. It should still be read first as
+          a heading block because its normalized text matches the article title.
+        </p>
+        <p>
+          This second paragraph makes the body long enough for main-content detection and gives
+          the extractor more than one block after the title. It contains ordinary prose in English
+          with no unusual formatting.
+        </p>
+      </div>
+    </article>
+  </body>
+</html>

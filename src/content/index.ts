@@ -1,18 +1,17 @@
 /**
- * Content script — placeholder extractor and transport (task 1).
+ * Content script — text extraction, session start and transport.
  *
- * It grabs the page's paragraphs from `innerText` so the whole pipeline can run end-to-end, opens
- * the long-lived port to the service worker and reports controller events to the console. The real
- * extractor (Readability + DOM Range map), highlighter and player UI replace the marked sections in
- * later tasks; the port/session plumbing and the idempotency guard stay.
+ * The extractor lives in `src/content/text/` (pure modules). This file owns the long-lived port to
+ * the service worker, idempotent injection, selection-aware session start and event logging. The
+ * highlighter and player UI build on the extraction's `SegmentMap` in later tasks.
  */
 
 import type { ContentCommand, OffscreenEvent, PlaybackState, SessionSentence } from '../shared/messages';
 import { isOffscreenEvent } from '../shared/messages';
 import { connectContentPort, type TypedPort } from '../shared/messaging';
 import { createSessionId } from '../shared/ids';
-import { detectLangFromTag, type Lang } from '../shared/languages';
-import { getSyncSettings } from '../shared/settings';
+import { getSyncSettings, type LangOverride } from '../shared/settings';
+import { extract } from './text';
 
 const GLOBAL_KEY = '__kokoroReadAloud';
 const RECONNECT_DELAY_MS = 500;
@@ -38,28 +37,13 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let sessionId = createSessionId();
 let generationId = 0;
 let state: PlaybackState = 'idle';
-let sentences: SessionSentence[] = [];
 const pending: ContentCommand[] = [];
 
-function documentLang(): Lang {
-  return detectLangFromTag(document.documentElement.lang);
-}
-
-/** Temporary extractor: paragraphs from the rendered text, one sentence per paragraph. */
-function collectSentences(lang: Lang): SessionSentence[] {
-  const body = document.body;
-  if (body === null) return [];
-  const paragraphs = (body.innerText ?? '')
-    .split(/\n\s*\n/)
-    .map((paragraph) => paragraph.replace(/\s+/g, ' ').trim())
-    .filter((paragraph) => paragraph.length > 0);
-
-  return paragraphs.map((text, index) => ({
-    id: `s${index}`,
-    blockId: `b${index}`,
-    text,
-    lang,
-  }));
+/** The current non-collapsed selection, if any. Collapsed carets do not start at a word. */
+function currentSelectionRange(): Range | null {
+  const selection = document.getSelection();
+  if (selection === null || selection.isCollapsed || selection.rangeCount === 0) return null;
+  return selection.getRangeAt(0);
 }
 
 function buildCommand(payload: CommandPayload): ContentCommand {
@@ -139,25 +123,77 @@ function handleEvent(event: OffscreenEvent): void {
 }
 
 async function startSession(): Promise<void> {
-  let lang = documentLang();
-  // Reading the override here only decides sentence tags; the controller applies it too.
+  let langOverride: LangOverride = 'auto';
   try {
-    const settings = await getSyncSettings();
-    if (settings.langOverride !== 'auto') lang = settings.langOverride;
+    langOverride = (await getSyncSettings()).langOverride;
   } catch {
-    // Settings are optional for the placeholder.
+    // Settings are optional; auto-detection still works without storage access.
   }
-  sentences = collectSentences(lang);
-  if (sentences.length === 0) {
-    console.info('[read-aloud] no readable text found on this page');
+
+  let extraction = extract(document, { mode: 'main' });
+  const selection = currentSelectionRange();
+
+  // No article (search results, app UI): if the user selected text, read that selection.
+  if (extraction.noMainContent && selection !== null) {
+    const selected = extract(document, { mode: 'selection', selection });
+    if (selected.sentences.length > 0) extraction = selected;
+  }
+
+  if (extraction.sentences.length === 0) {
+    // The UI task turns this into the EX-5 "Read whole page" / "Select text" prompt.
+    console.info(
+      '[read-aloud] no readable content found',
+      extraction.noMainContent ? '(no main content)' : '',
+    );
     return;
   }
+
+  // PB-1: a selection inside the extracted content starts at its first word. A selection outside
+  // it switches to selection mode and reads just those blocks.
+  let startSentence = 0;
+  let startChar = 0;
+  if (selection !== null && extraction.mode !== 'selection') {
+    const at = extraction.segmentMap.locate(selection.startContainer, selection.startOffset);
+    if (at !== null) {
+      const index = extraction.sentences.findIndex((sentence) => sentence.id === at.sentenceId);
+      if (index >= 0) {
+        startSentence = index;
+        startChar = at.charOffset;
+      }
+    } else {
+      const selected = extract(document, { mode: 'selection', selection });
+      if (selected.sentences.length > 0) {
+        extraction = selected;
+        startSentence = 0;
+        startChar = 0;
+      }
+    }
+  }
+
+  const sentences: SessionSentence[] = extraction.sentences.map((sentence) => ({
+    id: sentence.id,
+    blockId: sentence.blockId,
+    text: sentence.text,
+    lang: langOverride === 'auto' ? sentence.lang : langOverride,
+    kind: sentence.kind,
+    blockStart: sentence.blockStart,
+  }));
+
+  console.info(
+    '[read-aloud] extracted',
+    sentences.length,
+    'sentences',
+    extraction.lang,
+    extraction.language.source,
+    extraction.language.unsupported ? 'unsupported' : '',
+  );
+
   sessionId = createSessionId();
   generationId = 0;
   state = 'idle';
   pending.length = 0;
   connect();
-  send({ type: 'startSession', sentences, startSentence: 0, startChar: 0 });
+  send({ type: 'startSession', sentences, startSentence, startChar });
 }
 
 function handleAction(): void {

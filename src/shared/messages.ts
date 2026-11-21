@@ -62,6 +62,18 @@ export interface PlaybackError {
   message: string;
 }
 
+/** Block kinds a sentence can come from; used for the post-heading / post-paragraph pause (PB-5). */
+export type SentenceKind = 'heading' | 'paragraph' | 'listItem' | 'quote' | 'caption' | 'cell';
+
+export const SENTENCE_KINDS: readonly SentenceKind[] = [
+  'heading',
+  'paragraph',
+  'listItem',
+  'quote',
+  'caption',
+  'cell',
+];
+
 /** One sentence handed from the content script to the controller. Contains text, never DOM. */
 export interface SessionSentence {
   /** Id unique within the session. */
@@ -70,6 +82,10 @@ export interface SessionSentence {
   blockId: string;
   text: string;
   lang: Lang;
+  /** Optional block kind so the controller can add the PB-5 pause after headings/paragraphs. */
+  kind?: SentenceKind;
+  /** True for the first sentence of a block (PB-5 pause, NV-2 previous-block reset). */
+  blockStart?: boolean;
 }
 
 export type NoticeKind =
@@ -301,13 +317,19 @@ function isScope(value: unknown): value is Scope {
   return isRecord(value) && hasScope(value);
 }
 
+function isSentenceKind(value: unknown): value is SentenceKind {
+  return typeof value === 'string' && (SENTENCE_KINDS as readonly string[]).includes(value);
+}
+
 function isSentence(value: unknown): value is SessionSentence {
   return (
     isRecord(value) &&
     isString(value.id) &&
     isString(value.blockId) &&
     isString(value.text) &&
-    (value.lang === 'en' || value.lang === 'es')
+    (value.lang === 'en' || value.lang === 'es') &&
+    (value.kind === undefined || isSentenceKind(value.kind)) &&
+    (value.blockStart === undefined || typeof value.blockStart === 'boolean')
   );
 }
 

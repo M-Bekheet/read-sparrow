@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Starting from a selection</title>
+  </head>
+  <body>
+    <header><nav><a href="/">Home</a></nav></header>
+    <article>
+      <h1>Starting from a selection</h1>
+      <p id="first">
+        The first paragraph introduces the topic and gives the reader enough context to follow the
+        rest of the article. It is written in plain English and contains several sentences.
+      </p>
+      <p id="second">
+        The second paragraph is the one a test will select. It starts with a clear marker sentence
+        so the expected starting position is easy to check. The remaining sentences add detail so
+        the block is long enough to be split by the sentence segmenter.
+      </p>
+      <p id="third">
+        The third paragraph closes the article with a short summary. It should not be the starting
+        point when the selection begins inside the second paragraph.
+      </p>
+    </article>
+    <aside>
+      <p id="sidebar">Sidebar text that is outside the article and can be selected on its own.</p>
+    </aside>
+  </body>
+</html>
