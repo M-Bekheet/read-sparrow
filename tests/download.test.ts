@@ -26,6 +26,8 @@ interface MockOptions {
   ignoreRange?: boolean;
   failAfter?: number;
   etag?: string | null;
+  /** A plain `etag` header (after the HF redirect the CDN's value is the Xet hash). */
+  plainEtag?: string;
   status?: number;
   /** Content-Length reported by HEAD, when it differs from the body (size verification test). */
   headLength?: number;
@@ -40,6 +42,7 @@ function remoteFile(bytes: Uint8Array, options: MockOptions = {}): FetchLike {
       'content-type': 'application/octet-stream',
       'content-length': String(total),
       ...(sha === null ? {} : { 'x-linked-etag': `"${sha}"` }),
+      ...(options.plainEtag === undefined ? {} : { etag: `"${options.plainEtag}"` }),
     });
   return async (_input, init) => {
     const requestHeaders = new Headers(init?.headers);
@@ -170,6 +173,44 @@ describe('downloadFile', () => {
     expect(await cache.match(specFor(bytes).url)).toBeUndefined();
     // Corrupt staging data is dropped so a retry starts cleanly.
     expect(await store.listChunkIndexes(specFor(bytes).path)).toEqual([]);
+  });
+
+  it('verifies against the repository metadata when the CDN hides x-linked-etag', async () => {
+    const bytes = makeBytes(40);
+    const cache = createMemoryCache();
+    const store = createMemoryStore();
+    let lookups = 0;
+    // huggingface.co answers `resolve` with a 302 to the Xet CDN; fetch exposes only the CDN
+    // response, whose `etag` is the Xet hash (also 64 hex chars), not the file's SHA-256.
+    const size = await downloadFile(specFor(bytes), {
+      fetch: remoteFile(bytes, { etag: null, plainEtag: 'e'.repeat(64) }),
+      fileInfo: async () => {
+        lookups += 1;
+        return { sha256: sha256Hex(bytes), size: bytes.length };
+      },
+      cache,
+      store,
+      chunkSize: 16,
+    });
+    expect(size).toBe(40);
+    expect(lookups).toBe(1);
+    expect(await readCached(cache, specFor(bytes).url)).toEqual(bytes);
+  });
+
+  it('never treats a bare etag as a SHA-256', async () => {
+    const bytes = makeBytes(16);
+    const cache = createMemoryCache();
+    const store = createMemoryStore();
+    // Without metadata and without x-linked-etag there is nothing to verify against; the Xet
+    // etag must not be compared to the content hash (that rejected every real download).
+    await expect(
+      downloadFile(specFor(bytes), {
+        fetch: remoteFile(bytes, { etag: null, plainEtag: 'e'.repeat(64) }),
+        cache,
+        store,
+        chunkSize: 8,
+      }),
+    ).resolves.toBe(16);
   });
 
   it('verifies the final size against Content-Length', async () => {

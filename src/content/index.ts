@@ -25,9 +25,13 @@ interface InjectedApi {
   handleAction(): void;
 }
 
-/** One recorded controller event, for the fake-build e2e hook (no page text). */
+/** One recorded controller event, for the e2e hook (never page text). */
 interface RecordedEvent {
   type: 'state' | 'position' | 'notice' | 'downloadProgress';
+  /** Absolute sequence number; survives the retention cap, unlike an array index. */
+  seq: number;
+  /** `Date.now()` when the event reached the page (same clock as the test runner). */
+  at: number;
   sessionId?: string;
   generationId?: number;
   state?: string;
@@ -37,17 +41,36 @@ interface RecordedEvent {
   charEnd?: number;
   estimated?: boolean;
   audioTime?: number;
+  loaded?: number;
+  total?: number;
+  file?: string;
 }
 
 interface ReadAloudTestApi {
   snapshot(): SessionSnapshot | null;
   events(): readonly RecordedEvent[];
+  /** TEST_HOOK builds: one entry per synthesized sentence (device, voice, RTF, timed flag). */
+  stats(): readonly RecordedSynthesisStats[];
   toggle(): void;
   next(): void;
   previous(): void;
   pause(): void;
   resume(): void;
   stop(): void;
+  /** Accepts the one-time model download (the player's Download button). */
+  consent(): void;
+}
+
+/** Test-only mirror of the offscreen document's debug stats (never contains page text). */
+interface RecordedSynthesisStats {
+  device?: string;
+  dtype?: string;
+  lang?: string;
+  voice?: string;
+  wallSeconds?: number;
+  audioSeconds?: number;
+  rtf?: number;
+  timed?: boolean;
 }
 
 declare global {
@@ -61,19 +84,36 @@ declare global {
 let session: Session | null = null;
 let starting: Promise<void> | null = null;
 const recordedEvents: RecordedEvent[] = [];
-const MAX_RECORDED_EVENTS = 600;
+let recordedSeq = 0;
+const recordedStats: RecordedSynthesisStats[] = [];
+const MAX_RECORDED_EVENTS = 20_000;
+/** TEST_HOOK builds only: channel the offscreen document reports synthesis numbers on. */
+const DEBUG_CHANNEL = 'read-aloud:debug';
+
+function recordStats(raw: unknown): void {
+  if (!(__FAKE_ENGINE__ || __TEST_HOOK__) || typeof raw !== 'object' || raw === null) return;
+  const envelope = raw as { channel?: unknown; stats?: unknown };
+  if (envelope.channel !== DEBUG_CHANNEL) return;
+  if (typeof envelope.stats !== 'object' || envelope.stats === null) return;
+  recordedStats.push(envelope.stats as RecordedSynthesisStats);
+  if (recordedStats.length > MAX_RECORDED_EVENTS) recordedStats.shift();
+}
 
 function recordEvent(event: unknown): void {
-  if (!__FAKE_ENGINE__ || typeof event !== 'object' || event === null) return;
+  if (!(__FAKE_ENGINE__ || __TEST_HOOK__) || typeof event !== 'object' || event === null) return;
   const message = event as { type?: unknown; sessionId?: string; generationId?: number };
   const scope = { sessionId: message.sessionId, generationId: message.generationId };
+  const seq = (recordedSeq += 1);
+  const at = Date.now();
   if (message.type === 'state') {
     const state = event as StateMessage;
-    recordedEvents.push({ type: 'state', ...scope, state: state.state });
+    recordedEvents.push({ type: 'state', seq, at, ...scope, state: state.state });
   } else if (message.type === 'position') {
     const position = event as PositionMessage;
     recordedEvents.push({
       type: 'position',
+      seq,
+      at,
       ...scope,
       sentenceId: position.sentenceId,
       wordIndex: position.wordIndex,
@@ -83,9 +123,30 @@ function recordEvent(event: unknown): void {
       audioTime: position.audioTime,
     });
   } else if (message.type === 'notice') {
-    recordedEvents.push({ type: 'notice' });
+    recordedEvents.push({ type: 'notice', seq, at });
   } else if (message.type === 'downloadProgress') {
-    recordedEvents.push({ type: 'downloadProgress' });
+    const progress = event as { loaded?: number; total?: number; file?: string };
+    // The downloader reports every stream read (hundreds per file); keep ~1% steps plus the
+    // completion event so the ring buffer is not flooded before playback starts.
+    const previous = recordedEvents[recordedEvents.length - 1];
+    if (
+      previous?.type === 'downloadProgress' &&
+      previous.file === progress.file &&
+      typeof progress.loaded === 'number' &&
+      typeof progress.total === 'number' &&
+      progress.loaded < progress.total &&
+      progress.loaded - (previous.loaded ?? 0) < progress.total / 100
+    ) {
+      return;
+    }
+    recordedEvents.push({
+      type: 'downloadProgress',
+      seq,
+      at,
+      ...(typeof progress.loaded === 'number' ? { loaded: progress.loaded } : {}),
+      ...(typeof progress.total === 'number' ? { total: progress.total } : {}),
+      ...(typeof progress.file === 'string' ? { file: progress.file } : {}),
+    });
   } else {
     return;
   }
@@ -97,7 +158,8 @@ async function startSession(): Promise<void> {
   starting = (async () => {
     const [sync, local] = await Promise.all([getSyncSettings(), getLocalSettings()]);
     const transport = createContentTransport();
-    if (__FAKE_ENGINE__) transport.onEvent(recordEvent);
+    // Compile-time branch: only the fake engine and TEST_HOOK builds record events.
+    if (__FAKE_ENGINE__ || __TEST_HOOK__) transport.onEvent(recordEvent);
     const created: Session = new Session({
       document,
       window,
@@ -124,18 +186,20 @@ function handleAction(): void {
   void startSession();
 }
 
-// Compile-time branch: the real build keeps an empty function (the hook never exists there).
-const installTestHook: () => void = __FAKE_ENGINE__
+// Compile-time branch: a normal build keeps an empty function (the hook never exists there).
+const installTestHook: () => void = __FAKE_ENGINE__ || __TEST_HOOK__
   ? () => {
       window.__readAloudTest = {
         snapshot: () => session?.snapshot() ?? null,
         events: () => recordedEvents,
+        stats: () => recordedStats,
         toggle: () => handleAction(),
         next: () => session?.nextBlock(),
         previous: () => session?.previousBlock(),
         pause: () => session?.pauseReading(),
         resume: () => session?.resumeReading(),
         stop: () => session?.stopReading(),
+        consent: () => session?.consentToDownload(),
       };
     }
   : () => {};
@@ -143,6 +207,12 @@ const installTestHook: () => void = __FAKE_ENGINE__
 function install(): void {
   window[GLOBAL_KEY] = { handleAction };
   installTestHook();
+  if (__FAKE_ENGINE__ || __TEST_HOOK__) {
+    chrome.runtime.onMessage.addListener((raw: unknown) => {
+      recordStats(raw);
+      return false;
+    });
+  }
 
   chrome.runtime.onMessage.addListener(
     (raw: unknown, _sender: chrome.runtime.MessageSender, sendResponse: (response: unknown) => void) => {

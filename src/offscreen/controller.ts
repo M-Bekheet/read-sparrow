@@ -159,6 +159,24 @@ export interface PlaybackControllerDeps {
   /** Extension URL of `dist/ort/` (with a trailing slash). */
   wasmPaths?: () => string;
   config?: Partial<ControllerConfig>;
+  /** TEST_HOOK builds only: one measurement per synthesized sentence (M0 feasibility numbers). */
+  onSynthesisStats?: (stats: SynthesisStats) => void;
+}
+
+/** TEST_HOOK builds only: synthesis measurement with no page text (ids, device and numbers). */
+export interface SynthesisStats {
+  device: string;
+  dtype?: 'fp32' | 'q8';
+  lang: Lang;
+  voice: string;
+  /** Wall-clock seconds from request to result. */
+  wallSeconds: number;
+  /** Audio duration of the result. */
+  audioSeconds: number;
+  /** Real-time factor (wall / audio); below 1 is faster than real time. */
+  rtf: number;
+  /** True when the model's durations were used instead of character-proportional estimates. */
+  timed: boolean;
 }
 
 const IN_MEMORY_SETTINGS: SettingsPort = {
@@ -304,6 +322,8 @@ export class PlaybackController {
   private readonly closeOffscreen: (() => void) | undefined;
   private readonly wasmPaths: () => string;
   private readonly config: ControllerConfig;
+  /** TEST_HOOK builds only; `declare` keeps the field out of the emitted class. */
+  declare private onSynthesisStats: ((stats: SynthesisStats) => void) | undefined;
 
   private machine: MachineState = { ...INITIAL_MACHINE_STATE };
   private scope: Scope | null = null;
@@ -314,6 +334,7 @@ export class PlaybackController {
   private engine: EnginePort | null = null;
   private engineReady = false;
   private engineDevice: string = 'none';
+  private engineDtype: 'fp32' | 'q8' | undefined;
   private devicePref: EnginePreference = 'webgpu';
   private lastSavedEngine: EnginePreference | null = null;
   private pendingStatus: {
@@ -369,6 +390,8 @@ export class PlaybackController {
     this.closeOffscreen = deps.closeOffscreen;
     this.wasmPaths = deps.wasmPaths ?? defaultWasmPaths;
     this.config = { ...DEFAULT_CONTROLLER_CONFIG, ...deps.config };
+    // Compile-time branch: a normal build has no sink, no field and no stats code.
+    if (__TEST_HOOK__) this.onSynthesisStats = deps.onSynthesisStats;
   }
 
   // --- introspection -------------------------------------------------------------------------
@@ -763,6 +786,7 @@ export class PlaybackController {
     this.clearLoadTimer();
     this.engineReady = true;
     this.engineDevice = event.device;
+    this.engineDtype = event.dtype;
     if (event.device === 'webgpu' || event.device === 'wasm') {
       void this.persistDevice(event.device);
     }
@@ -806,7 +830,7 @@ export class PlaybackController {
       words,
       estimated,
     });
-    this.measureRealTimeFactor(info, duration);
+    this.measureRealTimeFactor(info, duration, !estimated, sentence.lang);
     this.pump();
     this.requestLookAhead();
   }
@@ -825,12 +849,30 @@ export class PlaybackController {
     return { words: rebaseWords(estimate, textBase), estimated: true };
   }
 
-  private measureRealTimeFactor(info: JobInfo, duration: number): void {
+  private measureRealTimeFactor(
+    info: JobInfo,
+    duration: number,
+    timed: boolean,
+    lang: Lang,
+  ): void {
     if (!(duration > 0)) return;
     const wall = (this.now() - info.startedAt) / 1000;
     if (!Number.isFinite(wall) || wall < 0) return;
-    this.rtfSamples.push(wall / duration);
+    const ratio = wall / duration;
+    this.rtfSamples.push(ratio);
     if (this.rtfSamples.length > 3) this.rtfSamples.shift();
+    if (__TEST_HOOK__) {
+      this.onSynthesisStats?.({
+        device: this.engineDevice,
+        ...(this.engineDtype === undefined ? {} : { dtype: this.engineDtype }),
+        lang,
+        voice: this.voiceFor(lang),
+        wallSeconds: wall,
+        audioSeconds: duration,
+        rtf: ratio,
+        timed,
+      });
+    }
     if (
       !this.slowDeviceNotified &&
       this.engineDevice === 'wasm' &&
@@ -845,6 +887,8 @@ export class PlaybackController {
   private handleEngineError(event: Extract<EngineWorkerEvent, { type: 'error' }>): void {
     const error: EngineError = event.error;
     if (error.code === 'cancelled') return;
+    // TEMP-DEBUG
+    console.warn('[controller] engine error', error.code, error.message);
     const scope = this.scope;
     if (scope === null || event.sessionId !== scope.sessionId) return;
     if (event.jobId !== undefined) {

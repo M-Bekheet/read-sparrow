@@ -301,6 +301,8 @@ export interface EngineReadyEvent extends Scope {
   type: 'ready';
   engine: EngineKind;
   device: EngineDevice;
+  /** Model precision actually loaded (`fp32` on WebGPU, `q8` on WASM); diagnostics only. */
+  dtype?: 'fp32' | 'q8';
 }
 
 export interface EngineProgressEvent extends Scope, EngineProgress {

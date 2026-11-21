@@ -4,10 +4,12 @@
  *
  *   npm run build          production bundle (real Kokoro engine)
  *   npm run build:fake     same bundle with the deterministic fake engine (FAKE_ENGINE=1)
+ *   npm run build:real     real engine plus the e2e observability hook (TEST_HOOK=1)
  *   npm run watch          rebuild on change
  *
- * `__FAKE_ENGINE__` is a compile-time boolean; the engine worker picks FakeEngine or KokoroEngine
- * from it and the unused branch is eliminated.
+ * `__FAKE_ENGINE__` and `__TEST_HOOK__` are compile-time booleans; the engine worker picks
+ * FakeEngine or KokoroEngine from the first and the unused branch is eliminated. The test hook
+ * (content-script `window.__readAloudTest` plus synthesis stats) is never part of a normal build.
  */
 
 import * as esbuild from 'esbuild';
@@ -22,6 +24,7 @@ const STATIC = join(ROOT, 'static');
 
 const WATCH = process.argv.includes('--watch');
 const FAKE_ENGINE = process.env.FAKE_ENGINE === '1' || process.env.FAKE_ENGINE === 'true';
+const TEST_HOOK = process.env.TEST_HOOK === '1' || process.env.TEST_HOOK === 'true';
 
 /**
  * ONNX Runtime files loaded by @huggingface/transformers 3.8.1 at runtime. Its bundled `ort` build
@@ -37,9 +40,12 @@ const SHARED = {
   bundle: true,
   target: 'chrome124',
   platform: 'browser',
-  define: { __FAKE_ENGINE__: FAKE_ENGINE ? 'true' : 'false' },
-  // Fold the `__FAKE_ENGINE__` branches so the real build contains no test-only code (e.g. the
-  // content script's e2e hook) and the fake build contains no dead Kokoro engine references.
+  define: {
+    __FAKE_ENGINE__: FAKE_ENGINE ? 'true' : 'false',
+    __TEST_HOOK__: TEST_HOOK ? 'true' : 'false',
+  },
+  // Fold the `__FAKE_ENGINE__` / `__TEST_HOOK__` branches so a normal build contains no test-only
+  // code (e.g. the content script's e2e hook) and the fake build contains no Kokoro references.
   minifySyntax: true,
   logLevel: 'warning',
   // Keep license comments (Apache-2.0 attribution) in the bundled output.
@@ -190,7 +196,7 @@ async function summarize() {
 }
 
 async function main() {
-  const mode = FAKE_ENGINE ? 'FAKE engine' : 'Kokoro engine';
+  const mode = FAKE_ENGINE ? 'FAKE engine' : TEST_HOOK ? 'Kokoro engine + test hook' : 'Kokoro engine';
   console.log(`${WATCH ? 'Watching' : 'Building'} Kokoro Read Aloud (${mode})${WATCH ? '' : ` → ${DIST}`}`);
 
   await checkManifest();

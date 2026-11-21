@@ -8,7 +8,14 @@
  * Why a custom downloader instead of letting Transformers.js fetch the file:
  *   - ER-3 / AC-ER-2 require an interrupted download to *resume*; a plain `fetch()` restarts.
  *   - The fp32 model is 326 MB, so progress must be reported while it streams.
- *   - The HF `x-linked-etag` is the file's SHA-256; we verify it before publishing the file.
+ *   - The pinned revision's files are verified (size + SHA-256) before publishing.
+ *
+ * Where the SHA-256 comes from: the huggingface.co `resolve` URL answers with a 302 whose
+ * `x-linked-etag` is the LFS SHA-256, but `fetch` follows the redirect and exposes only the CDN
+ * response. That response carries an Xet `etag` which is *not* the file SHA-256, so header-based
+ * verification silently fails on the real host. The hash is therefore read from the repository's
+ * tree API (one metadata request per download run, huggingface.co only) whenever the header is
+ * not available; a plain `etag` is never treated as a SHA-256.
  *
  * Chunks are written to IndexedDB (8 MB each) and only assembled into a Blob when the file is
  * complete. A partial final chunk is deliberately kept in memory: if it were persisted, a resume
@@ -175,6 +182,24 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+/**
+ * One staged chunk. The store's key is `['path', 'index']`, so the key lives in the value: an
+ * IndexedDB store created with a `keyPath` rejects the `put(value, key)` form.
+ */
+interface ChunkRecord {
+  path: string;
+  index: number;
+  blob: Blob;
+}
+
+function isChunkRecord(value: unknown): value is ChunkRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as ChunkRecord).blob instanceof Blob
+  );
+}
+
 function createIndexedDbStore(): DownloadStore {
   let databasePromise: Promise<IDBDatabase> | null = null;
   const database = (): Promise<IDBDatabase> => {
@@ -214,13 +239,14 @@ function createIndexedDbStore(): DownloadStore {
     async getChunk(path, index) {
       const db = await database();
       const tx = db.transaction(CHUNK_STORE, 'readonly');
-      const value = await requestResult(tx.objectStore(CHUNK_STORE).get([path, index]));
-      return value instanceof Blob ? value : undefined;
+      const value: unknown = await requestResult(tx.objectStore(CHUNK_STORE).get([path, index]));
+      return isChunkRecord(value) ? value.blob : undefined;
     },
     async putChunk(path, index, blob) {
       const db = await database();
       const tx = db.transaction(CHUNK_STORE, 'readwrite');
-      tx.objectStore(CHUNK_STORE).put(blob, [path, index]);
+      const record: ChunkRecord = { path, index, blob };
+      tx.objectStore(CHUNK_STORE).put(record);
       await transactionDone(tx);
     },
     async deleteChunks(path) {
@@ -270,6 +296,15 @@ export interface DownloadDeps {
   chunkSize?: number;
   signal?: AbortSignal;
   onProgress?: (progress: DownloadProgress) => void;
+  /** Test seam for the repository metadata lookup (default: HF tree API, memoized). */
+  fileInfo?: (path: string) => Promise<RepoFileInfo | undefined>;
+}
+
+/** What the pinned revision says about one file (HF tree API). */
+export interface RepoFileInfo {
+  /** LFS SHA-256, absent for small non-LFS files (config.json, tokenizer files). */
+  sha256: string | null;
+  size: number | null;
 }
 
 interface Probe {
@@ -278,13 +313,14 @@ interface Probe {
   contentType: string | null;
 }
 
-function sha256FromHeaders(headers: Headers): string | null {
-  const candidates = [headers.get('x-linked-etag'), headers.get('etag')];
-  for (const value of candidates) {
-    const match = value?.match(/^"?([0-9a-f]{64})"?$/i);
-    if (match?.[1] !== undefined) return match[1].toLowerCase();
-  }
-  return null;
+/**
+ * The only trusted header source. The `resolve` URL's 302 carries `x-linked-etag`; after the
+ * redirect the CDN's `etag` is the Xet object hash, not the file's SHA-256.
+ */
+function linkedSha256(headers: Headers): string | null {
+  const value = headers.get('x-linked-etag');
+  const match = value?.match(/^"?([0-9a-f]{64})"?$/i);
+  return match?.[1]?.toLowerCase() ?? null;
 }
 
 async function probeFile(fetchImpl: FetchLike, url: string): Promise<Probe> {
@@ -295,7 +331,7 @@ async function probeFile(fetchImpl: FetchLike, url: string): Promise<Probe> {
     const total = rangeTotal !== undefined ? Number(rangeTotal) : length !== null ? Number(length) : null;
     return {
       total: total !== null && Number.isFinite(total) && total > 0 ? total : null,
-      sha256: sha256FromHeaders(response.headers),
+      sha256: linkedSha256(response.headers),
       contentType: response.headers.get('content-type'),
     };
   };
@@ -312,6 +348,71 @@ async function probeFile(fetchImpl: FetchLike, url: string): Promise<Probe> {
     // Report "unknown" rather than failing the probe: the download itself will surface the error.
   }
   return { total: null, sha256: null, contentType: null };
+}
+
+/**
+ * One metadata request per download run: the pinned revision's tree lists every file's LFS
+ * SHA-256 and size. Never fatal — without it the downloader falls back to size verification.
+ */
+let repoTree: Promise<Map<string, RepoFileInfo>> | null = null;
+
+function repoTreeUrl(): string {
+  return `${HF_BASE}/api/models/${KOKORO_REPO}/tree/${KOKORO_REVISION}?recursive=true`;
+}
+
+async function loadRepoTree(): Promise<Map<string, RepoFileInfo>> {
+  const files = new Map<string, RepoFileInfo>();
+  try {
+    const response = await (fetch as FetchLike)(repoTreeUrl());
+    if (!response.ok) return files;
+    const entries: unknown = await response.json();
+    if (!Array.isArray(entries)) return files;
+    for (const entry of entries as Array<Record<string, unknown>>) {
+      const path = entry['path'];
+      if (typeof path !== 'string') continue;
+      const size = entry['size'];
+      const lfs = entry['lfs'] as { oid?: unknown } | undefined;
+      const oid = lfs?.oid;
+      files.set(path, {
+        size: typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : null,
+        sha256: typeof oid === 'string' && /^[0-9a-f]{64}$/i.test(oid) ? oid.toLowerCase() : null,
+      });
+    }
+  } catch {
+    // Offline or a changed API shape: the caller verifies size only.
+  }
+  return files;
+}
+
+/** SHA-256 and size of a pinned-revision file (memoized; huggingface.co metadata only). */
+export function repoFileInfo(path: string): Promise<RepoFileInfo | undefined> {
+  repoTree ??= loadRepoTree();
+  return repoTree.then((files) => files.get(path));
+}
+
+/** Headers first (mock/mirror tests), then the repository metadata (the real host). */
+async function resolveProbe(
+  fetchImpl: FetchLike,
+  spec: ModelFileSpec,
+  deps: DownloadDeps,
+): Promise<Probe> {
+  const probe = await probeFile(fetchImpl, spec.url);
+  if (probe.sha256 !== null) return probe;
+  // A custom fetch is a test seam: never reach the real metadata API behind its back.
+  const lookup = deps.fileInfo ?? (deps.fetch === undefined ? repoFileInfo : undefined);
+  if (lookup === undefined) return probe;
+  let info: RepoFileInfo | undefined;
+  try {
+    info = await lookup(spec.path);
+  } catch {
+    info = undefined;
+  }
+  if (info === undefined) return probe;
+  return {
+    total: probe.total ?? info.size,
+    sha256: info.sha256,
+    contentType: probe.contentType,
+  };
 }
 
 interface PreparedDownload {
@@ -468,7 +569,7 @@ export async function downloadFile(spec: ModelFileSpec, deps: DownloadDeps = {})
     return length;
   }
 
-  const probe = await probeFile(fetchImpl, spec.url);
+  const probe = await resolveProbe(fetchImpl, spec, deps);
   const { meta, chunks, received } = await prepareDownload(store, spec, chunkSize, probe);
   const total = meta.total;
   deps.onProgress?.({ loaded: received, total: total ?? received, file: spec.path });

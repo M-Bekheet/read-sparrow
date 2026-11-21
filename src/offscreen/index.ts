@@ -17,6 +17,9 @@ import {
 import { PlaybackController } from './controller';
 import { RuntimeSettingsPort } from './settings-bridge';
 
+/** TEST_HOOK builds only: observability channel consumed by the e2e content-script hook. */
+const DEBUG_CHANNEL = 'read-aloud:debug';
+
 function emit(event: OffscreenEvent): void {
   void sendRuntimeMessage({ channel: CONTENT_CHANNEL, event }).catch(() => {
     // The service worker may be restarting; the controller state is authoritative and will emit
@@ -32,6 +35,14 @@ const controller = new PlaybackController({
     // reloads the model from the Cache API.
     void sendRuntimeMessage({ channel: CONTROL_CHANNEL, action: 'closeOffscreen' }).catch(() => {});
   },
+  // TEST_HOOK builds only (dead-code eliminated otherwise): synthesis numbers for the M0 gate.
+  ...(__TEST_HOOK__
+    ? {
+        onSynthesisStats: (stats: unknown): void => {
+          void sendRuntimeMessage({ channel: DEBUG_CHANNEL, stats }).catch(() => {});
+        },
+      }
+    : {}),
 });
 
 async function handleControl(request: ControlRequest): Promise<ControlResponse> {

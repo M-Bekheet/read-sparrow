@@ -667,6 +667,14 @@ export class Session {
     this.teardown({ notify: true });
   }
 
+  /**
+   * Test-hook builds only: the player's Download button (the consent UI lives in a closed shadow
+   * root that automation cannot click). Same action the button dispatches.
+   */
+  consentToDownload(): void {
+    if (this.active) this.handlePlayerAction({ type: 'consent' });
+  }
+
   private updateSpeed(speed: number): void {
     const next = clampSpeed(speed);
     if (next === this.settings.sync.speed) return;

@@ -10,6 +10,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:fake": "FAKE_ENGINE=1 node scripts/build.mjs",
+    "build:real": "TEST_HOOK=1 node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
