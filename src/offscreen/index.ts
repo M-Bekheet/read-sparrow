@@ -1,11 +1,21 @@
 /**
  * Offscreen document bootstrap: creates the single playback controller and connects it to the
  * service worker. The offscreen document owns audio and the model worker; it never reads the page.
+ *
+ * Chrome exposes only `chrome.runtime` here, so settings go through the service worker and the
+ * options page's model-status / clear-model requests arrive relayed from the service worker.
  */
 
 import type { OffscreenEvent } from '../shared/messages';
 import { CONTENT_CHANNEL, isOffscreenCommandEnvelope, sendRuntimeMessage } from '../shared/messaging';
+import {
+  CONTROL_CHANNEL,
+  isControlRequest,
+  type ControlRequest,
+  type ControlResponse,
+} from '../shared/control';
 import { PlaybackController } from './controller';
+import { RuntimeSettingsPort } from './settings-bridge';
 
 function emit(event: OffscreenEvent): void {
   void sendRuntimeMessage({ channel: CONTENT_CHANNEL, event }).catch(() => {
@@ -14,10 +24,49 @@ function emit(event: OffscreenEvent): void {
   });
 }
 
-const controller = new PlaybackController({ emit });
-
-chrome.runtime.onMessage.addListener((raw: unknown) => {
-  if (!isOffscreenCommandEnvelope(raw)) return false;
-  controller.handleCommand(raw.command);
-  return false;
+const controller = new PlaybackController({
+  emit,
+  settings: new RuntimeSettingsPort(),
+  closeOffscreen: () => {
+    // Free GPU memory after 5 minutes without playback; the next play recreates this document and
+    // reloads the model from the Cache API.
+    void sendRuntimeMessage({ channel: CONTROL_CHANNEL, action: 'closeOffscreen' }).catch(() => {});
+  },
 });
+
+async function handleControl(request: ControlRequest): Promise<ControlResponse> {
+  try {
+    switch (request.action) {
+      case 'modelStatus': {
+        const status = await controller.modelStatus(request.device);
+        return { ok: true, ...status };
+      }
+      case 'clearModel':
+        await controller.clearModel();
+        return { ok: true };
+      default:
+        return { ok: false, error: 'Unsupported control request' };
+    }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+chrome.runtime.onMessage.addListener(
+  (raw: unknown, _sender: chrome.runtime.MessageSender, sendResponse: (response: unknown) => void) => {
+    if (isOffscreenCommandEnvelope(raw)) {
+      controller.handleCommand(raw.command);
+      // Acknowledge delivery: the service worker's send retry loop treats a missing answer as a
+      // failed delivery and would replay the command (e.g. startSession twice).
+      sendResponse({ ok: true });
+      return false;
+    }
+    // Only the copy the service worker relays is answered here; the original (unrelayed) request is
+    // handled by the service worker, which is the only context that can create this document.
+    if (isControlRequest(raw) && raw.relayed === true) {
+      void handleControl(raw).then(sendResponse);
+      return true;
+    }
+    return false;
+  },
+);

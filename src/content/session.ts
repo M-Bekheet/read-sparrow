@@ -26,6 +26,7 @@ import type {
 import { createSessionId } from '../shared/ids';
 import {
   clampSpeed,
+  onSyncSettingsChanged,
   setLocalSettings,
   setSyncSettings,
   type LangOverride,
@@ -73,6 +74,25 @@ type CommandPayload = WithoutScope<ContentCommand>;
 /** Paused sessions keep their player for ten minutes (PRD: "until Stop, navigation, or 10 min"). */
 export const IDLE_STOP_MS = 10 * 60 * 1000;
 const URL_POLL_MS = 1000;
+
+/** Read-only session view exposed by the fake build for e2e assertions. */
+export interface SessionSnapshot {
+  active: boolean;
+  state: PlaybackState;
+  sessionId: string;
+  generationId: number;
+  sentenceId: string | null;
+  sentenceIndex: number;
+  finished: boolean;
+  stopped: boolean;
+  noContent: boolean;
+  consent: boolean;
+  error: PlaybackError | null;
+  notice: string | null;
+  playerVisible: boolean;
+  statusText: string;
+  sentences: Array<{ id: string; blockId: string; text: string }>;
+}
 
 /** What the action/shortcut toggle should do for a given visible state (UI-1). */
 export type ToggleIntent = 'restart' | 'pause' | 'resume' | 'play' | 'consentNotice';
@@ -186,6 +206,7 @@ export class Session {
 
   private offEvent: (() => void) | null = null;
   private offDisconnect: (() => void) | null = null;
+  private offSettings: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private urlTimer: ReturnType<typeof setInterval> | null = null;
   private navigation: EventTarget | null = null;
@@ -229,6 +250,8 @@ export class Session {
     this.active = true;
     this.offEvent = this.transport.onEvent(this.handleEvent);
     this.offDisconnect = this.transport.onDisconnect(() => this.teardown({ notify: false }));
+    // Settings changed in the options page or another tab apply to this live session too.
+    this.offSettings = onSyncSettingsChanged((settings) => this.applyExternalSettings(settings));
 
     // Extract before any of our DOM exists, so page work never sees the player host.
     const prepared = this.prepare(selectionRange(this.document));
@@ -288,6 +311,12 @@ export class Session {
         this.player?.announce('Download the voice model to start reading');
         break;
       case 'play':
+        // A stopped session has no controller scope left (PB-6 replaced tab); Play starts over.
+        if (this.stopped) {
+          this.finished = false;
+          this.restart();
+          break;
+        }
         this.send({ type: 'play' });
         break;
     }
@@ -307,6 +336,8 @@ export class Session {
     this.offEvent = null;
     this.offDisconnect?.();
     this.offDisconnect = null;
+    this.offSettings?.();
+    this.offSettings = null;
     this.transport.close();
 
     this.seek.detach();
@@ -332,6 +363,11 @@ export class Session {
   readonly handleEvent = (event: OffscreenEvent): void => {
     if (!this.active) return;
     if (event.sessionId !== this.sessionId) return;
+    if (event.type === 'resync') {
+      // The offscreen document was recreated and lost the session: send it again from here.
+      this.handleResync();
+      return;
+    }
     if (event.generationId < this.generationId) return;
     this.generationId = event.generationId;
 
@@ -350,6 +386,17 @@ export class Session {
         break;
     }
   };
+
+  private handleResync(): void {
+    const extraction = this.extraction;
+    if (extraction === null) return;
+    // "Read again" after the controller went away starts from the top, like the finished flow.
+    const index =
+      this.finished || this.state === 'finished'
+        ? 0
+        : extraction.sentences.findIndex((sentence) => sentence.id === this.activeSentenceId);
+    this.beginSession(extraction, Math.max(0, index), 0);
+  }
 
   private handleState(message: StateMessage): void {
     this.state = message.state;
@@ -443,8 +490,14 @@ export class Session {
   }
 
   private handleNotice(message: NoticeMessage): void {
-    // The consent and progress areas already render these states.
-    if (message.kind === 'downloadConsent' || message.kind === 'downloadStarted') return;
+    // The consent and progress areas already render these states; an explicit message (declined
+    // download) still goes through the notice area.
+    if (
+      (message.kind === 'downloadConsent' || message.kind === 'downloadStarted') &&
+      (message.message === undefined || message.message === '')
+    ) {
+      return;
+    }
     const text = noticeText(message.kind, message.message);
     if (text === null) return;
     if (ONCE_NOTICES.has(message.kind)) {
@@ -464,6 +517,12 @@ export class Session {
         this.toggle();
         break;
       case 'play':
+        // A stopped session has no controller scope left (PB-6 replaced tab); Play starts over.
+        if (this.stopped) {
+          this.finished = false;
+          this.restart();
+          break;
+        }
         this.send({ type: 'play' });
         break;
       case 'pause':
@@ -525,6 +584,87 @@ export class Session {
         this.persistLocal({ playerPosition: action.position });
         break;
     }
+  }
+
+  // --- external settings -----------------------------------------------------------------------
+
+  /**
+   * Applies settings written by the options page or another tab. The in-memory copy is updated
+   * first (so the session's own write cannot echo back into a command), then playback commands are
+   * sent only for values that actually changed (VC-3, SP-2, LG-3).
+   */
+  private applyExternalSettings(next: SyncSettings): void {
+    const previous = this.settings.sync;
+    this.settings.sync = { ...next, voiceByLang: { ...next.voiceByLang } };
+    if (next.autoScroll !== previous.autoScroll) this.autoScroll?.setEnabled(next.autoScroll);
+    if (!this.active || !this.sessionStarted) {
+      this.render();
+      return;
+    }
+    if (clampSpeed(next.speed) !== clampSpeed(previous.speed)) {
+      this.send({ type: 'setSpeed', speed: clampSpeed(next.speed) });
+    }
+    if (next.langOverride !== previous.langOverride) {
+      this.send({ type: 'setLangOverride', langOverride: next.langOverride });
+    }
+    const lang = this.activeLang();
+    if (next.voiceByLang[lang] !== previous.voiceByLang[lang]) {
+      this.send({ type: 'setVoice', voice: next.voiceByLang[lang] });
+    }
+    this.render();
+  }
+
+  // --- test observability (fake build) and public command wrappers ------------------------------
+
+  /** Read-only view of the session for the fake-build e2e hook. */
+  snapshot(): SessionSnapshot {
+    const activeSentence = this.activeSentenceId === null ? undefined : this.sentenceById(this.activeSentenceId);
+    return {
+      active: this.active,
+      state: this.state,
+      sessionId: this.sessionId,
+      generationId: this.generationId,
+      sentenceId: this.activeSentenceId,
+      sentenceIndex:
+        activeSentence === undefined || this.extraction === null
+          ? -1
+          : this.extraction.sentences.indexOf(activeSentence),
+      finished: this.finished,
+      stopped: this.stopped,
+      noContent: this.noContent,
+      consent: this.consent,
+      error: this.error,
+      notice: this.notice,
+      playerVisible: this.player?.hostElement.isConnected === true,
+      statusText: this.player?.statusText ?? '',
+      sentences:
+        this.extraction?.sentences.map((sentence) => ({
+          id: sentence.id,
+          blockId: sentence.blockId,
+          text: sentence.text,
+        })) ?? [],
+    };
+  }
+
+  // Public command wrappers used by the player, shortcuts and the fake-build e2e hook.
+  nextBlock(): void {
+    if (this.active) this.send({ type: 'nextBlock' });
+  }
+
+  previousBlock(): void {
+    if (this.active) this.send({ type: 'prevBlock' });
+  }
+
+  pauseReading(): void {
+    if (this.active) this.send({ type: 'pause' });
+  }
+
+  resumeReading(): void {
+    if (this.active) this.send({ type: 'resume' });
+  }
+
+  stopReading(): void {
+    this.teardown({ notify: true });
   }
 
   private updateSpeed(speed: number): void {
@@ -631,6 +771,9 @@ export class Session {
     this.sentencesById = new Map(
       extraction.sentences.map((sentence) => [sentence.id, sentence]),
     );
+    const unsupportedBlocks = new Set(
+      extraction.blocks.filter((block) => block.langUnsupported).map((block) => block.id),
+    );
     this.sessionId = createSessionId();
     this.generationId = 0;
     this.sessionStarted = true;
@@ -671,6 +814,7 @@ export class Session {
       lang: sentence.lang,
       kind: sentence.kind,
       blockStart: sentence.blockStart,
+      ...(unsupportedBlocks.has(sentence.blockId) ? { langUnsupported: true } : {}),
     }));
 
     const start = Math.min(Math.max(0, startSentence), Math.max(0, sentences.length - 1));

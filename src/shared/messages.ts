@@ -86,6 +86,11 @@ export interface SessionSentence {
   kind?: SentenceKind;
   /** True for the first sentence of a block (PB-5 pause, NV-2 previous-block reset). */
   blockStart?: boolean;
+  /**
+   * The page/block is in a language other than English or Spanish, so it is read with the default
+   * voice (LG-4). The controller shows the "language not supported" notice once.
+   */
+  langUnsupported?: boolean;
 }
 
 export type NoticeKind =
@@ -246,7 +251,21 @@ export interface NoticeMessage extends Scope {
   message?: string;
 }
 
-export type OffscreenEvent = StateMessage | PositionMessage | DownloadProgressMessage | NoticeMessage;
+/**
+ * The controller was recreated (the offscreen document was closed after idling, or Chrome
+ * discarded it) and no longer knows this session. The content script answers by re-sending
+ * `startSession` from its current sentence (ER-8).
+ */
+export interface ResyncMessage extends Scope {
+  type: 'resync';
+}
+
+export type OffscreenEvent =
+  | StateMessage
+  | PositionMessage
+  | DownloadProgressMessage
+  | NoticeMessage
+  | ResyncMessage;
 
 // ---------------------------------------------------------------------------------------------
 // offscreen ↔ engine worker
@@ -356,7 +375,8 @@ function isSentence(value: unknown): value is SessionSentence {
     isString(value.text) &&
     (value.lang === 'en' || value.lang === 'es') &&
     (value.kind === undefined || isSentenceKind(value.kind)) &&
-    (value.blockStart === undefined || typeof value.blockStart === 'boolean')
+    (value.blockStart === undefined || typeof value.blockStart === 'boolean') &&
+    (value.langUnsupported === undefined || typeof value.langUnsupported === 'boolean')
   );
 }
 
@@ -439,6 +459,8 @@ export function isOffscreenEvent(value: unknown): value is OffscreenEvent {
       );
     case 'notice':
       return isString(value.kind) && (value.message === undefined || isString(value.message));
+    case 'resync':
+      return true;
     default:
       return false;
   }

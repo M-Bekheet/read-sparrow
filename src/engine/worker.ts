@@ -53,6 +53,11 @@ let queue: EngineSynthesizeRequest[] = [];
 let active: { jobId: string; scope: Scope } | null = null;
 const cancelledJobs = new Set<string>();
 let draining = false;
+/**
+ * Fake build only: models the one-time download so first-run consent, the options status and
+ * "clear downloaded model" can be exercised end to end without network access.
+ */
+let fakeModelPresent = true;
 
 function post(event: WorkerEvent): void {
   workerScope.postMessage(event);
@@ -130,6 +135,7 @@ async function handleLoad(request: EngineLoadRequest): Promise<void> {
     });
     if (token !== loadToken) return;
     loadedKey = key;
+    if (__FAKE_ENGINE__) fakeModelPresent = true;
     postReady(request, nextEngine);
   } catch (error) {
     if (token !== loadToken) return;
@@ -197,8 +203,8 @@ async function handleModelStatus(request: Extract<WorkerRequest, { type: 'modelS
       type: 'modelStatus',
       ...scope,
       variant: 'q8',
-      cached: true,
-      bytes: 0,
+      cached: fakeModelPresent,
+      bytes: fakeModelPresent ? 0 : modelBytes('q8'),
     };
     post(event);
     return;
@@ -229,6 +235,7 @@ async function handleClearModel(request: Extract<WorkerRequest, { type: 'clearMo
     await engine?.dispose?.();
     engine = null;
     loadedKey = null;
+    if (__FAKE_ENGINE__) fakeModelPresent = false;
     const voiceIds = Object.values(LANGUAGES).flatMap((language) =>
       language.voices.map((voice) => voice.id),
     );

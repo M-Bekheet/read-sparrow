@@ -1,0 +1,331 @@
+import { test, expect, chromium, type BrowserContext, type Page, type Worker } from '@playwright/test';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * Playback-controller end-to-end tests, fake-engine build only.
+ *
+ * Automation cannot grant `activeTab` (it needs a real toolbar-action click), so the content
+ * script is loaded as a page script on an extension page whose <body> is replaced with the fixture
+ * article — the same approach as the content-UI smoke test. The service worker "toggle" is
+ * delivered with `chrome.tabs.sendMessage`, exactly what the action handler does, so the
+ * background → content toggle path and the content → offscreen → worker pipeline are real.
+ */
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const DIST = resolve(HERE, '..', 'dist');
+
+interface Snapshot {
+  active: boolean;
+  state: string;
+  sessionId: string;
+  generationId: number;
+  sentenceId: string | null;
+  sentenceIndex: number;
+  finished: boolean;
+  stopped: boolean;
+  noContent: boolean;
+  consent: boolean;
+  statusText: string;
+  playerVisible: boolean;
+  sentences: Array<{ id: string; blockId: string; text: string }>;
+}
+
+interface Harness {
+  context: BrowserContext;
+  worker: Worker;
+  extensionId: string;
+  userDataDir: string;
+}
+
+async function launch(): Promise<Harness> {
+  await access(join(DIST, 'manifest.json')).catch(() => {
+    throw new Error('dist/manifest.json is missing — run `npm run build:fake` before `npm run e2e`.');
+  });
+  const userDataDir = await mkdtemp(join(tmpdir(), 'kokoro-read-aloud-playback-'));
+  const context = await chromium.launchPersistentContext(userDataDir, {
+    channel: 'chromium',
+    headless: true,
+    args: [
+      `--disable-extensions-except=${DIST}`,
+      `--load-extension=${DIST}`,
+      // Offscreen documents have no user gesture; real Chrome allows extension audio, headless
+      // Chromium needs the policy explicitly to let the clock run.
+      '--autoplay-policy=no-user-gesture-required',
+    ],
+  });
+  let [worker] = context.serviceWorkers();
+  if (worker === undefined) worker = await context.waitForEvent('serviceworker', { timeout: 20_000 });
+  return { context, worker, extensionId: new URL(worker.url()).host, userDataDir };
+}
+
+async function shutdown(harness: Harness): Promise<void> {
+  await harness.context.close();
+  await rm(harness.userDataDir, { recursive: true, force: true });
+}
+
+/** Creates a tab running the real content script against a fixture article (see file header). */
+async function prepareArticle(harness: Harness, fixture: string, label: string): Promise<Page> {
+  const html = await readFile(join(HERE, 'fixtures', fixture), 'utf8');
+  const page = await harness.context.newPage();
+  await page.goto(`chrome-extension://${harness.extensionId}/options.html#${label}`);
+  await page.evaluate((source) => {
+    const parsed = new DOMParser().parseFromString(source, 'text/html');
+    const article = parsed.querySelector('main');
+    document.body.innerHTML = article === null ? source : article.outerHTML;
+  }, html);
+  await page.addScriptTag({ url: 'content.js' });
+  await expect
+    .poll(() => page.evaluate(() => window.__readAloudTest !== undefined), { timeout: 20_000 })
+    .toBe(true);
+  return page;
+}
+
+async function snapshot(page: Page): Promise<Snapshot | null> {
+  return page.evaluate(() => window.__readAloudTest?.snapshot() ?? null);
+}
+
+async function waitForState(page: Page, state: string): Promise<void> {
+  await expect.poll(async () => (await snapshot(page))?.state, { timeout: 20_000 }).toBe(state);
+}
+
+async function tabIdFor(harness: Harness, page: Page): Promise<number> {
+  const url = await page.evaluate(() => location.href);
+  return harness.worker.evaluate(async (target) => {
+    const tabs = await chrome.tabs.query({});
+    const tab = tabs.find((candidate) => candidate.url === target);
+    if (tab?.id === undefined) throw new Error(`tab not found: ${target}`);
+    return tab.id;
+  }, url);
+}
+
+/** The same message the toolbar action sends to an already-injected content script (UI-1). */
+async function serviceWorkerToggle(harness: Harness, tabId: number): Promise<unknown> {
+  return harness.worker.evaluate(async (id) => {
+    return await chrome.tabs.sendMessage(id, { channel: 'read-aloud:action', action: 'toggle' });
+  }, tabId);
+}
+
+async function badge(harness: Harness, tabId: number): Promise<string> {
+  return harness.worker.evaluate(async (id) => {
+    return await chrome.action.getBadgeText({ tabId: id });
+  }, tabId);
+}
+
+function highlightKeys(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const registry = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS?.highlights;
+    if (registry === undefined) return [];
+    return [...registry.keys()].filter((key) => key.startsWith('kokoro-')).sort();
+  });
+}
+
+test('toggle starts, pauses and resumes; Next 10× lands on the tenth block; dblclick seeks; stop cleans up', async () => {
+  const harness = await launch();
+  try {
+    const page = await prepareArticle(harness, 'long-article.html', 'a');
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    // The first injection started reading; the pipeline reached the player and highlights.
+    await waitForState(page, 'playing');
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('[data-kokoro-read-aloud-player]') !== null))
+      .toBe(true);
+    await expect.poll(() => highlightKeys(page)).toEqual(['kokoro-sentence', 'kokoro-word']);
+
+    const tabId = await tabIdFor(harness, page);
+    const started = await serviceWorkerToggle(harness, tabId);
+    expect(started).toMatchObject({ channel: 'read-aloud:action', handled: true });
+
+    // UI-1: a toggle while playing pauses; badge mirrors the state (PB-7).
+    await waitForState(page, 'paused');
+    expect(await badge(harness, tabId)).toBe('II');
+
+    await serviceWorkerToggle(harness, tabId);
+    await waitForState(page, 'playing');
+    expect(await badge(harness, tabId)).toBe('•');
+
+    // AC-NV-3: ten rapid Next presses land on the tenth block, and only that target's audio is
+    // ever scheduled (the intermediate targets only ever emit the immediate highlight position).
+    const before = await snapshot(page);
+    expect(before).not.toBeNull();
+    const eventsBefore = await page.evaluate(() => window.__readAloudTest?.events().length ?? 0);
+    const blockIds = [...new Set((before as Snapshot).sentences.map((sentence) => sentence.blockId))];
+    expect(blockIds.length).toBeGreaterThan(11);
+    const firstBlock = (before as Snapshot).sentences.find(
+      (sentence) => sentence.id === (before as Snapshot).sentenceId,
+    )?.blockId;
+    const currentBlock = Math.max(0, blockIds.indexOf(firstBlock ?? blockIds[0] ?? 'b0'));
+    const targetBlock = blockIds[Math.min(currentBlock + 10, blockIds.length - 1)];
+    const targetSentence = (before as Snapshot).sentences.find((sentence) => sentence.blockId === targetBlock);
+
+    for (let press = 0; press < 10; press += 1) {
+      await page.evaluate(() => window.__readAloudTest?.next());
+    }
+
+    await expect
+      .poll(async () => (await snapshot(page))?.sentenceId, { timeout: 20_000 })
+      .toBe(targetSentence?.id);
+    await expect.poll(async () => (await snapshot(page))?.state).toBe('playing');
+
+    const eventsAfter = await page.evaluate(() => window.__readAloudTest?.events() ?? []);
+    const newEvents = eventsAfter.slice(eventsBefore);
+    const positions = newEvents.filter((event) => event.type === 'position');
+    expect(positions.length).toBeGreaterThan(0);
+    expect(positions.at(-1)?.sentenceId).toBe(targetSentence?.id);
+    // Intermediate targets never got audio: no position with a playing clock for them.
+    const intermediate = positions.filter(
+      (event) =>
+        event.sentenceId !== targetSentence?.id && (event.audioTime ?? 0) > 0.05,
+    );
+    expect(intermediate).toEqual([]);
+    const playingEvents = newEvents.filter(
+      (event) => event.type === 'state' && event.state === 'playing',
+    );
+    expect(playingEvents).toHaveLength(1);
+
+    // SK-4 / AC-SK-3: pause, then double-click a word in a much later paragraph.
+    await page.evaluate(() => window.__readAloudTest?.pause());
+    await waitForState(page, 'paused');
+    const point = await page.evaluate(() => {
+      const paragraph = [...document.querySelectorAll('main p')][3];
+      if (paragraph === undefined) return null;
+      paragraph.scrollIntoView({ block: 'center' });
+      const node = paragraph.firstChild;
+      const text = node?.textContent ?? '';
+      const word = [...text.matchAll(/\S+/g)][2];
+      if (node === null || word === undefined) return null;
+      const range = document.createRange();
+      range.setStart(node, word.index ?? 0);
+      range.setEnd(node, (word.index ?? 0) + word[0].length);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    });
+    expect(point).not.toBeNull();
+    await page.mouse.dblclick(point?.x ?? 0, point?.y ?? 0);
+
+    await expect.poll(async () => (await snapshot(page))?.state).toBe('playing');
+    await expect
+      .poll(async () => {
+        const current = await snapshot(page);
+        const active = current?.sentences.find((sentence) => sentence.id === current.sentenceId);
+        return active?.text ?? '';
+      })
+      .toContain('Paragraph four');
+
+    // PB-3: stop removes the player, the highlights and the badge.
+    await page.evaluate(() => window.__readAloudTest?.stop());
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.querySelector('[data-kokoro-read-aloud-player]') === null),
+      )
+      .toBe(true);
+    await expect.poll(() => highlightKeys(page)).toEqual([]);
+    await expect.poll(async () => badge(harness, tabId)).toBe('');
+
+    // The service-worker toggle starts a fresh session in the same tab.
+    await serviceWorkerToggle(harness, tabId);
+    await waitForState(page, 'playing');
+    await expect
+      .poll(() => page.evaluate(() => document.querySelector('[data-kokoro-read-aloud-player]') !== null))
+      .toBe(true);
+
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await shutdown(harness);
+  }
+});
+
+test('starting in a second tab stops the first, whose player shows Stopped (PB-6)', async () => {
+  const harness = await launch();
+  const errors: string[] = [];
+  harness.worker.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  try {
+    const first = await prepareArticle(harness, 'long-article.html', 'first');
+    await waitForState(first, 'playing');
+    const firstTab = await tabIdFor(harness, first);
+    expect(await badge(harness, firstTab)).toBe('•');
+
+    const second = await prepareArticle(harness, 'long-article.html', 'second');
+    await waitForState(second, 'playing');
+
+    await expect.poll(async () => (await snapshot(first))?.stopped).toBe(true);
+    expect((await snapshot(first))?.statusText).toBe('Stopped');
+    await expect
+      .poll(() => first.evaluate(() => document.querySelector('[data-kokoro-read-aloud-player]') !== null))
+      .toBe(true);
+    expect(await badge(harness, firstTab)).toBe('');
+    expect(errors).toEqual([]);
+  } finally {
+    await shutdown(harness);
+  }
+});
+
+test('closing the tab during playback does not throw and the controller keeps working (ER-7)', async () => {
+  const harness = await launch();
+  const errors: string[] = [];
+  harness.worker.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  try {
+    const page = await prepareArticle(harness, 'long-article.html', 'closing');
+    await waitForState(page, 'playing');
+    await page.close();
+    // Give the router time to observe tabs.onRemoved and stop the session.
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 500));
+
+    // A later page still starts and plays: the offscreen controller survived the tab removal.
+    const next = await prepareArticle(harness, 'long-article.html', 'after-close');
+    const pageErrors: string[] = [];
+    next.on('pageerror', (error) => pageErrors.push(error.message));
+    await waitForState(next, 'playing');
+    expect(pageErrors).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await shutdown(harness);
+  }
+});
+
+test('options page shows download status, persists preferences, resets and clears the model (UI-5)', async () => {
+  const harness = await launch();
+  try {
+    const page = await harness.context.newPage();
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.goto(`chrome-extension://${harness.extensionId}/options.html`);
+
+    await expect(page.locator('#model')).toContainText('Downloaded', { timeout: 20_000 });
+    await expect(page.locator('#voices')).toContainText('Heart');
+    await expect(page.locator('#autoscroll')).toBeChecked();
+
+    await page.locator('#autoscroll').uncheck();
+    await expect
+      .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.sync.get('autoScroll')).autoScroll))
+      .toBe(false);
+
+    await page.locator('#reset').click();
+    await expect(page.locator('#status')).toContainText('Preferences reset');
+    await expect(page.locator('#autoscroll')).toBeChecked();
+
+    await page.locator('input[name="engine"][value="wasm"]').check();
+    await expect
+      .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.local.get('engine')).engine))
+      .toBe('wasm');
+
+    await page.locator('#clear-model').click();
+    await expect(page.locator('#status')).toContainText('cleared', { timeout: 20_000 });
+    await expect(page.locator('#model')).toContainText('Not downloaded yet');
+    await expect
+      .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.local.get('modelDownloaded')).modelDownloaded))
+      .toBe(false);
+
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await shutdown(harness);
+  }
+});

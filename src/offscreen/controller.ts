@@ -1,48 +1,178 @@
 /**
- * Placeholder playback controller (task 1).
+ * Playback controller — the single owner of playback state, the sentence queue, the position clock
+ * and Web Audio scheduling in the offscreen document (PRD "Playback state machine", "Interruption
+ * and stale work", "Memory and lifecycle").
  *
- * It owns the state machine, the worker, the AudioContext and position messages, but only the
- * simplest version of each: one sentence at a time (no look-ahead yet), immediate synthesis, and
- * restart-from-current-sentence on every interruption. The real controller lands in a later task
- * and should keep the same message contract and generation rules.
+ * Structure:
+ *   - `state-machine.ts` is the pure reducer for the visible state; this file only feeds it events.
+ *   - `plan.ts` holds the pure navigation / gap / seek arithmetic.
+ *   - Chrome glue is kept to injected ports (`EnginePort`, `SettingsPort`, `AudioContextLike`), so
+ *     the whole controller runs in unit tests with a fake worker and a fake audio clock.
+ *
+ * Interruption is one rule: every seek, paragraph jump, voice/speed/language change and sentence
+ * skip increments `generationId`, immediately stops and disconnects every scheduled source, clears
+ * the queue, cancels the engine and requests audio from the new position. Anything tagged with an
+ * older (sessionId, generationId) is dropped on arrival. Synthesis requests are coalesced so a
+ * burst of Next presses or slider steps only synthesizes the final target.
  */
 
+import type { EngineError, SynthesisResult, WordTiming } from '../engine/types';
+import { isModelClearedEvent, isModelStatusEvent, type ModelStatusEvent } from '../engine/protocol';
+import { estimateWordTimings } from '../engine/timing';
 import type { Scope } from '../shared/ids';
 import { nextGeneration } from '../shared/ids';
 import type {
   ContentCommand,
   EngineWorkerEvent,
+  NoticeKind,
   OffscreenEvent,
   PlaybackError,
   PlaybackState,
   SessionSentence,
+  StateMessage,
 } from '../shared/messages';
 import { isEngineWorkerEvent } from '../shared/messages';
-import { defaultVoiceFor, type Lang } from '../shared/languages';
+import {
+  defaultVoiceFor,
+  normalizeVoiceForLang,
+  type Lang,
+} from '../shared/languages';
 import {
   DEFAULT_SPEED,
+  DEFAULT_SYNC_SETTINGS,
   clampSpeed,
-  getSyncSettings,
   resolveVoice,
+  type EnginePreference,
   type LangOverride,
+  type SyncSettings,
 } from '../shared/settings';
-import type { WordTiming } from '../engine/types';
+import {
+  BLOCK_GAP_SECONDS,
+  areValidWordTimings,
+  blockGap,
+  clamp,
+  nextBlockStart,
+  previousBlockTarget,
+  rebaseWords,
+  seekWindow,
+  wordIndexAtTime,
+} from './plan';
+import {
+  INITIAL_MACHINE_STATE,
+  machineStateChanged,
+  reducePlayback,
+  type MachineEvent,
+  type MachineState,
+} from './state-machine';
 
-const POSITION_INTERVAL_MS = 100;
-const DEFAULT_VOICE_BY_LANG: Record<Lang, string> = {
-  en: defaultVoiceFor('en'),
-  es: defaultVoiceFor('es'),
+// ---------------------------------------------------------------------------------------------
+// Injected ports
+// ---------------------------------------------------------------------------------------------
+
+/** The playback-controller view of the TTS worker. Injectable for tests. */
+export interface EnginePort {
+  post(message: unknown): void;
+  onMessage(handler: (data: unknown) => void): void;
+  onError(handler: (error: unknown) => void): void;
+  terminate(): void;
+}
+
+export interface AudioBufferLike {
+  readonly duration: number;
+  copyToChannel(source: Float32Array, channel: number): void;
+}
+
+export interface AudioSourceLike {
+  buffer: AudioBufferLike | null;
+  onended: (() => void) | null;
+  connect(destination: unknown): void;
+  disconnect(): void;
+  start(when?: number, offset?: number): void;
+  stop(): void;
+}
+
+/** The slice of `AudioContext` the controller uses; a fake clock in tests implements the same. */
+export interface AudioContextLike {
+  readonly currentTime: number;
+  readonly state: string;
+  readonly destination: unknown;
+  createBuffer(channels: number, length: number, sampleRate: number): AudioBufferLike;
+  createBufferSource(): AudioSourceLike;
+  resume(): Promise<void>;
+  suspend(): Promise<void>;
+  close(): void | Promise<void>;
+}
+
+export interface ControllerSettings {
+  sync: SyncSettings;
+  engine: EnginePreference;
+}
+
+/** Settings access (offscreen has no `chrome.storage`; the real port talks to the service worker). */
+export interface SettingsPort {
+  load(): Promise<ControllerSettings>;
+  save(patch: { engine?: EnginePreference; modelDownloaded?: boolean }): Promise<void> | void;
+}
+
+export interface ControllerConfig {
+  /** Sentences requested ahead of the playhead (PB-4: current + 2). */
+  lookAhead: number;
+  /** Silence after headings / between blocks (PB-5). */
+  blockGapSeconds: number;
+  /** Position heartbeat while playing (PB: 250 ms). */
+  heartbeatMs: number;
+  /** Shortest sleep between position timers. */
+  minTickMs: number;
+  /** Interrupts inside this window share one synthesis request (rapid Next / slider drags). */
+  requestDelayMs: number;
+  modelStatusTimeoutMs: number;
+  loadTimeoutMs: number;
+  synthesisTimeoutMs: number;
+  /** Tell the service worker to close the offscreen document after this much idle time. */
+  idleCloseMs: number;
+  /** A paused session stops itself after this long. */
+  pausedTimeoutMs: number;
+}
+
+export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
+  lookAhead: 2,
+  blockGapSeconds: BLOCK_GAP_SECONDS,
+  heartbeatMs: 250,
+  minTickMs: 20,
+  requestDelayMs: 25,
+  modelStatusTimeoutMs: 15_000,
+  loadTimeoutMs: 120_000,
+  synthesisTimeoutMs: 45_000,
+  idleCloseMs: 5 * 60_000,
+  pausedTimeoutMs: 10 * 60_000,
 };
 
 export interface PlaybackControllerDeps {
   /** Where controller events go (the offscreen document posts them to the service worker). */
   emit: (event: OffscreenEvent) => void;
-  /** Creates the module worker. Injectable so tests can substitute a fake. */
-  createWorker?: () => Worker;
+  createEngine?: () => EnginePort;
+  createAudioContext?: () => AudioContextLike;
+  settings?: SettingsPort;
+  now?: () => number;
+  /** Called when the 5-minute idle timer fires; the service worker closes the offscreen document. */
+  closeOffscreen?: () => void;
+  /** Extension URL of `dist/ort/` (with a trailing slash). */
+  wasmPaths?: () => string;
+  config?: Partial<ControllerConfig>;
 }
 
-function createDefaultWorker(): Worker {
-  return new Worker(chrome.runtime.getURL('engine-worker.js'), { type: 'module' });
+const IN_MEMORY_SETTINGS: SettingsPort = {
+  async load() {
+    return { sync: cloneDefaultSync(), engine: 'webgpu' };
+  },
+  save() {},
+};
+
+function cloneDefaultSync(): SyncSettings {
+  return {
+    ...DEFAULT_SYNC_SETTINGS,
+    voiceByLang: { ...DEFAULT_SYNC_SETTINGS.voiceByLang },
+  };
 }
 
 function defaultWasmPaths(): string {
@@ -53,84 +183,240 @@ function defaultWasmPaths(): string {
   }
 }
 
-/** Last word whose start is at or before `time`. Pure so timing behaviour is testable. */
-export function wordIndexAtTime(words: readonly WordTiming[], time: number): number | null {
-  if (words.length === 0) return null;
-  const first = words[0];
-  if (first === undefined || time < first.start) return null;
-  let low = 0;
-  let high = words.length - 1;
-  let found = 0;
-  while (low <= high) {
-    const middle = (low + high) >> 1;
-    const word = words[middle];
-    if (word === undefined) break;
-    if (word.start <= time) {
-      found = middle;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  return found;
+/** Wraps the module worker in the small port the controller needs. */
+export function createWorkerEnginePort(): EnginePort {
+  const worker = new Worker(chrome.runtime.getURL('engine-worker.js'), { type: 'module' });
+  const messageHandlers = new Set<(data: unknown) => void>();
+  const errorHandlers = new Set<(error: unknown) => void>();
+  worker.addEventListener('message', (event: MessageEvent<unknown>) => {
+    for (const handler of [...messageHandlers]) handler(event.data);
+  });
+  worker.addEventListener('error', (event: ErrorEvent) => {
+    for (const handler of [...errorHandlers]) handler(event.error ?? event.message);
+  });
+  return {
+    post(message: unknown): void {
+      worker.postMessage(message);
+    },
+    onMessage(handler): void {
+      messageHandlers.add(handler);
+    },
+    onError(handler): void {
+      errorHandlers.add(handler);
+    },
+    terminate(): void {
+      messageHandlers.clear();
+      errorHandlers.clear();
+      worker.terminate();
+    },
+  };
 }
 
-/** Character range of the word a listener is probably hearing, by character proportion. */
-export function estimateCharRange(text: string, progress: number): { charStart: number; charEnd: number } {
-  const clamped = Math.min(1, Math.max(0, progress));
-  const target = Math.floor(clamped * text.length);
-  const start = text.lastIndexOf(' ', Math.max(0, target - 1)) + 1;
-  const nextSpace = text.indexOf(' ', target);
-  const end = nextSpace === -1 ? text.length : nextSpace;
-  return { charStart: Math.min(start, end), charEnd: Math.max(start, end) };
+/** The real browser AudioContext, narrowed to `AudioContextLike`. */
+export function createBrowserAudioContext(): AudioContextLike {
+  return new AudioContext() as unknown as AudioContextLike;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Internal types
+// ---------------------------------------------------------------------------------------------
+
+interface BufferedSentence {
+  index: number;
+  /** Character offset in the sentence text where the synthesized text starts (seek remainder). */
+  textBase: number;
+  audio: Float32Array;
+  sampleRate: number;
+  duration: number;
+  words: WordTiming[];
+  estimated: boolean;
+}
+
+interface JobInfo {
+  index: number;
+  textBase: number;
+  /** `now()` when the request was sent, for the real-time-factor measurement (ER-6). */
+  startedAt: number;
+}
+
+interface ScheduledSegment {
+  index: number;
+  textBase: number;
+  source: AudioSourceLike;
+  words: WordTiming[];
+  estimated: boolean;
+  /** AudioContext time the sentence starts. */
+  startAt: number;
+  /** Playable audio duration in seconds. */
+  duration: number;
+  /** Start of the next segment (audio + PB-5 silence). */
+  endAt: number;
+  ended: boolean;
+  stopped: boolean;
+}
+
+export interface ControllerSnapshot {
+  state: PlaybackState;
+  sessionId: string | null;
+  generationId: number | null;
+  /** Playhead sentence index. */
+  index: number;
+  /** Sentence indices with audio scheduled in the AudioContext. */
+  scheduled: number[];
+  buffered: number[];
+  requested: number[];
+  autoplay: boolean;
+  device: EnginePreference;
+  downloadSizeBytes?: number;
+}
+
+/** Commands that should ask the content script to resend a lost session (ER-8 / idle close). */
+const RESYNC_COMMANDS: ReadonlySet<ContentCommand['type']> = new Set<ContentCommand['type']>([
+  'play',
+  'resume',
+  'seek',
+  'nextBlock',
+  'prevBlock',
+]);
+
+const ONCE_NOTICES: ReadonlySet<NoticeKind> = new Set<NoticeKind>([
+  'slowerMode',
+  'languageUnsupported',
+  'slowDevice',
+  'engineReloaded',
+]);
+
+function formatMegabytes(bytes: number | undefined): string {
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) return '';
+  const megabytes = Math.ceil(bytes / (1024 * 1024));
+  return `${megabytes} MB`;
+}
+
+/**
+ * Controller. One per offscreen document; one active session at a time (PB-6).
+ */
 export class PlaybackController {
-  private readonly emit: (event: OffscreenEvent) => void;
-  private readonly createWorker: () => Worker;
-  private worker: Worker | null = null;
-  private ctx: AudioContext | null = null;
+  private readonly emitEvent: (event: OffscreenEvent) => void;
+  private readonly createEngine: () => EnginePort;
+  private readonly createAudioContext: () => AudioContextLike;
+  private readonly settings: SettingsPort;
+  private readonly now: () => number;
+  private readonly closeOffscreen: (() => void) | undefined;
+  private readonly wasmPaths: () => string;
+  private readonly config: ControllerConfig;
+
+  private machine: MachineState = { ...INITIAL_MACHINE_STATE };
   private scope: Scope | null = null;
-  private state: PlaybackState = 'idle';
   private sentences: SessionSentence[] = [];
   private index = 0;
-  private seekChar: number | null = null;
-  private voices: Record<Lang, string> = { ...DEFAULT_VOICE_BY_LANG };
+  private textBase = 0;
+
+  private engine: EnginePort | null = null;
+  private engineReady = false;
+  private engineDevice: string = 'none';
+  private devicePref: EnginePreference = 'webgpu';
+  private lastSavedEngine: EnginePreference | null = null;
+  private pendingStatus: {
+    promise: Promise<ModelStatusEvent>;
+    resolve: (event: ModelStatusEvent) => void;
+    reject: (error: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
+  private pendingClear: { promise: Promise<void>; finish: () => void } | null = null;
+  /** Bumped whenever the worker is replaced; stale model-status waits are ignored. */
+  private engineEpoch = 0;
+
+  private voices: Record<Lang, string> = {
+    en: defaultVoiceFor('en'),
+    es: defaultVoiceFor('es'),
+  };
   private speed = DEFAULT_SPEED;
   private langOverride: LangOverride = 'auto';
-  private words: WordTiming[] | null = null;
-  private buffer: AudioBuffer | null = null;
-  private source: AudioBufferSourceNode | null = null;
-  private startedAt = 0;
-  private startOffset = 0;
-  private currentJobId: string | null = null;
+
+  private buffered = new Map<number, BufferedSentence>();
+  private requested = new Set<number>();
+  private jobs = new Map<string, JobInfo>();
+  private scheduled: ScheduledSegment[] = [];
+  private skipped = new Set<number>();
+
+  private ctx: AudioContextLike | null = null;
+  private positionTimer: ReturnType<typeof setTimeout> | null = null;
+  private requestTimer: ReturnType<typeof setTimeout> | null = null;
+  private loadTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly synthesisTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private pausedTimer: ReturnType<typeof setTimeout> | null = null;
+
   private jobSeq = 0;
-  private positionTimer: ReturnType<typeof setInterval> | null = null;
-  private autoPlay = true;
-  private awaitingReady = false;
+  private sessionToken = 0;
+  private gpuFallbackUsed = false;
+  private workerRecoveryUsed = false;
+  private readonly noticesSent = new Set<NoticeKind>();
+  private rtfSamples: number[] = [];
+  private slowDeviceNotified = false;
+  private downloadBytes: number | undefined;
+  private disposed = false;
+  private lastResyncAt = -Infinity;
+  /** Consent already granted in this offscreen document: retrying a download must not re-ask. */
+  private modelConsentGranted = false;
 
   constructor(deps: PlaybackControllerDeps) {
-    this.emit = deps.emit;
-    this.createWorker = deps.createWorker ?? createDefaultWorker;
+    this.emitEvent = deps.emit;
+    this.createEngine = deps.createEngine ?? createWorkerEnginePort;
+    this.createAudioContext = deps.createAudioContext ?? createBrowserAudioContext;
+    this.settings = deps.settings ?? IN_MEMORY_SETTINGS;
+    this.now = deps.now ?? (() => Date.now());
+    this.closeOffscreen = deps.closeOffscreen;
+    this.wasmPaths = deps.wasmPaths ?? defaultWasmPaths;
+    this.config = { ...DEFAULT_CONTROLLER_CONFIG, ...deps.config };
   }
 
+  // --- introspection -------------------------------------------------------------------------
+
   getState(): PlaybackState {
-    return this.state;
+    return this.machine.state;
   }
 
   getScope(): Scope | null {
     return this.scope;
   }
 
+  snapshot(): ControllerSnapshot {
+    const scope = this.scope;
+    return {
+      state: this.machine.state,
+      sessionId: scope?.sessionId ?? null,
+      generationId: scope?.generationId ?? null,
+      index: this.index,
+      scheduled: this.scheduled.map((segment) => segment.index),
+      buffered: [...this.buffered.keys()],
+      requested: [...this.requested],
+      autoplay: this.machine.autoplay,
+      device: this.devicePref,
+      ...(this.machine.downloadSizeBytes === undefined
+        ? {}
+        : { downloadSizeBytes: this.machine.downloadSizeBytes }),
+    };
+  }
+
+  // --- commands ------------------------------------------------------------------------------
+
   handleCommand(command: ContentCommand): void {
+    if (this.disposed) return;
     if (command.type === 'startSession') {
-      this.startSession(command);
+      this.beginSession(command);
       return;
     }
-    if (this.scope === null) return;
-    if (command.sessionId !== this.scope.sessionId) return;
-    // A generation the controller has not produced yet cannot be legitimate.
-    if (command.generationId > this.scope.generationId) return;
+    const scope = this.scope;
+    if (scope === null) {
+      if (RESYNC_COMMANDS.has(command.type)) this.requestResync(command);
+      // A late consent answer for an already-ended session must not resurrect it.
+      return;
+    }
+    if (command.sessionId !== scope.sessionId) return;
+    // A generation the controller has not produced yet cannot be legitimate; older ones are
+    // still accepted because the content echoes the last generation it saw.
+    if (command.generationId > scope.generationId) return;
 
     switch (command.type) {
       case 'play':
@@ -143,16 +429,16 @@ export class PlaybackController {
         this.resume();
         break;
       case 'stop':
-        this.stop();
+        this.stopSession();
         break;
       case 'seek':
         this.seek(command.sentenceId, command.charOffset);
         break;
       case 'nextBlock':
-        this.jumpBlock(1);
+        this.navigate(1);
         break;
       case 'prevBlock':
-        this.jumpBlock(-1);
+        this.navigate(-1);
         break;
       case 'setVoice':
         this.setVoice(command.voice);
@@ -163,480 +449,1228 @@ export class PlaybackController {
       case 'setLangOverride':
         this.setLangOverride(command.langOverride);
         break;
+      case 'skipSentence':
+        this.skipSentence(command.sentenceId);
+        break;
+      case 'consentDownload':
+        if (this.machine.state !== 'downloadConsent') return;
+        this.modelConsentGranted = true;
+        this.transition({ type: 'consent' });
+        this.startEngineLoad();
+        break;
+      case 'declineDownload':
+        if (this.machine.state !== 'downloadConsent') return;
+        this.emitNotice('downloadConsent', 'Voice model not downloaded. Press play to download it.');
+        this.stopSession();
+        break;
+      default:
+        break;
     }
   }
 
-  dispose(): void {
-    this.stopAudio();
-    this.worker?.terminate();
-    this.worker = null;
-    void this.ctx?.close();
-    this.ctx = null;
-    this.scope = null;
-    this.state = 'idle';
-  }
+  // --- session lifecycle ---------------------------------------------------------------------
 
-  // --- session -------------------------------------------------------------------------------
+  private beginSession(command: Extract<ContentCommand, { type: 'startSession' }>): void {
+    // PB-6: one active session per profile. The replaced tab is told to show "Stopped".
+    this.endSession({ notifyPrevious: true });
+    this.sessionToken += 1;
+    this.scope = {
+      sessionId: command.sessionId,
+      generationId: Number.isInteger(command.generationId) ? Math.max(0, command.generationId) : 0,
+    };
+    this.sentences = Array.isArray(command.sentences) ? command.sentences.slice() : [];
+    this.index = this.clampIndex(command.startSentence);
+    this.textBase = this.clampTextBase(this.index, command.startChar);
+    this.gpuFallbackUsed = false;
+    this.workerRecoveryUsed = false;
+    this.rtfSamples = [];
+    this.slowDeviceNotified = false;
+    this.skipped.clear();
 
-  private startSession(command: Extract<ContentCommand, { type: 'startSession' }>): void {
-    this.stopAudio();
-    this.scope = { sessionId: command.sessionId, generationId: command.generationId };
-    this.sentences = command.sentences;
-    this.index = Math.min(Math.max(0, command.startSentence), Math.max(0, command.sentences.length - 1));
-    this.seekChar = command.startChar >= 0 ? command.startChar : null;
-    this.currentJobId = null;
-    this.words = null;
-    this.autoPlay = true;
     if (this.sentences.length === 0) {
-      this.setState('finished');
+      this.transition({ type: 'start' });
+      this.transition({ type: 'finish' });
       return;
     }
-    // Drop any work left over from a previous session before the new one loads.
-    this.cancelEngineWork();
-    this.setState('loadingModel');
-    void this.beginPlayback();
+    if (this.sentences.some((sentence) => sentence.langUnsupported === true)) {
+      this.emitNotice('languageUnsupported');
+    }
+    void this.prepareModel(this.sessionToken);
   }
 
   /**
-   * Reads the user's settings, then asks the worker to load the engine. The worker's `load` is
-   * idempotent, so the model is only downloaded/initialized once per offscreen document.
+   * Asks the worker whether the model is cached (AC-ER-1). Not cached → consent state; cached →
+   * load. Settings come from the service worker because offscreen documents only get
+   * `chrome.runtime`.
    */
-  private async beginPlayback(): Promise<void> {
-    await this.loadSettings();
+  private async prepareModel(token: number): Promise<void> {
+    this.transition({ type: 'start' });
+    let loaded: ControllerSettings;
+    try {
+      loaded = await this.settings.load();
+    } catch {
+      loaded = { sync: cloneDefaultSync(), engine: 'webgpu' };
+    }
+    if (this.disposed || token !== this.sessionToken || this.scope === null) return;
+    this.applySettings(loaded.sync);
+    this.devicePref = loaded.engine;
+    this.ensureEngine();
+
+    const epoch = this.engineEpoch;
+    let status: ModelStatusEvent;
+    try {
+      status = await this.queryModelStatus();
+    } catch {
+      // A recovery (GPU fallback / worker restart) replaces the worker while this wait is open;
+      // the recovery path already owns the next load.
+      if (epoch !== this.engineEpoch) return;
+      if (!this.disposed && token === this.sessionToken) {
+        this.fail('engine', 'The voice engine did not respond. Press play to try again.');
+      }
+      return;
+    }
+    if (this.disposed || token !== this.sessionToken || this.scope === null) return;
+    this.downloadBytes = status.bytes;
+    if (!status.cached && !this.modelConsentGranted) {
+      this.transition({ type: 'needDownload', sizeBytes: status.bytes });
+      return;
+    }
+    // Consent was already given (retry after a failed download) or the model is cached.
+    this.startEngineLoad();
+  }
+
+  private applySettings(sync: SyncSettings): void {
+    this.voices = { en: resolveVoice(sync, 'en'), es: resolveVoice(sync, 'es') };
+    this.speed = clampSpeed(sync.speed);
+    this.langOverride = sync.langOverride;
+  }
+
+  private startEngineLoad(): void {
     const scope = this.scope;
     if (scope === null) return;
-    this.awaitingReady = true;
-    this.setupWorker();
-    this.postToWorker({
+    this.ensureEngine();
+    this.engineReady = false;
+    const request = {
       type: 'load',
       sessionId: scope.sessionId,
       generationId: scope.generationId,
-      opts: { device: 'auto', wasmPaths: defaultWasmPaths() },
-    });
+      opts: { device: this.engineDeviceOption(), wasmPaths: this.wasmPaths() },
+    };
+    this.engine?.post(request);
+    this.armLoadTimer();
   }
 
-  private async loadSettings(): Promise<void> {
-    try {
-      const settings = await getSyncSettings();
-      this.voices = { en: resolveVoice(settings, 'en'), es: resolveVoice(settings, 'es') };
-      this.speed = clampSpeed(settings.speed);
-      this.langOverride = settings.langOverride;
-    } catch {
-      // Defaults are already in place; settings failures must not block reading.
+  /** `webgpu` preference resolves availability like `auto`; `wasm` forces the WASM build. */
+  private engineDeviceOption(): 'auto' | 'wasm' {
+    return this.devicePref === 'wasm' ? 'wasm' : 'auto';
+  }
+
+  private ensureEngine(): void {
+    if (this.engine !== null) return;
+    const engine = this.createEngine();
+    engine.onMessage((data) => {
+      if (this.engine === engine) this.handleEngineMessage(data);
+    });
+    engine.onError((error) => {
+      if (this.engine === engine) this.handleEngineCrash(error);
+    });
+    this.engine = engine;
+    this.engineReady = false;
+  }
+
+  private destroyEngine(): void {
+    const engine = this.engine;
+    this.engine = null;
+    this.engineReady = false;
+    this.engineEpoch += 1;
+    if (this.pendingStatus !== null) {
+      const pending = this.pendingStatus;
+      this.pendingStatus = null;
+      clearTimeout(pending.timer);
+      pending.reject(new Error('engine replaced'));
     }
+    if (engine !== null) {
+      try {
+        engine.terminate();
+      } catch {
+        // Terminating a dead worker is not an error.
+      }
+    }
+    this.clearLoadTimer();
   }
 
-  private setupWorker(): void {
-    if (this.worker !== null) return;
-    const worker = this.createWorker();
-    worker.addEventListener('message', (message: MessageEvent<unknown>) => {
-      if (!isEngineWorkerEvent(message.data)) return;
-      this.handleWorkerEvent(message.data);
-    });
-    this.worker = worker;
-  }
-
-  private handleWorkerEvent(event: EngineWorkerEvent): void {
+  /** Ends the current session, optionally telling the replaced tab that it was stopped. */
+  private endSession(options: { notifyPrevious: boolean }): void {
+    this.sessionToken += 1;
     const scope = this.scope;
-    if (scope === null || event.sessionId !== scope.sessionId) return;
+    this.stopAllSources();
+    this.clearQueue();
+    this.stopPositionClock();
+    if (scope !== null) {
+      this.sendCancel(scope);
+      if (options.notifyPrevious) {
+        this.emitEvent({ type: 'state', ...scope, state: 'idle' });
+      }
+    }
+    this.scope = null;
+    this.sentences = [];
+    this.index = 0;
+    this.textBase = 0;
+    this.machine = { ...INITIAL_MACHINE_STATE };
+    this.syncLifecycleTimers();
+  }
 
-    switch (event.type) {
+  private stopSession(): void {
+    this.endSession({ notifyPrevious: true });
+    this.downloadBytes = undefined;
+  }
+
+  // --- model status / options -----------------------------------------------------------------
+
+  queryModelStatus(): Promise<ModelStatusEvent> {
+    if (this.pendingStatus !== null) return this.pendingStatus.promise;
+    this.ensureEngine();
+    const engine = this.engine;
+    if (engine === null) return Promise.reject(new Error('no engine'));
+    const scope = this.scope ?? { sessionId: 'ra_control', generationId: 0 };
+    let resolveFn: (event: ModelStatusEvent) => void = () => {};
+    let rejectFn: (error: Error) => void = () => {};
+    const promise = new Promise<ModelStatusEvent>((resolve, reject) => {
+      resolveFn = resolve;
+      rejectFn = reject;
+    });
+    const timer = setTimeout(() => {
+      if (this.pendingStatus === null) return;
+      this.pendingStatus = null;
+      rejectFn(new Error('model status timed out'));
+    }, this.config.modelStatusTimeoutMs);
+    this.pendingStatus = {
+      promise,
+      timer,
+      resolve: (event) => {
+        clearTimeout(timer);
+        this.pendingStatus = null;
+        resolveFn(event);
+      },
+      reject: (error) => {
+        clearTimeout(timer);
+        this.pendingStatus = null;
+        rejectFn(error);
+      },
+    };
+    engine.post({
+      type: 'modelStatus',
+      sessionId: scope.sessionId,
+      generationId: scope.generationId,
+      device: this.engineDeviceOption(),
+    });
+    return promise;
+  }
+
+  /** Options page: engine/model variant and download status (UI-5). */
+  async modelStatus(preferred?: EnginePreference): Promise<{
+    device: 'webgpu' | 'wasm';
+    variant: 'fp32' | 'q8';
+    cached: boolean;
+    bytes: number;
+  }> {
+    if (preferred === 'webgpu' || preferred === 'wasm') this.devicePref = preferred;
+    const status = await this.queryModelStatus();
+    // No session was started just for an options-page query: let the idle timer close the document.
+    this.syncLifecycleTimers();
+    const device: 'webgpu' | 'wasm' = status.variant === 'fp32' ? 'webgpu' : 'wasm';
+    return { device, variant: status.variant, cached: status.cached, bytes: status.bytes };
+  }
+
+  /** Options page: release the model + voices and reset download state. */
+  async clearModel(): Promise<void> {
+    if (this.scope !== null) this.stopSession();
+    this.ensureEngine();
+    const engine = this.engine;
+    if (engine === null) return;
+    const scope = this.scope ?? { sessionId: 'ra_control', generationId: 0 };
+    if (this.pendingClear !== null) {
+      await this.pendingClear.promise;
+      return;
+    }
+    let finish: () => void = () => {};
+    const promise = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pendingClear === null) return;
+        this.pendingClear = null;
+        reject(new Error('clearing the model timed out'));
+      }, this.config.modelStatusTimeoutMs);
+      finish = () => {
+        clearTimeout(timer);
+        this.pendingClear = null;
+        resolve();
+      };
+    });
+    this.pendingClear = { promise, finish };
+    engine.post({
+      type: 'clearModel',
+      sessionId: scope.sessionId,
+      generationId: scope.generationId,
+    });
+    await promise;
+    this.engineReady = false;
+    this.modelConsentGranted = false;
+    await this.settings.save({ modelDownloaded: false });
+  }
+
+  // --- engine messages -----------------------------------------------------------------------
+
+  private handleEngineMessage(raw: unknown): void {
+    if (isModelStatusEvent(raw)) {
+      this.pendingStatus?.resolve(raw);
+      return;
+    }
+    if (isModelClearedEvent(raw)) {
+      this.pendingClear?.finish();
+      return;
+    }
+    if (!isEngineWorkerEvent(raw)) return;
+    switch (raw.type) {
       case 'ready':
-        if (!this.awaitingReady) return;
-        this.awaitingReady = false;
-        this.synthesizeCurrent();
+        this.handleReady(raw);
         break;
-      case 'progress':
-        this.emit({ type: 'downloadProgress', ...scope, loaded: event.loaded, total: event.total, ...(event.file === undefined ? {} : { file: event.file }) });
+      case 'progress': {
+        const scope = this.scope;
+        if (scope === null || raw.sessionId !== scope.sessionId) break;
+        // A long download is not a hung worker: keep the watchdog alive while bytes arrive.
+        if (this.loadTimer !== null) this.armLoadTimer();
+        this.emitEvent({
+          type: 'downloadProgress',
+          ...scope,
+          loaded: raw.loaded,
+          total: raw.total,
+          ...(raw.file === undefined ? {} : { file: raw.file }),
+        });
         break;
+      }
       case 'result':
-        if (event.jobId !== this.currentJobId) return;
-        if (event.generationId < scope.generationId) return;
-        this.playResult(event.result.audio, event.result.sampleRate, event.result.words);
+        this.handleResult(raw);
         break;
       case 'error':
-        if (event.jobId !== undefined && event.jobId !== this.currentJobId) return;
-        if (event.generationId < scope.generationId) return;
-        this.currentJobId = null;
-        this.setState('error', { code: 'engine', message: event.error.message });
+        this.handleEngineError(raw);
+        break;
+      default:
         break;
     }
   }
 
-  // --- generation / synthesis ----------------------------------------------------------------
+  private handleReady(event: Extract<EngineWorkerEvent, { type: 'ready' }>): void {
+    this.clearLoadTimer();
+    this.engineReady = true;
+    this.engineDevice = event.device;
+    if (event.device === 'webgpu' || event.device === 'wasm') {
+      void this.persistDevice(event.device);
+    }
+    if (this.scope === null) return;
+    this.transition({ type: 'ready' });
+    this.requestLookAhead();
+  }
 
-  private requireScope(): Scope {
+  private async persistDevice(device: EnginePreference): Promise<void> {
+    if (this.lastSavedEngine === device) return;
+    this.lastSavedEngine = device;
+    try {
+      await this.settings.save({ engine: device, modelDownloaded: true });
+    } catch {
+      // Remembering the device must never break playback.
+    }
+  }
+
+  private handleResult(event: Extract<EngineWorkerEvent, { type: 'result' }>): void {
     const scope = this.scope;
-    if (scope === null) throw new Error('No active session');
-    return scope;
-  }
+    if (scope === null) return;
+    if (event.sessionId !== scope.sessionId || event.generationId !== scope.generationId) return;
+    const info = this.jobs.get(event.jobId);
+    if (info === undefined) return;
+    this.jobs.delete(event.jobId);
+    this.clearSynthesisTimer(event.jobId);
+    this.requested.delete(info.index);
+    const sentence = this.sentences[info.index];
+    if (sentence === undefined) return;
 
-  /** Increments the generation, drops audio and queued/in-flight engine work. */
-  private interrupt(): Scope {
-    const scope = this.requireScope();
-    const wasPlaying =
-      this.state === 'playing' || this.state === 'buffering' || this.state === 'loadingModel';
-    this.scope = { sessionId: scope.sessionId, generationId: nextGeneration(scope.generationId) };
-    this.currentJobId = null;
-    this.autoPlay = wasPlaying;
-    this.stopAudio();
-    const next = this.scope;
-    this.postToWorker({ type: 'cancel', sessionId: next.sessionId, generationId: next.generationId });
-    return next;
-  }
-
-  private sentenceLang(sentence: SessionSentence): Lang {
-    return this.langOverride === 'auto' ? sentence.lang : this.langOverride;
-  }
-
-  private voiceForLang(lang: Lang): string {
-    return this.voices[lang] ?? defaultVoiceFor(lang);
-  }
-
-  private synthesizeCurrent(): void {
-    if (this.scope === null) return;
-    const sentence = this.sentences[this.index];
-    if (sentence === undefined) {
-      this.finish();
-      return;
-    }
-    const lang = this.sentenceLang(sentence);
-    const jobId = `${this.scope.sessionId}:${this.scope.generationId}:${this.index}:${++this.jobSeq}`;
-    this.currentJobId = jobId;
-    this.setState('buffering');
-    this.postToWorker({
-      type: 'synthesize',
-      sessionId: this.scope.sessionId,
-      generationId: this.scope.generationId,
-      jobId,
-      request: {
-        text: sentence.text,
-        lang,
-        voice: this.voiceForLang(lang),
-        speed: this.speed,
-      },
+    const audio = event.result.audio;
+    const sampleRate = event.result.sampleRate > 0 ? event.result.sampleRate : 24000;
+    const duration = audio.length / sampleRate;
+    const { words, estimated } = this.resolveWords(sentence, info.textBase, event.result, duration);
+    this.buffered.set(info.index, {
+      index: info.index,
+      textBase: info.textBase,
+      audio,
+      sampleRate,
+      duration,
+      words,
+      estimated,
     });
+    this.measureRealTimeFactor(info, duration);
+    this.pump();
+    this.requestLookAhead();
   }
 
-  private postToWorker(message: Parameters<Worker['postMessage']>[0]): void {
-    this.worker?.postMessage(message);
+  private resolveWords(
+    sentence: SessionSentence,
+    textBase: number,
+    result: SynthesisResult,
+    duration: number,
+  ): { words: WordTiming[]; estimated: boolean } {
+    const synthesized = sentence.text.slice(textBase);
+    if (areValidWordTimings(result.words, synthesized.length)) {
+      return { words: rebaseWords(result.words, textBase), estimated: false };
+    }
+    const estimate = estimateWordTimings(synthesized, duration);
+    return { words: rebaseWords(estimate, textBase), estimated: true };
   }
 
-  private cancelEngineWork(): void {
+  private measureRealTimeFactor(info: JobInfo, duration: number): void {
+    if (!(duration > 0)) return;
+    const wall = (this.now() - info.startedAt) / 1000;
+    if (!Number.isFinite(wall) || wall < 0) return;
+    this.rtfSamples.push(wall / duration);
+    if (this.rtfSamples.length > 3) this.rtfSamples.shift();
+    if (
+      !this.slowDeviceNotified &&
+      this.engineDevice === 'wasm' &&
+      this.rtfSamples.length === 3 &&
+      this.rtfSamples.every((ratio) => ratio > 1)
+    ) {
+      this.slowDeviceNotified = true;
+      this.emitNotice('slowDevice');
+    }
+  }
+
+  private handleEngineError(event: Extract<EngineWorkerEvent, { type: 'error' }>): void {
+    const error: EngineError = event.error;
+    if (error.code === 'cancelled') return;
+    const scope = this.scope;
+    if (scope === null || event.sessionId !== scope.sessionId) return;
+    if (event.jobId !== undefined) {
+      const info = this.jobs.get(event.jobId);
+      if (info === undefined) return;
+      this.jobs.delete(event.jobId);
+      this.clearSynthesisTimer(event.jobId);
+      this.requested.delete(info.index);
+    }
+
+    switch (error.code) {
+      case 'gpu-failure':
+        this.fallbackToWasm();
+        return;
+      case 'storage-quota': {
+        const needed = formatMegabytes(error.neededBytes ?? this.downloadBytes);
+        this.fail(
+          'storage',
+          needed === ''
+            ? 'Not enough storage for the voice model. Free up space and press play to retry.'
+            : `Not enough storage for the voice model (${needed} needed). Free up space and press play to retry.`,
+        );
+        return;
+      }
+      case 'download-failed':
+        this.fail('network', 'The voice model download failed. Press play to retry.');
+        return;
+      case 'load-failed':
+        this.fail('engine', 'The voice engine could not start. Press play to retry.');
+        return;
+      case 'synthesis-failed':
+        this.fail('engine', 'The voice engine could not generate speech. Press play to retry.');
+        return;
+      case 'not-implemented':
+      case 'voice-mismatch':
+      case 'unknown':
+      default:
+        this.fail('engine', error.message || 'The voice engine failed. Press play to retry.');
+        return;
+    }
+  }
+
+  /** ER-5: reload on WASM once, continue from the current sentence, one-time notice. */
+  private fallbackToWasm(): void {
     if (this.scope === null) return;
-    this.postToWorker({
-      type: 'cancel',
-      sessionId: this.scope.sessionId,
-      generationId: this.scope.generationId,
-    });
-  }
-
-  // --- playback ------------------------------------------------------------------------------
-
-  private ensureAudioContext(): AudioContext {
-    if (this.ctx === null) this.ctx = new AudioContext();
-    return this.ctx;
-  }
-
-  private playResult(audio: Float32Array, sampleRate: number, words?: WordTiming[]): void {
-    this.stopAudio();
-    if (audio.length === 0) {
-      this.advance();
+    if (this.devicePref === 'wasm') {
+      this.fail('engine', 'The voice engine failed. Press play to try again.');
       return;
     }
-    const ctx = this.ensureAudioContext();
-    const buffer = ctx.createBuffer(1, audio.length, sampleRate);
-    // The engine hands over a plain Float32Array; AudioBuffer.copyToChannel narrows the buffer type.
-    buffer.copyToChannel(audio as Float32Array<ArrayBuffer>, 0);
-    this.buffer = buffer;
-    this.words = words !== undefined && words.length > 0 ? words : null;
-
-    // Seeking to a character starts playback at the matching word.
-    this.startOffset = 0;
-    if (this.seekChar !== null && this.words !== null) {
-      const target = this.words.find((word) => word.charEnd > (this.seekChar ?? 0));
-      this.startOffset = target?.start ?? 0;
-    }
-    this.seekChar = null;
-
-    if (!this.autoPlay) {
-      this.setState('paused');
-      this.emitPosition(this.startOffset);
+    if (this.gpuFallbackUsed) {
+      this.fail('engine', 'The voice engine failed. Press play to try again.');
       return;
     }
-    this.startSource(ctx, buffer);
+    this.gpuFallbackUsed = true;
+    this.lastSavedEngine = null;
+    this.devicePref = 'wasm';
+    this.emitNotice('slowerMode');
+    void this.settings.save({ engine: 'wasm' });
+    this.reloadEngine();
   }
 
-  private startSource(ctx: AudioContext, buffer: AudioBuffer): void {
-    void ctx.resume();
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(ctx.destination);
-    source.onended = (): void => {
-      if (this.source !== source) return;
-      this.source = null;
-      this.stopPositionTimer();
-      this.advance();
-    };
-    this.source = source;
-    this.startedAt = ctx.currentTime;
-    source.start(0, Math.min(this.startOffset, Math.max(0, buffer.duration - 0.01)));
-    this.setState('playing');
-    this.startPositionTimer();
+  /** ER-8: recreate the worker once, reload from cache and resume the current sentence. */
+  private handleEngineCrash(_error: unknown): void {
+    if (this.scope === null) {
+      this.destroyEngine();
+      return;
+    }
+    if (this.workerRecoveryUsed) {
+      this.fail('engine', 'The voice engine stopped responding. Press play to try again.');
+      return;
+    }
+    this.workerRecoveryUsed = true;
+    this.emitNotice('engineReloaded');
+    this.destroyEngine();
+    this.reloadEngine();
   }
 
-  private advance(): void {
-    this.currentJobId = null;
-    this.index += 1;
+  private reloadEngine(): void {
+    if (this.scope === null) return;
+    this.bumpGeneration();
+    this.transition({ type: 'reload' });
+    this.ensureEngine();
+    this.startEngineLoad();
+  }
+
+  // --- synthesis queue -----------------------------------------------------------------------
+
+  private requestLookAhead(): void {
+    if (this.scope === null || !this.engineReady) return;
+    // A looked-ahead sentence whose DOM range vanished is never played: step over it and keep
+    // going (EX-7 / AC-HL-6). Finishing is the only alternative when it was the last sentence.
+    while (this.index < this.sentences.length && this.skipped.has(this.index)) {
+      this.index += 1;
+      this.textBase = 0;
+    }
     if (this.index >= this.sentences.length) {
       this.finish();
       return;
     }
-    this.words = null;
-    this.buffer = null;
-    this.autoPlay = true;
-    this.synthesizeCurrent();
+    for (let offset = 0; offset <= this.config.lookAhead; offset += 1) {
+      const index = this.index + offset;
+      if (index >= this.sentences.length) break;
+      if (this.skipped.has(index)) continue;
+      if (this.isKnown(index)) continue;
+      this.requestSentence(index);
+    }
+    // Empty/whitespace sentences are "buffered" instantly; schedule past them.
+    this.pump();
+  }
+
+  private isKnown(index: number): boolean {
+    return (
+      this.requested.has(index) ||
+      this.buffered.has(index) ||
+      this.scheduled.some((segment) => segment.index === index)
+    );
+  }
+
+  private requestSentence(index: number): void {
+    const scope = this.scope;
+    const sentence = this.sentences[index];
+    if (scope === null || sentence === undefined) return;
+    if (this.isKnown(index)) return;
+    const textBase = index === this.index ? this.textBase : 0;
+    const text = sentence.text.slice(textBase);
+    if (text.trim() === '') {
+      this.buffered.set(index, {
+        index,
+        textBase,
+        audio: new Float32Array(0),
+        sampleRate: 24000,
+        duration: 0,
+        words: [],
+        estimated: true,
+      });
+      return;
+    }
+    const lang = this.langFor(sentence);
+    const jobId = `${scope.sessionId}:${scope.generationId}:${index}:${++this.jobSeq}`;
+    this.jobs.set(jobId, { index, textBase, startedAt: this.now() });
+    this.requested.add(index);
+    this.engine?.post({
+      type: 'synthesize',
+      sessionId: scope.sessionId,
+      generationId: scope.generationId,
+      jobId,
+      request: {
+        text,
+        lang,
+        voice: this.voiceFor(lang),
+        speed: this.speed,
+      },
+    });
+    this.armSynthesisTimer(jobId);
+  }
+
+  /** Coalesces a burst of interruptions into one synthesis request for the final target. */
+  private deferRequest(): void {
+    if (this.requestTimer !== null) clearTimeout(this.requestTimer);
+    this.requestTimer = setTimeout(() => {
+      this.requestTimer = null;
+      this.requestLookAhead();
+    }, this.config.requestDelayMs);
+  }
+
+  private langFor(sentence: SessionSentence): Lang {
+    return this.langOverride === 'auto' ? sentence.lang : this.langOverride;
+  }
+
+  private voiceFor(lang: Lang): string {
+    return this.voices[lang] ?? defaultVoiceFor(lang);
+  }
+
+  // --- audio scheduling ----------------------------------------------------------------------
+
+  private getContext(): AudioContextLike {
+    if (this.ctx === null) this.ctx = this.createAudioContext();
+    return this.ctx;
+  }
+
+  /**
+   * Schedules every buffered sentence that follows the playhead, back to back, adding the PB-5
+   * silence as scheduling space between blocks. Called after every result so the next sentence is
+   * already queued while the current one plays (PB-4).
+   */
+  private pump(): void {
+    if (this.scope === null || this.buffered.size === 0) return;
+    const ctx = this.getContext();
+    let guard = 0;
+    while (guard < this.sentences.length + 2) {
+      guard += 1;
+      const last = this.scheduled[this.scheduled.length - 1];
+      let nextIndex = last === undefined ? this.index : last.index + 1;
+
+      // Sentences whose DOM range vanished are stepped over and never scheduled (EX-7).
+      while (nextIndex < this.sentences.length && this.skipped.has(nextIndex)) {
+        this.buffered.delete(nextIndex);
+        if (last === undefined) {
+          this.index = nextIndex + 1;
+          this.textBase = 0;
+        }
+        nextIndex += 1;
+      }
+      if (nextIndex >= this.sentences.length) {
+        if (last === undefined && this.index >= this.sentences.length) {
+          this.finish();
+          return;
+        }
+        break;
+      }
+
+      const entry = this.buffered.get(nextIndex);
+      if (entry === undefined) break;
+      this.buffered.delete(nextIndex);
+
+      if (entry.duration <= 0) {
+        if (nextIndex === this.index && last === undefined) {
+          this.index = nextIndex + 1;
+          this.textBase = 0;
+          if (this.index >= this.sentences.length) {
+            this.finish();
+            return;
+          }
+          continue;
+        }
+        continue;
+      }
+
+      const startAt = last === undefined ? Math.max(0, ctx.currentTime) : last.endAt;
+      const buffer = ctx.createBuffer(1, entry.audio.length, entry.sampleRate);
+      buffer.copyToChannel(entry.audio, 0);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      const gap = blockGap(
+        this.sentences[nextIndex],
+        this.sentences[nextIndex + 1],
+        this.config.blockGapSeconds,
+      );
+      const segment: ScheduledSegment = {
+        index: nextIndex,
+        textBase: entry.textBase,
+        source,
+        words: entry.words,
+        estimated: entry.estimated,
+        startAt,
+        duration: buffer.duration,
+        endAt: startAt + buffer.duration + gap,
+        ended: false,
+        stopped: false,
+      };
+      source.onended = () => this.handleSegmentEnded(segment);
+      this.scheduled.push(segment);
+      try {
+        source.start(startAt);
+      } catch {
+        // A closed context rejects new sources; the next session creates a fresh one.
+      }
+    }
+
+    const hasTarget = this.scheduled.some((segment) => segment.index === this.index);
+    if (!hasTarget) return;
+    this.transition({ type: 'audioReady' });
+    if (this.machine.autoplay) {
+      const ctxState = this.getContext().state;
+      if (ctxState !== 'running') {
+        void this.getContext()
+          .resume()
+          .catch(() => {
+            // Autoplay may be blocked until the next user gesture; the next state event retries.
+          });
+      }
+      this.startPositionClock();
+    } else {
+      this.emitPosition(this.getContext().currentTime);
+    }
+  }
+
+  private handleSegmentEnded(segment: ScheduledSegment): void {
+    if (segment.ended || segment.stopped) return;
+    segment.ended = true;
+    const position = this.scheduled.indexOf(segment);
+    if (position >= 0) this.scheduled.splice(position, 1);
+    if (this.scope === null) return;
+
+    if (segment.index >= this.sentences.length - 1) {
+      this.finish();
+      return;
+    }
+    if (this.scheduled.some((candidate) => candidate.index > segment.index)) return;
+
+    // The next sentence is not ready: show buffering instead of a silent gap (ER-6).
+    this.index = segment.index + 1;
+    this.textBase = 0;
+    this.transition({ type: 'audioMissing' });
+    this.requestLookAhead();
+    this.schedulePositionTick(this.ctx?.currentTime ?? 0);
   }
 
   private finish(): void {
-    this.stopAudio();
-    this.currentJobId = null;
-    this.setState('finished');
+    if (this.scope === null) return;
+    this.stopAllSources();
+    this.clearQueue();
+    this.sendCancel(this.scope);
+    this.transition({ type: 'finish' });
   }
 
+  private stopAllSources(): void {
+    const segments = this.scheduled;
+    this.scheduled = [];
+    for (const segment of segments) {
+      segment.stopped = true;
+      segment.source.onended = null;
+      try {
+        segment.source.stop();
+      } catch {
+        // Already stopped.
+      }
+      try {
+        segment.source.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    }
+  }
+
+  private clearQueue(): void {
+    this.buffered.clear();
+    this.requested.clear();
+    this.jobs.clear();
+    if (this.requestTimer !== null) {
+      clearTimeout(this.requestTimer);
+      this.requestTimer = null;
+    }
+    for (const timer of this.synthesisTimers.values()) clearTimeout(timer);
+    this.synthesisTimers.clear();
+  }
+
+  /** Interrupts and moves playback to a new position, requesting audio after a short coalescing window. */
+  private restartAt(index: number, textBase: number, playing: boolean, emitPosition: boolean): void {
+    if (this.scope === null || this.sentences.length === 0) return;
+    const target = this.clampIndex(index);
+    this.bumpGeneration();
+    this.index = target;
+    this.textBase = this.clampTextBase(target, textBase);
+    this.transition({ type: 'restart', playing });
+    if (playing) {
+      if (this.ctx !== null && this.ctx.state !== 'running') {
+        void this.ctx.resume().catch(() => {});
+      }
+    }
+    if (emitPosition) this.emitSentencePosition();
+    this.deferRequest();
+  }
+
+  /** Increments the generation, drops audio and cancels queued/in-flight engine work. */
+  private bumpGeneration(): void {
+    const scope = this.scope;
+    if (scope === null) return;
+    this.scope = { sessionId: scope.sessionId, generationId: nextGeneration(scope.generationId) };
+    this.stopAllSources();
+    this.clearQueue();
+    this.stopPositionClock();
+    this.sendCancel(this.scope);
+  }
+
+  /**
+   * The offscreen document no longer knows this session (it was closed after idling or discarded by
+   * Chrome). Ask the content script to resend it, throttled so a burst of commands asks once.
+   */
+  private requestResync(command: ContentCommand): void {
+    if (this.disposed) return;
+    const now = this.now();
+    if (now - this.lastResyncAt < 1_000) return;
+    this.lastResyncAt = now;
+    this.emitEvent({
+      type: 'resync',
+      sessionId: command.sessionId,
+      generationId: command.generationId,
+    });
+  }
+
+  private sendCancel(scope: Scope): void {
+    this.engine?.post({
+      type: 'cancel',
+      sessionId: scope.sessionId,
+      generationId: scope.generationId,
+    });
+  }
+
+  // --- playback commands ---------------------------------------------------------------------
+
   private play(): void {
-    if (this.state === 'playing') return;
-    if (this.state === 'paused' && this.ctx !== null && this.buffer !== null) {
-      this.resume();
-      return;
+    switch (this.machine.state) {
+      case 'paused':
+        this.resume();
+        return;
+      case 'finished':
+        this.restartAt(0, 0, true, true);
+        return;
+      case 'error':
+        this.retry();
+        return;
+      case 'idle':
+      case 'downloadConsent':
+        return;
+      default:
+        this.transition({ type: 'play', audioReady: this.hasAudioForPlayhead() });
+        if (this.machine.state === 'playing') this.startPositionClock();
+        return;
     }
-    if (this.state === 'buffering' || this.state === 'loadingModel') {
-      this.autoPlay = true;
-      return;
-    }
-    this.autoPlay = true;
-    if (this.state === 'finished') this.index = 0;
-    this.rewind();
   }
 
   private pause(): void {
-    if (this.state === 'playing') {
-      this.emitPosition();
-      this.stopPositionTimer();
-      if (this.ctx !== null) void this.ctx.suspend();
-      this.setState('paused');
-      return;
+    const state = this.machine.state;
+    if (state !== 'playing' && state !== 'buffering' && state !== 'loadingModel') return;
+    if (state === 'playing') this.emitPosition(this.ctx?.currentTime ?? 0);
+    this.stopPositionClock();
+    if (this.ctx !== null && this.ctx.state !== 'suspended') {
+      void this.ctx.suspend().catch(() => {});
     }
-    // Pausing while the current sentence is still loading: remember the intent, show the pause
-    // immediately, and start paused once the audio arrives.
-    if (this.state === 'buffering') {
-      this.autoPlay = false;
-      this.setState('paused');
-    } else if (this.state === 'loadingModel') {
-      this.autoPlay = false;
-    }
+    this.transition({ type: 'pause' });
   }
 
   private resume(): void {
-    if (this.state !== 'paused') return;
-    this.autoPlay = true;
-    if (this.source !== null && this.ctx !== null) {
-      void this.ctx.resume();
-      this.setState('playing');
-      this.startPositionTimer();
+    if (this.machine.state !== 'paused') return;
+    const ready = this.hasAudioForPlayhead();
+    this.transition({ type: 'resume', audioReady: ready });
+    if (!ready) {
+      this.requestLookAhead();
       return;
     }
-    if (this.buffer !== null) {
-      this.startSource(this.ensureAudioContext(), this.buffer);
-      return;
+    if (this.ctx !== null && this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {});
     }
-    if (this.currentJobId !== null) {
-      // Paused while a synthesis is in flight: the result will start when it arrives.
-      this.setState('buffering');
-      return;
-    }
-    // Paused while waiting: re-request the current sentence.
-    this.rewind();
+    this.startPositionClock();
   }
 
-  private stop(): void {
-    const scope = this.scope;
-    this.stopAudio();
-    this.cancelEngineWork();
-    this.currentJobId = null;
-    this.sentences = [];
-    this.index = 0;
-    this.words = null;
-    this.buffer = null;
-    this.autoPlay = true;
-    if (scope !== null) {
-      this.scope = scope;
-      this.setState('idle');
-    }
-    this.scope = null;
+  private retry(): void {
+    this.gpuFallbackUsed = false;
+    this.workerRecoveryUsed = false;
+    this.rtfSamples = [];
+    this.textBase = 0;
+    void this.prepareModel(this.sessionToken);
   }
 
   private seek(sentenceId: string, charOffset: number): void {
-    const target = this.sentences.findIndex((sentence) => sentence.id === sentenceId);
-    if (target === -1) return;
-    this.interrupt();
-    this.index = target;
-    this.seekChar = Math.max(0, charOffset);
-    this.autoPlay = true;
-    this.rewind();
+    const index = this.sentences.findIndex((sentence) => sentence.id === sentenceId);
+    const sentence = this.sentences[index];
+    if (sentence === undefined) return;
+    const window = seekWindow(sentence.text, charOffset);
+    // SK-4: seeking always starts playback, even while paused.
+    this.restartAt(index, window.start, true, true);
   }
 
-  private jumpBlock(direction: 1 | -1): void {
+  private navigate(direction: 1 | -1): void {
     if (this.sentences.length === 0) return;
-    this.interrupt();
-    const current = this.sentences[this.index];
-    let target = this.index;
-    if (current === undefined) {
-      target = direction === 1 ? this.sentences.length - 1 : 0;
-    } else if (direction === 1) {
-      for (let i = this.index + 1; i < this.sentences.length; i += 1) {
-        if (this.sentences[i]?.blockId !== current.blockId) {
-          target = i;
-          break;
-        }
+    // After the end (or an error) the player offers Play/Read again; Next/Previous must not
+    // resurrect a paused session.
+    if (this.machine.state === 'finished' || this.machine.state === 'error') return;
+    const playing = this.machine.autoplay;
+    if (direction === 1) {
+      const target = nextBlockStart(this.sentences, this.index);
+      // NV-4: Next on the last block ends the session like PB-8.
+      if (target === null) {
+        this.finish();
+        return;
       }
-      if (target === this.index) target = this.sentences.length - 1;
-    } else {
-      // First press restarts the current block; at a block start it goes to the previous block.
-      const blockStart = this.sentences.findIndex((sentence) => sentence.blockId === current.blockId);
-      if (this.index > blockStart) {
-        target = blockStart;
-      } else {
-        let previous = 0;
-        for (let i = blockStart - 1; i >= 0; i -= 1) {
-          if (this.sentences[i]?.blockId !== current.blockId) {
-            previous = i;
-            break;
-          }
-        }
-        target = previous;
-      }
+      this.restartAt(target, 0, playing, true);
+      return;
     }
-    this.index = target;
-    this.seekChar = null;
-    this.rewind();
+    const target = previousBlockTarget(this.sentences, this.index, this.secondsIntoPlayhead());
+    this.restartAt(target, 0, playing, true);
+  }
+
+  /** True while re-synthesizing from a position makes sense (not finished/error/consent). */
+  private isLivePlaybackState(): boolean {
+    const state = this.machine.state;
+    return state === 'playing' || state === 'buffering' || state === 'paused' || state === 'loadingModel';
   }
 
   private setVoice(voice: string): void {
     const sentence = this.sentences[this.index];
     if (sentence === undefined) return;
-    const lang = this.sentenceLang(sentence);
-    this.interrupt();
-    this.voices = { ...this.voices, [lang]: voice };
-    this.rewind();
+    const lang = this.langFor(sentence);
+    this.voices = { ...this.voices, [lang]: normalizeVoiceForLang(voice, lang) };
+    // VC-3: the new voice starts at the current sentence. After the end it only applies to the
+    // next play, which must not be turned into a paused session.
+    if (this.isLivePlaybackState()) this.restartAt(this.index, 0, this.machine.autoplay, false);
   }
 
   private setSpeed(speed: number): void {
     if (this.sentences.length === 0) return;
-    this.interrupt();
     this.speed = clampSpeed(speed);
-    this.rewind();
+    // SP-2: regenerate the current sentence at the new speed.
+    if (this.isLivePlaybackState()) this.restartAt(this.index, 0, this.machine.autoplay, false);
   }
 
   private setLangOverride(langOverride: LangOverride): void {
     if (this.sentences.length === 0) return;
-    this.interrupt();
     this.langOverride = langOverride;
-    this.rewind();
+    // LG-3: applies from the current sentence.
+    if (this.isLivePlaybackState()) this.restartAt(this.index, 0, this.machine.autoplay, false);
   }
 
-  /** Drops current audio and re-synthesizes the current sentence from its start. */
-  private rewind(): void {
-    this.stopAudio();
-    this.words = null;
-    this.buffer = null;
-    if (this.scope !== null) this.synthesizeCurrent();
-  }
-
-  private stopAudio(): void {
-    this.stopPositionTimer();
-    if (this.source !== null) {
-      const source = this.source;
-      this.source = null;
-      source.onended = null;
-      try {
-        source.stop();
-      } catch {
-        // Already stopped.
+  /**
+   * The content script reports a sentence whose DOM range vanished (EX-7 / AC-HL-6). Skips it at
+   * most once, and never plays it later as look-ahead.
+   */
+  private skipSentence(sentenceId: string): void {
+    const index = this.sentences.findIndex((sentence) => sentence.id === sentenceId);
+    if (index < 0) return;
+    if (index === this.index) {
+      const next = index + 1;
+      if (next >= this.sentences.length) {
+        this.finish();
+        return;
       }
-      source.disconnect();
+      this.restartAt(next, 0, this.machine.autoplay, true);
+      return;
     }
-    this.startOffset = 0;
-    this.startedAt = 0;
+    if (index < this.index) return;
+    this.skipped.add(index);
+    this.buffered.delete(index);
+    this.requested.delete(index);
+    const segment = this.scheduled.find((candidate) => candidate.index === index);
+    if (segment !== undefined) {
+      segment.stopped = true;
+      segment.source.onended = null;
+      try {
+        segment.source.stop();
+        segment.source.disconnect();
+      } catch {
+        // Already gone.
+      }
+      this.scheduled = this.scheduled.filter((candidate) => candidate !== segment);
+    }
+    for (const [jobId, info] of [...this.jobs.entries()]) {
+      if (info.index !== index) continue;
+      this.jobs.delete(jobId);
+      this.clearSynthesisTimer(jobId);
+      const scope = this.scope;
+      if (scope !== null) {
+        this.engine?.post({
+          type: 'cancel',
+          sessionId: scope.sessionId,
+          generationId: scope.generationId,
+          jobId,
+        });
+      }
+    }
   }
 
-  // --- positions -----------------------------------------------------------------------------
+  // --- position clock ------------------------------------------------------------------------
 
-  private startPositionTimer(): void {
-    this.stopPositionTimer();
-    this.positionTimer = setInterval(() => this.emitPosition(), POSITION_INTERVAL_MS);
+  private hasAudioForPlayhead(): boolean {
+    return this.scheduled.some((segment) => segment.index === this.index);
   }
 
-  private stopPositionTimer(): void {
+  private audibleSegment(now: number): ScheduledSegment | null {
+    let audible: ScheduledSegment | null = null;
+    for (const segment of this.scheduled) {
+      if (segment.startAt <= now + 1e-3) audible = segment;
+      else break;
+    }
+    return audible;
+  }
+
+  private secondsIntoPlayhead(): number {
+    const ctx = this.ctx;
+    if (ctx === null) return 0;
+    const now = ctx.currentTime;
+    const segment = this.audibleSegment(now) ?? this.scheduled.find((item) => item.index === this.index);
+    if (segment === undefined) return 0;
+    return Math.max(0, now - segment.startAt);
+  }
+
+  private startPositionClock(): void {
+    this.schedulePositionTick(this.ctx?.currentTime ?? 0);
+  }
+
+  private stopPositionClock(): void {
     if (this.positionTimer !== null) {
-      clearInterval(this.positionTimer);
+      clearTimeout(this.positionTimer);
       this.positionTimer = null;
     }
   }
 
-  private elapsed(): number {
-    if (this.ctx === null) return this.startOffset;
-    return this.startOffset + Math.max(0, this.ctx.currentTime - this.startedAt);
+  /** setTimeout to the next word boundary (or sentence start), with a heartbeat cap (PB position). */
+  private schedulePositionTick(now: number): void {
+    this.stopPositionClock();
+    if (this.machine.state !== 'playing' && this.machine.state !== 'paused') return;
+
+    let wait = this.config.heartbeatMs / 1000;
+    for (const segment of this.scheduled) {
+      const delta = segment.startAt - now;
+      if (delta > 0.001 && delta < wait) wait = delta;
+      if (segment.startAt <= now + 1e-3) {
+        for (const word of segment.words) {
+          const boundary = segment.startAt + word.start - now;
+          if (boundary > 0.001 && boundary < wait) {
+            wait = boundary;
+            break;
+          }
+        }
+      }
+    }
+    const delay = Math.max(this.config.minTickMs, Math.round(wait * 1000));
+    this.positionTimer = setTimeout(() => {
+      this.positionTimer = null;
+      this.onPositionTick();
+    }, delay);
   }
 
-  private emitPosition(progressOverride?: number): void {
-    const sentence = this.sentences[this.index];
-    const scope = this.scope;
-    if (sentence === undefined || scope === null) return;
-    const audioTime = progressOverride !== undefined ? progressOverride : this.elapsed();
-    const duration = this.buffer?.duration ?? 0;
-
-    if (this.words !== null) {
-      const wordIndex = wordIndexAtTime(this.words, audioTime);
-      const word = wordIndex === null ? undefined : this.words[wordIndex];
-      this.emit({
-        type: 'position',
-        ...scope,
-        sentenceId: sentence.id,
-        wordIndex,
-        charStart: word?.charStart ?? 0,
-        charEnd: word?.charEnd ?? 0,
-        estimated: false,
-        audioTime,
-      });
-      return;
+  private onPositionTick(): void {
+    if (this.disposed) return;
+    if (this.machine.state !== 'playing' && this.machine.state !== 'paused') return;
+    const now = this.ctx?.currentTime ?? 0;
+    const audible = this.audibleSegment(now);
+    if (audible !== null) {
+      if (audible.index !== this.index && audible.index > this.index) {
+        this.index = audible.index;
+        this.textBase = audible.textBase;
+        this.requestLookAhead();
+      }
+      this.emitPosition(now);
+    } else if (this.scheduled.length === 0 && this.machine.state === 'playing') {
+      this.transition({ type: 'audioMissing' });
     }
+    this.schedulePositionTick(now);
+  }
 
-    const range =
-      duration > 0
-        ? estimateCharRange(sentence.text, audioTime / duration)
-        : { charStart: 0, charEnd: sentence.text.length };
-    this.emit({
+  private emitPosition(now: number): void {
+    const scope = this.scope;
+    if (scope === null) return;
+    const segment = this.audibleSegment(now) ?? this.scheduled[0];
+    if (segment === undefined) return;
+    const sentence = this.sentences[segment.index];
+    if (sentence === undefined) return;
+    const audioTime = clamp(now - segment.startAt, 0, segment.duration);
+    const wordIndex = wordIndexAtTime(segment.words, audioTime);
+    const word = wordIndex === null ? undefined : segment.words[wordIndex];
+    this.emitEvent({
+      type: 'position',
+      ...scope,
+      sentenceId: sentence.id,
+      wordIndex,
+      charStart: word?.charStart ?? segment.textBase,
+      charEnd: word?.charEnd ?? sentence.text.length,
+      estimated: segment.estimated,
+      audioTime: Math.round(audioTime * 1000) / 1000,
+    });
+  }
+
+  private emitSentencePosition(): void {
+    const scope = this.scope;
+    const sentence = this.sentences[this.index];
+    if (scope === null || sentence === undefined) return;
+    // Immediate feedback for NV-1 / NV-3: the sentence highlight moves before synthesis finishes.
+    this.emitEvent({
       type: 'position',
       ...scope,
       sentenceId: sentence.id,
       wordIndex: null,
-      charStart: range.charStart,
-      charEnd: range.charEnd,
-      estimated: true,
-      audioTime,
+      charStart: this.clampTextBase(this.index, this.textBase),
+      charEnd: sentence.text.length,
+      estimated: false,
+      audioTime: 0,
     });
   }
 
-  private setState(state: PlaybackState, error?: PlaybackError): void {
-    this.state = state;
+  // --- state / events ------------------------------------------------------------------------
+
+  private transition(event: MachineEvent): void {
+    const previous = this.machine;
+    const next = reducePlayback(previous, event);
+    this.machine = next;
+    if (machineStateChanged(previous, next) && this.scope !== null) {
+      this.emitState();
+    }
+    this.syncLifecycleTimers();
+  }
+
+  private emitState(): void {
     const scope = this.scope;
     if (scope === null) return;
-    this.emit({
-      type: 'state',
+    const message: StateMessage = { type: 'state', ...scope, state: this.machine.state };
+    if (this.machine.error !== undefined && this.machine.state === 'error') {
+      message.error = this.machine.error;
+    }
+    if (this.machine.state === 'downloadConsent' && this.machine.downloadSizeBytes !== undefined) {
+      message.downloadSizeBytes = this.machine.downloadSizeBytes;
+    }
+    this.emitEvent(message);
+  }
+
+  private fail(code: PlaybackError['code'], message: string): void {
+    if (this.scope === null) return;
+    this.stopAllSources();
+    this.clearQueue();
+    this.stopPositionClock();
+    this.transition({ type: 'fail', error: { code, message } });
+  }
+
+  private emitNotice(kind: NoticeKind, message?: string): void {
+    const scope = this.scope;
+    if (scope === null) return;
+    if (ONCE_NOTICES.has(kind)) {
+      if (this.noticesSent.has(kind)) return;
+      this.noticesSent.add(kind);
+    }
+    this.emitEvent({
+      type: 'notice',
       ...scope,
-      state,
-      ...(error === undefined ? {} : { error }),
+      kind,
+      ...(message === undefined ? {} : { message }),
     });
+  }
+
+  // --- timers --------------------------------------------------------------------------------
+
+  private armLoadTimer(): void {
+    this.clearLoadTimer();
+    this.loadTimer = setTimeout(() => {
+      this.loadTimer = null;
+      this.handleEngineCrash(new Error('engine load timed out'));
+    }, this.config.loadTimeoutMs);
+  }
+
+  private clearLoadTimer(): void {
+    if (this.loadTimer !== null) {
+      clearTimeout(this.loadTimer);
+      this.loadTimer = null;
+    }
+  }
+
+  private armSynthesisTimer(jobId: string): void {
+    this.clearSynthesisTimer(jobId);
+    const timer = setTimeout(() => {
+      this.synthesisTimers.delete(jobId);
+      if (!this.jobs.has(jobId)) return;
+      this.handleEngineCrash(new Error('synthesis timed out'));
+    }, this.config.synthesisTimeoutMs);
+    this.synthesisTimers.set(jobId, timer);
+  }
+
+  private clearSynthesisTimer(jobId: string): void {
+    const timer = this.synthesisTimers.get(jobId);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    this.synthesisTimers.delete(jobId);
+  }
+
+  /**
+   * Memory and lifecycle: a paused session stops after 10 minutes, and an idle/finished/error
+   * offscreen document asks the service worker to close it after 5 minutes (frees GPU memory; the
+   * next play recreates the document and reloads the model from cache).
+   */
+  private syncLifecycleTimers(): void {
+    if (this.disposed) return;
+    const state = this.machine.state;
+    if (state === 'paused') {
+      if (this.pausedTimer === null) {
+        this.pausedTimer = setTimeout(() => {
+          this.pausedTimer = null;
+          if (this.machine.state === 'paused') this.stopSession();
+        }, this.config.pausedTimeoutMs);
+      }
+    } else if (this.pausedTimer !== null) {
+      clearTimeout(this.pausedTimer);
+      this.pausedTimer = null;
+    }
+
+    const idle = state === 'idle' || state === 'finished' || state === 'error';
+    if (idle) {
+      if (this.idleTimer === null) {
+        this.idleTimer = setTimeout(() => {
+          this.idleTimer = null;
+          this.closeOffscreen?.();
+          this.dispose();
+        }, this.config.idleCloseMs);
+      }
+    } else if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  // --- misc ----------------------------------------------------------------------------------
+
+  private clampIndex(index: number): number {
+    const last = Math.max(0, this.sentences.length - 1);
+    if (!Number.isFinite(index)) return 0;
+    return clamp(Math.round(index), 0, last);
+  }
+
+  private clampTextBase(index: number, textBase: number): number {
+    const sentence = this.sentences[index];
+    const length = sentence?.text.length ?? 0;
+    if (!Number.isFinite(textBase)) return 0;
+    return clamp(Math.round(textBase), 0, length);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.sessionToken += 1;
+    this.stopAllSources();
+    this.clearQueue();
+    this.stopPositionClock();
+    this.clearLoadTimer();
+    if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+    if (this.pausedTimer !== null) clearTimeout(this.pausedTimer);
+    this.idleTimer = null;
+    this.pausedTimer = null;
+    this.destroyEngine();
+    if (this.ctx !== null) {
+      try {
+        void this.ctx.close();
+      } catch {
+        // Already closed.
+      }
+      this.ctx = null;
+    }
+    this.scope = null;
+    this.sentences = [];
+    this.machine = { ...INITIAL_MACHINE_STATE };
   }
 }

@@ -28,7 +28,7 @@ const RESTRICTED_SCHEMES = new Set([
 const WEB_STORE_HOSTS = new Set(['chromewebstore.google.com']);
 
 const MESSAGES: Record<RestrictedReason, string> = {
-  'browser-page': "Chrome doesn't allow extensions to read browser pages like this one.",
+  'browser-page': "Chrome doesn't allow extensions to read this page.",
   'web-store': "The Chrome Web Store doesn't allow extensions to read its pages.",
   'pdf-viewer': "Chrome's built-in PDF viewer doesn't allow extensions to read the document.",
 };

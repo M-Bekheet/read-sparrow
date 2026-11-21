@@ -5,11 +5,33 @@
  * offscreen document on demand and relays messages between the content script and the offscreen
  * controller. It keeps no state in memory that matters: tab/session mappings and restricted-page
  * reasons live in `chrome.storage.session` (see shared/session-store.ts).
+ *
+ * Additional responsibilities from the playback task:
+ *   - toggle semantics (UI-1, UI-4): an already-injected tab gets the `toggle` action instead of a
+ *     second injection, so the same click pauses/resumes;
+ *   - the badge mirrors the playback state (PB-7), including the restricted-page `!` (ER-1);
+ *   - tab close / navigation stops the session within 200 ms (ER-7) using tabs events and the
+ *     content port disconnect (there is no webNavigation permission);
+ *   - the settings bridge for the offscreen document (it only has `chrome.runtime`) and the
+ *     options-page model status / clear-model relay.
  */
 
 import { classifyPageUrl } from '../shared/restricted';
-import type { ContentCommand, OffscreenEvent } from '../shared/messages';
+import type { ContentCommand, OffscreenEvent, PlaybackState } from '../shared/messages';
 import { isContentCommand } from '../shared/messages';
+import {
+  ACTION_CHANNEL,
+  CONTROL_CHANNEL,
+  SETTINGS_CHANNEL,
+  isActionResponse,
+  isControlRequest,
+  isControlResponse,
+  isSettingsRequest,
+  type ControlRequest,
+  type ControlResponse,
+  type SettingsRequest,
+  type SettingsResponse,
+} from '../shared/control';
 import {
   CONTENT_PORT_NAME,
   isContentEventEnvelope,
@@ -25,16 +47,49 @@ import {
   rememberSessionTab,
   setRestrictedReason,
 } from '../shared/session-store';
-import { hasOffscreenDocument, ensureOffscreenDocument, sendCommandToOffscreen } from './offscreen';
+import { getLocalSettings, getSyncSettings, setLocalSettings } from '../shared/settings';
+import {
+  closeOffscreenDocument,
+  ensureOffscreenDocument,
+  hasOffscreenDocument,
+  sendCommandToOffscreen,
+  sendToOffscreen,
+} from './offscreen';
 
 const RESTRICTED_POPUP = 'popup.html';
-const DEFAULT_RESTRICTED_MESSAGE = "Chrome doesn't allow extensions to read this page.";
+/** ER-1 wording, verbatim. */
+const RESTRICTED_MESSAGE = "Chrome doesn't allow extensions to read this page.";
+
+const BADGE_TEXT: Record<PlaybackState, string> = {
+  idle: '',
+  loadingModel: '…',
+  downloadConsent: '…',
+  buffering: '…',
+  playing: '•',
+  paused: 'II',
+  finished: '',
+  error: '!',
+};
 
 /**
  * Live content ports, keyed by tab. This is transport bookkeeping only: losing it (service worker
  * restart) falls back to `chrome.tabs.sendMessage`, which the content script also listens for.
  */
 const tabPorts = new Map<number, TypedPort<OffscreenEvent, ContentCommand>>();
+
+// --- badge ---------------------------------------------------------------------------------
+
+async function updateBadge(tabId: number, state: PlaybackState): Promise<void> {
+  const text = BADGE_TEXT[state] ?? '';
+  try {
+    await chrome.action.setBadgeText({ tabId, text });
+    if (text === '') return;
+    const color = state === 'error' ? '#b3261e' : state === 'paused' ? '#5f6368' : '#1a73e8';
+    await chrome.action.setBadgeBackgroundColor({ tabId, color });
+  } catch {
+    // The tab closed between the event and the badge update.
+  }
+}
 
 // --- toolbar action / shortcut ------------------------------------------------------------------
 
@@ -59,6 +114,22 @@ async function openRestrictedPopup(tab: chrome.tabs.Tab): Promise<void> {
   }
 }
 
+/**
+ * UI-1 / UI-4: a tab that already runs the content script is told to toggle (play ⇄ pause ⇄ read
+ * again); only a tab without it gets a fresh injection that starts reading immediately.
+ */
+async function sendToggle(tabId: number): Promise<boolean> {
+  try {
+    const response: unknown = await chrome.tabs.sendMessage(tabId, {
+      channel: ACTION_CHANNEL,
+      action: 'toggle',
+    });
+    return isActionResponse(response);
+  } catch {
+    return false;
+  }
+}
+
 /** Starts or toggles reading on a tab, or explains why the page cannot be read. */
 async function activateTab(tab: chrome.tabs.Tab): Promise<void> {
   const tabId = tab.id;
@@ -66,12 +137,14 @@ async function activateTab(tab: chrome.tabs.Tab): Promise<void> {
 
   const access = classifyPageUrl(tab.url);
   if (access.restricted) {
-    await markRestricted(tabId, access.message ?? DEFAULT_RESTRICTED_MESSAGE);
+    await markRestricted(tabId, RESTRICTED_MESSAGE);
     await openRestrictedPopup(tab);
     return;
   }
 
   await clearRestricted(tabId);
+  if (await sendToggle(tabId)) return;
+
   try {
     // The offscreen document must exist (or be starting) before the content script sends its
     // startSession, otherwise the first command would race with document creation.
@@ -79,7 +152,7 @@ async function activateTab(tab: chrome.tabs.Tab): Promise<void> {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
   } catch {
     // activeTab can still be refused (e.g. file:// without file access); explain it.
-    await markRestricted(tabId, "Chrome didn't allow this extension to read this page.");
+    await markRestricted(tabId, RESTRICTED_MESSAGE);
     await openRestrictedPopup(tab);
   }
 }
@@ -105,6 +178,8 @@ chrome.commands.onCommand.addListener((command) => {
 async function forwardCommand(tabId: number, command: ContentCommand): Promise<void> {
   if (command.type === 'stop') {
     await forgetSession(command.sessionId, tabId);
+    // The content script is tearing down; clear the state badge even if its port is still open.
+    await updateBadge(tabId, 'idle');
   } else {
     if (command.type === 'startSession') {
       // A new session replaces the tab's previous one; do not leave its mapping behind.
@@ -140,11 +215,16 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-/** Sends a `stop` for the tab's session when the tab (or its port) disappears. */
+/** Stops the tab's session when the tab (or its port) disappears: ER-7, within 200 ms. */
 async function onTabGone(tabId: number): Promise<void> {
   const sessionId = await getTabSession(tabId);
   await forgetTab(tabId);
   await clearRestrictedReason(tabId);
+  try {
+    await chrome.action.setBadgeText({ tabId, text: '' });
+  } catch {
+    // The tab is already gone.
+  }
   if (sessionId === null) return;
   if (!(await hasOffscreenDocument())) return;
   try {
@@ -158,11 +238,22 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   void onTabGone(tabId);
 });
 
+/**
+ * A reload or navigation destroys the page under the session. `tabs.onUpdated` is the only signal
+ * available without the `webNavigation` permission (which the manifest deliberately omits).
+ */
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status !== 'loading') return;
+  void onTabGone(tabId);
+});
+
 // --- offscreen → content relay ------------------------------------------------------------------
 
 async function relayEvent(event: OffscreenEvent): Promise<void> {
   const tabId = await getSessionTab(event.sessionId);
   if (tabId === null) return;
+
+  if (event.type === 'state') await updateBadge(tabId, event.state);
 
   const port = tabPorts.get(tabId);
   if (port !== undefined) {
@@ -181,8 +272,68 @@ async function relayEvent(event: OffscreenEvent): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((raw: unknown) => {
-  if (!isContentEventEnvelope(raw)) return false;
-  void relayEvent(raw.event);
-  return false;
-});
+// --- settings bridge (offscreen has no chrome.storage) -------------------------------------------
+
+async function handleSettings(request: SettingsRequest): Promise<SettingsResponse> {
+  try {
+    if (request.op === 'get') {
+      const [sync, local] = await Promise.all([getSyncSettings(), getLocalSettings()]);
+      return { channel: SETTINGS_CHANNEL, ok: true, sync, local };
+    }
+    const patch: { engine?: 'webgpu' | 'wasm'; modelDownloaded?: boolean } = {};
+    if (request.engine !== undefined) patch.engine = request.engine;
+    if (request.modelDownloaded !== undefined) patch.modelDownloaded = request.modelDownloaded;
+    const local = await setLocalSettings(patch);
+    return { channel: SETTINGS_CHANNEL, ok: true, sync: await getSyncSettings(), local };
+  } catch (error) {
+    return {
+      channel: SETTINGS_CHANNEL,
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+// --- options → offscreen control ----------------------------------------------------------------
+
+async function handleControl(request: ControlRequest): Promise<ControlResponse> {
+  try {
+    if (request.action === 'closeOffscreen') {
+      await closeOffscreenDocument();
+      return { ok: true };
+    }
+    const response = await sendToOffscreen({
+      channel: CONTROL_CHANNEL,
+      action: request.action,
+      ...(request.device === undefined ? {} : { device: request.device }),
+      relayed: true,
+    });
+    if (isControlResponse(response)) return response;
+    return { ok: false, error: 'The playback document did not answer' };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+// --- message routing ---------------------------------------------------------------------------
+
+chrome.runtime.onMessage.addListener(
+  (raw: unknown, _sender: chrome.runtime.MessageSender, sendResponse: (response: unknown) => void) => {
+    if (isContentEventEnvelope(raw)) {
+      void relayEvent(raw.event);
+      return false;
+    }
+    if (isControlRequest(raw)) {
+      // The relayed copy is addressed to the offscreen document (a sender never receives its own
+      // message); answering it here would run the request twice.
+      if (raw.relayed === true) return false;
+      void handleControl(raw).then(sendResponse);
+      return true;
+    }
+    if (isSettingsRequest(raw)) {
+      void handleSettings(raw).then(sendResponse);
+      return true;
+    }
+    return false;
+  },
+);

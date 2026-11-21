@@ -60,6 +60,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function hasScope(value: Record<string, unknown>): boolean {
+  return typeof value.sessionId === 'string' && typeof value.generationId === 'number';
+}
+
+/** Runtime guard for the worker's answers to `modelStatus` (used by the controller and options). */
+export function isModelStatusEvent(value: unknown): value is ModelStatusEvent {
+  return (
+    isRecord(value) &&
+    value.type === 'modelStatus' &&
+    hasScope(value) &&
+    (value.variant === 'fp32' || value.variant === 'q8') &&
+    typeof value.cached === 'boolean' &&
+    typeof value.bytes === 'number'
+  );
+}
+
+/** Runtime guard for the worker's answer to `clearModel`. */
+export function isModelClearedEvent(value: unknown): value is ModelClearedEvent {
+  return isRecord(value) && value.type === 'modelCleared' && hasScope(value);
+}
+
 export function isWorkerRequest(value: unknown): value is WorkerRequest {
   if (isEngineWorkerRequest(value)) return true;
   if (!isRecord(value) || typeof value.type !== 'string') return false;

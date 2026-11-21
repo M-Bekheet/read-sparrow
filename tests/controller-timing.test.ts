@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimateCharRange, wordIndexAtTime } from '../src/offscreen/controller';
+import { estimateCharRange, wordIndexAtTime } from '../src/offscreen/plan';
 import type { WordTiming } from '../src/engine/types';
 
 const words: WordTiming[] = [

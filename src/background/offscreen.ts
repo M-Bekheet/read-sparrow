@@ -43,22 +43,37 @@ export async function ensureOffscreenDocument(): Promise<void> {
   }
 }
 
+/** Closes the document after the controller's 5-minute idle timer (frees GPU memory). */
+export async function closeOffscreenDocument(): Promise<void> {
+  if (!(await hasOffscreenDocument())) return;
+  try {
+    await chrome.offscreen.closeDocument();
+  } catch {
+    // Chrome may close it first (or the service worker was restarted mid-close).
+  }
+}
+
 /**
- * Forwards a command to the offscreen document, waiting for its listener to be ready. The document
- * is created on demand; `sendMessage` rejects until its script has registered the listener.
+ * Sends a message to the offscreen document, waiting for its listener to be ready. The document is
+ * created on demand; `sendMessage` rejects until its script has registered the listener, which is
+ * a real race on the first message after creation.
  */
-export async function sendCommandToOffscreen(command: ContentCommand): Promise<void> {
+export async function sendToOffscreen(message: unknown): Promise<unknown> {
   await ensureOffscreenDocument();
-  const envelope: OffscreenCommandEnvelope = { channel: OFFSCREEN_CHANNEL, command };
-  let lastError: unknown = new Error('Offscreen document did not accept the command');
+  let lastError: unknown = new Error('Offscreen document did not accept the message');
   for (let attempt = 0; attempt < SEND_ATTEMPTS; attempt += 1) {
     try {
-      await sendRuntimeMessage(envelope);
-      return;
+      return await sendRuntimeMessage(message);
     } catch (error) {
       lastError = error;
       await delay(SEND_RETRY_MS);
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+/** Forwards a playback command to the offscreen document. */
+export async function sendCommandToOffscreen(command: ContentCommand): Promise<void> {
+  const envelope: OffscreenCommandEnvelope = { channel: OFFSCREEN_CHANNEL, command };
+  await sendToOffscreen(envelope);
 }

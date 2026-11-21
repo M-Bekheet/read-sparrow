@@ -3,10 +3,10 @@
 A Manifest V3 Chrome extension that reads web pages aloud with Kokoro-82M running locally, in
 English and Spanish. Page text never leaves the device; the only download is the model itself.
 
-This repository currently contains the **project scaffold** (task 1 of the implementation): the
-build, the messaging contracts, settings/language data, and a minimal end-to-end pipeline that runs
-with a deterministic fake engine. The real Kokoro engine, the extractor and the player UI land in
-the following tasks.
+The extension is feature-complete for the MVP scope: live extraction and highlighting, the local
+Kokoro engine (WebGPU or WASM), the playback controller in an offscreen document, the floating
+player, settings, the restricted-page popup and the options page. A deterministic fake engine is
+available for development and end-to-end tests.
 
 Product spec: [`docs/PRD.md`](docs/PRD.md). Engineering decisions: [`AGENTS.md`](AGENTS.md).
 
@@ -21,7 +21,7 @@ Product spec: [`docs/PRD.md`](docs/PRD.md). Engineering decisions: [`AGENTS.md`]
 ```bash
 npm install
 
-npm run build        # dist/ with the real (not yet implemented) Kokoro engine
+npm run build        # dist/ with the local Kokoro engine (WebGPU/WASM)
 npm run build:fake   # dist/ with the deterministic fake engine — use this to try the pipeline
 npm run watch        # rebuild on change (add FAKE_ENGINE=1 for the fake engine)
 npm run icons        # regenerate static/icons/*.png
@@ -36,9 +36,10 @@ npm run icons        # regenerate static/icons/*.png
 3. Choose **Load unpacked** and select the `dist/` folder.
 4. Open any article and click the Kokoro Read Aloud toolbar icon (or press `Alt+Shift+R`).
 
-With the fake-engine build you should hear a short tone per word, and the DevTools console of the
-page shows `[read-aloud] state` / `[read-aloud] position` lines. Restricted pages (`chrome://…`, the
-Chrome Web Store, the built-in PDF viewer) show a popup explaining why they cannot be read.
+The floating player appears at the top of the page with previous/play/next, voice and speed
+controls. With the fake-engine build you hear a short tone per word instead of speech. Restricted
+pages (`chrome://…`, the Chrome Web Store, the built-in PDF viewer) show a popup explaining why they
+cannot be read.
 
 ## Tests
 
@@ -59,11 +60,11 @@ npm run typecheck && npm run lint && npm test && npm run build && npm run build:
 
 ```
 src/
-  background/     service worker: action, shortcut, injection, offscreen creation, message relay
-  content/        page-side script: placeholder extractor, session start, event logging
-  offscreen/      playback controller (state machine, AudioContext, worker)
-  engine/         TtsEngine contract, fake engine, real-engine stub, module worker
-  options/        options page placeholder
+  background/     service worker: action, shortcut, injection, offscreen creation, badge, relay
+  content/        page-side script: extraction, highlighting, auto-scroll, seek, player, session
+  offscreen/      playback controller: state machine, queue, AudioContext clock, worker port
+  engine/         TtsEngine contract, fake engine, Kokoro engine + downloader, module worker
+  options/        options page: engine/model status, auto-scroll, clear model, reset
   popup/          restricted-page popup
   shared/         message unions + guards, languages, settings, ids, session storage, URLs
 static/           manifest, HTML pages, styles, generated icons (copied to dist/)
@@ -99,9 +100,8 @@ The fake engine is for development and tests only; it is dead-code-eliminated fr
 
 ## Current limitations
 
-- The real Kokoro engine is a stub: loading it reports "Kokoro engine not implemented yet".
-- The extractor is `document.body.innerText` split on blank lines; there is no Readability pass,
-  sentence segmentation, highlight or player UI yet.
-- The controller synthesizes one sentence at a time (no 2-sentence look-ahead) and restarts the
-  current sentence on every interruption.
-- No consent dialog, download progress UI, model cache management or badge states yet.
+- Spanish phonemization is our own rule-based G2P (the `phonemizer` package has no Spanish); some
+  loanwords and regional variants may sound approximate.
+- WebGPU is preferred but falls back to WASM (with a one-time notice) when unavailable. The WASM
+  path needs a reasonably fast machine to keep up at higher speeds.
+- PDFs, Google Docs and languages other than English and Spanish are out of scope for the MVP.

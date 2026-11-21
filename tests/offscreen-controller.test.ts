@@ -1,0 +1,921 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  ContentCommand,
+  EngineWorkerEvent,
+  OffscreenEvent,
+  PlaybackState,
+  SessionSentence,
+  StateMessage,
+  NoticeKind,
+} from '../src/shared/messages';
+import type { EngineError } from '../src/engine/types';
+import { fakeAudioLength, fakeWordTimings } from '../src/engine/fake';
+import {
+  PlaybackController,
+  type AudioBufferLike,
+  type AudioContextLike,
+  type AudioSourceLike,
+  type ControllerSettings,
+  type EnginePort,
+  type SettingsPort,
+} from '../src/offscreen/controller';
+import { DEFAULT_CONTROLLER_CONFIG } from '../src/offscreen/controller';
+
+const SESSION = 'ra_controller_test';
+
+// ---------------------------------------------------------------------------------------------
+// Fakes
+// ---------------------------------------------------------------------------------------------
+
+interface PostedRequest {
+  type: string;
+  sessionId?: string;
+  generationId?: number;
+  jobId?: string;
+  request?: { text: string; lang: string; voice: string; speed: number };
+  opts?: { device: string };
+}
+
+class FakeBuffer implements AudioBufferLike {
+  readonly duration: number;
+  readonly length: number;
+  constructor(length: number, sampleRate: number) {
+    this.length = length;
+    this.duration = sampleRate > 0 ? length / sampleRate : 0;
+  }
+  copyToChannel(): void {}
+}
+
+class FakeSource implements AudioSourceLike {
+  buffer: AudioBufferLike | null = null;
+  onended: (() => void) | null = null;
+  startedAt: number | null = null;
+  stopped = false;
+  disconnected = false;
+  ended = false;
+  connect(): void {}
+  disconnect(): void {
+    this.disconnected = true;
+  }
+  start(when = 0): void {
+    this.startedAt = when;
+  }
+  stop(): void {
+    this.stopped = true;
+  }
+}
+
+class FakeAudioContext implements AudioContextLike {
+  currentTime = 0;
+  state = 'running';
+  destination = {};
+  readonly sources: FakeSource[] = [];
+  resumeCalls = 0;
+  suspendCalls = 0;
+  closed = false;
+  createBuffer(_channels: number, length: number, sampleRate: number): AudioBufferLike {
+    return new FakeBuffer(length, sampleRate);
+  }
+  createBufferSource(): AudioSourceLike {
+    const source = new FakeSource();
+    this.sources.push(source);
+    return source;
+  }
+  async resume(): Promise<void> {
+    this.resumeCalls += 1;
+    this.state = 'running';
+  }
+  async suspend(): Promise<void> {
+    this.suspendCalls += 1;
+    this.state = 'suspended';
+  }
+  close(): void {
+    this.closed = true;
+    this.state = 'closed';
+  }
+  /** Moves the clock and fires onended for sources that reached their end. */
+  advance(seconds: number): void {
+    this.currentTime += seconds;
+    for (const source of this.sources) {
+      if (source.stopped || source.ended || source.startedAt === null || source.buffer === null) continue;
+      if (this.currentTime >= source.startedAt + source.buffer.duration) {
+        source.ended = true;
+        source.onended?.();
+      }
+    }
+  }
+}
+
+type PendingSynthesis = {
+  jobId: string;
+  sessionId: string;
+  generationId: number;
+  request: NonNullable<PostedRequest['request']>;
+};
+
+class FakeEnginePort implements EnginePort {
+  readonly posted: PostedRequest[] = [];
+  private messageHandler: ((data: unknown) => void) | null = null;
+  private errorHandler: ((error: unknown) => void) | null = null;
+  terminated = false;
+  cached = true;
+  bytes = 92_000_000;
+  device: 'none' | 'webgpu' | 'wasm' = 'wasm';
+  kind: 'fake' | 'kokoro' = 'fake';
+  /** When true, synthesis results are held until `deliver`. */
+  holdSynthesis = false;
+  readonly pending: PendingSynthesis[] = [];
+  readonly loadErrors: EngineError[] = [];
+  /** Called for each synthesis request before its result is produced (RTF simulation). */
+  onSynthesize: ((request: PendingSynthesis) => void) | null = null;
+
+  post(message: unknown): void {
+    const request = message as PostedRequest;
+    this.posted.push(request);
+    if (request.type === 'modelStatus') {
+      this.reply({
+        type: 'modelStatus',
+        sessionId: request.sessionId ?? '',
+        generationId: request.generationId ?? 0,
+        variant: 'q8',
+        cached: this.cached,
+        bytes: this.bytes,
+      });
+      return;
+    }
+    if (request.type === 'load') {
+      const error = this.loadErrors.shift();
+      this.reply(
+        error === undefined
+          ? {
+              type: 'ready',
+              sessionId: request.sessionId ?? '',
+              generationId: request.generationId ?? 0,
+              engine: this.kind,
+              device: this.device,
+            }
+          : {
+              type: 'error',
+              sessionId: request.sessionId ?? '',
+              generationId: request.generationId ?? 0,
+              error,
+            },
+      );
+      return;
+    }
+    if (request.type === 'synthesize' && request.request !== undefined && request.jobId !== undefined) {
+      const pendingJob: PendingSynthesis = {
+        jobId: request.jobId,
+        sessionId: request.sessionId ?? '',
+        generationId: request.generationId ?? 0,
+        request: request.request,
+      };
+      if (this.holdSynthesis) {
+        this.pending.push(pendingJob);
+        return;
+      }
+      this.deliver(pendingJob);
+    }
+  }
+
+  deliver(job: PendingSynthesis): void {
+    this.onSynthesize?.(job);
+    const words = fakeWordTimings(job.request.text, { speed: job.request.speed });
+    const result = {
+      audio: new Float32Array(fakeAudioLength(words)),
+      sampleRate: 24000,
+      words,
+    };
+    this.reply({
+      type: 'result',
+      sessionId: job.sessionId,
+      generationId: job.generationId,
+      jobId: job.jobId,
+      result,
+    });
+  }
+
+  deliverPending(): void {
+    const jobs = this.pending.splice(0);
+    for (const job of jobs) this.deliver(job);
+  }
+
+  triggerError(error: unknown): void {
+    this.errorHandler?.(error);
+  }
+
+  private reply(event: EngineWorkerEvent | Record<string, unknown>): void {
+    queueMicrotask(() => {
+      if (!this.terminated) this.messageHandler?.(event);
+    });
+  }
+
+  onMessage(handler: (data: unknown) => void): void {
+    this.messageHandler = handler;
+  }
+  onError(handler: (error: unknown) => void): void {
+    this.errorHandler = handler;
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------------------------
+
+const SENTENCES: SessionSentence[] = [
+  { id: 's0', blockId: 'b0', text: 'First paragraph sentence one.', lang: 'en', kind: 'paragraph', blockStart: true },
+  { id: 's1', blockId: 'b0', text: 'First paragraph sentence two.', lang: 'en', kind: 'paragraph' },
+  { id: 's2', blockId: 'b1', text: 'Second paragraph starts here.', lang: 'en', kind: 'paragraph', blockStart: true },
+  { id: 's3', blockId: 'b2', text: 'Third paragraph is a heading.', lang: 'en', kind: 'heading', blockStart: true },
+  { id: 's4', blockId: 'b3', text: 'Fourth paragraph ends the article.', lang: 'en', kind: 'paragraph', blockStart: true },
+];
+
+interface Harness {
+  controller: PlaybackController;
+  ports: FakeEnginePort[];
+  engine(): FakeEnginePort;
+  ctx: FakeAudioContext;
+  events: OffscreenEvent[];
+  saved: Array<{ engine?: string; modelDownloaded?: boolean }>;
+  states(): PlaybackState[];
+  stateMessages(): StateMessage[];
+  lastState(): PlaybackState | undefined;
+  notices(): NoticeKind[];
+  flush(rounds?: number): Promise<void>;
+  command(payload: Record<string, unknown> & { type: string }): void;
+  start(options?: { sentences?: SessionSentence[]; startSentence?: number; startChar?: number; sessionId?: string }): Promise<void>;
+  advance(seconds: number): Promise<void>;
+  closeCalls(): number;
+  settings: { sync: ControllerSettings['sync']; engine: 'webgpu' | 'wasm' };
+}
+
+let closed = 0;
+
+async function createHarness(
+  options: {
+    sync?: Partial<ControllerSettings['sync']>;
+    engine?: 'webgpu' | 'wasm';
+    cached?: boolean;
+    sentences?: SessionSentence[];
+    config?: Partial<typeof DEFAULT_CONTROLLER_CONFIG>;
+  } = {},
+): Promise<Harness> {
+  closed = 0;
+  const unused = [new FakeEnginePort()];
+  const ports: FakeEnginePort[] = [];
+  const ctx = new FakeAudioContext();
+  const events: OffscreenEvent[] = [];
+  const saved: Harness['saved'] = [];
+  const settingsState = {
+    sync: {
+      voiceByLang: { en: 'af_heart', es: 'ef_dora' },
+      speed: 1,
+      langOverride: 'auto' as const,
+      autoScroll: true,
+      ...options.sync,
+    },
+    engine: options.engine ?? ('wasm' as 'webgpu' | 'wasm'),
+  };
+  const settings: SettingsPort = {
+    load: async () => ({
+      sync: { ...settingsState.sync, voiceByLang: { ...settingsState.sync.voiceByLang } },
+      engine: settingsState.engine,
+    }),
+    save: async (patch) => {
+      saved.push(patch);
+    },
+  };
+  const controller = new PlaybackController({
+    emit: (event) => events.push(event),
+    createEngine: () => {
+      const port = unused.shift() ?? new FakeEnginePort();
+      port.cached = options.cached ?? true;
+      ports.push(port);
+      return port;
+    },
+    createAudioContext: () => ctx,
+    settings,
+    now: () => 1_000,
+    closeOffscreen: () => {
+      closed += 1;
+    },
+    config: { ...DEFAULT_CONTROLLER_CONFIG, requestDelayMs: 0, ...options.config },
+  });
+
+  const harness: Harness = {
+    controller,
+    ports,
+    engine: () => (ports[ports.length - 1] ?? unused[0]) as FakeEnginePort,
+    ctx,
+    events,
+    saved,
+    settings: settingsState,
+    states: () =>
+      events
+        .filter((event): event is StateMessage => event.type === 'state')
+        .map((event) => event.state),
+    stateMessages: () => events.filter((event): event is StateMessage => event.type === 'state'),
+    lastState: () => harness.states()[harness.states().length - 1],
+    notices: () =>
+      events
+        .filter((event): event is Extract<OffscreenEvent, { type: 'notice' }> => event.type === 'notice')
+        .map((event) => event.kind),
+    async flush(rounds = 30): Promise<void> {
+      for (let round = 0; round < rounds; round += 1) {
+        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    },
+    command(payload): void {
+      const scope = controller.getScope();
+      controller.handleCommand({
+        ...payload,
+        sessionId: scope?.sessionId ?? SESSION,
+        generationId: scope?.generationId ?? 0,
+      } as ContentCommand);
+    },
+    async start(startOptions = {}): Promise<void> {
+      controller.handleCommand({
+        type: 'startSession',
+        sessionId: startOptions.sessionId ?? SESSION,
+        generationId: 0,
+        sentences: startOptions.sentences ?? options.sentences ?? SENTENCES,
+        startSentence: startOptions.startSentence ?? 0,
+        startChar: startOptions.startChar ?? 0,
+      });
+      await harness.flush();
+    },
+    async advance(seconds): Promise<void> {
+      const step = 0.1;
+      let remaining = seconds;
+      while (remaining > 1e-9) {
+        const delta = Math.min(step, remaining);
+        ctx.advance(delta);
+        await vi.advanceTimersByTimeAsync(Math.round(delta * 1000));
+        remaining -= delta;
+      }
+      await harness.flush(3);
+    },
+    closeCalls: () => closed,
+  };
+  return harness;
+}
+
+function synthesizeRequests(engine: FakeEnginePort, generationId?: number): PostedRequest[] {
+  return engine.posted.filter(
+    (message) =>
+      message.type === 'synthesize' &&
+      (generationId === undefined || message.generationId === generationId),
+  );
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('controller: start and look-ahead', () => {
+  it('asks the worker for the model status, loads, and plays the first sentence', async () => {
+    const h = await createHarness();
+    await h.start();
+
+    const engine = h.engine();
+    expect(engine.posted.map((message) => message.type)).toEqual(
+      expect.arrayContaining(['modelStatus', 'load', 'synthesize']),
+    );
+    expect(h.states()).toEqual(expect.arrayContaining(['loadingModel', 'buffering', 'playing']));
+    expect(h.lastState()).toBe('playing');
+    expect(h.ctx.sources.length).toBeGreaterThan(0);
+    expect(h.controller.snapshot().index).toBe(0);
+  });
+
+  it('requests the current sentence plus two look-ahead sentences (PB-4)', async () => {
+    const h = await createHarness();
+    h.engine().holdSynthesis = true;
+    await h.start();
+    await h.flush();
+
+    const jobs = synthesizeRequests(h.engine());
+    expect(jobs.map((job) => job.jobId?.split(':')[2])).toEqual(['0', '1', '2']);
+    expect(h.lastState()).toBe('buffering');
+  });
+
+  it('schedules consecutive sentences back to back with the PB-5 gap between blocks', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+
+    expect(h.ctx.sources.length).toBeGreaterThanOrEqual(3);
+    const first = h.ctx.sources[0] as FakeSource;
+    const second = h.ctx.sources[1] as FakeSource;
+    const third = h.ctx.sources[2] as FakeSource;
+
+    // s0 and s1 share a block: gapless.
+    expect(second.startedAt).toBeCloseTo((first.startedAt ?? 0) + (first.buffer?.duration ?? 0), 5);
+    // s1 ends block b0 and s2 starts b1: 300 ms of silence (PB-5).
+    expect(third.startedAt).toBeCloseTo((second.startedAt ?? 0) + (second.buffer?.duration ?? 0) + 0.3, 5);
+  });
+});
+
+describe('controller: model consent', () => {
+  it('shows downloadConsent with the size and loads after consentDownload', async () => {
+    const h = await createHarness({ cached: false });
+    await h.start();
+
+    expect(h.lastState()).toBe('downloadConsent');
+    const consent = h
+      .stateMessages()
+      .find((message) => message.state === 'downloadConsent');
+    expect(consent?.downloadSizeBytes).toBe(92_000_000);
+
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    expect(h.lastState()).toBe('playing');
+    expect(h.engine().posted.some((message) => message.type === 'load')).toBe(true);
+  });
+
+  it('returns to idle with a message on declineDownload', async () => {
+    const h = await createHarness({ cached: false });
+    await h.start();
+    h.command({ type: 'declineDownload' });
+    await h.flush();
+
+    expect(h.lastState()).toBe('idle');
+    expect(h.controller.getScope()).toBeNull();
+    const notice = h.events.find(
+      (event): event is Extract<OffscreenEvent, { type: 'notice' }> => event.type === 'notice',
+    );
+    expect(notice?.message).toContain('Voice model not downloaded');
+  });
+});
+
+describe('controller: interruption and stale work', () => {
+  it('drops a result from a superseded generation', async () => {
+    const h = await createHarness();
+    h.engine().holdSynthesis = true;
+    await h.start();
+    await h.flush();
+    const oldJob = h.engine().pending.find((job) => job.jobId.includes(':0:'));
+    expect(oldJob).toBeDefined();
+    const oldGeneration = h.controller.getScope()?.generationId ?? 0;
+
+    h.command({ type: 'nextBlock' });
+    await h.flush();
+    const generation = h.controller.getScope()?.generationId ?? 0;
+    expect(generation).toBe(oldGeneration + 1);
+    const newJob = h.engine().pending.find((job) => job.generationId === generation);
+    expect(newJob).toBeDefined();
+
+    const sourcesBefore = h.ctx.sources.length;
+    h.engine().deliver(oldJob!);
+    await h.flush();
+    // The stale audio never reaches the AudioContext and the player keeps buffering.
+    expect(h.ctx.sources.length).toBe(sourcesBefore);
+    expect(h.lastState()).toBe('buffering');
+
+    h.engine().deliver(newJob!);
+    await h.flush();
+    expect(h.lastState()).toBe('playing');
+  });
+
+  it('coalesces ten rapid Next presses into one synthesis request for the last target', async () => {
+    const blocks: SessionSentence[] = Array.from({ length: 12 }, (_value, index) => ({
+      id: `s${index}`,
+      blockId: `b${index}`,
+      text: `Paragraph number ${index} has a few words.`,
+      lang: 'en' as const,
+      kind: 'paragraph' as const,
+      blockStart: true,
+    }));
+    const h = await createHarness({ sentences: blocks });
+    await h.start({ sentences: blocks });
+    await h.flush();
+    h.engine().holdSynthesis = true;
+    h.engine().pending.length = 0;
+
+    for (let index = 0; index < 10; index += 1) h.command({ type: 'nextBlock' });
+    await h.flush();
+
+    const generation = h.controller.getScope()?.generationId ?? 0;
+    const indices = synthesizeRequests(h.engine(), generation).map((job) => job.jobId?.split(':')[2]);
+    // Every sentence is its own block: ten presses land on the eleventh block (index 10), and the
+    // intermediate targets 1..9 never reach the engine.
+    expect(indices).toEqual(['10', '11']);
+    expect(h.controller.snapshot().index).toBe(10);
+  });
+
+  it('seeks to the word at the offset and rebases word character spans', async () => {
+    const h = await createHarness();
+    h.engine().holdSynthesis = true;
+    await h.start();
+    await h.flush();
+    h.engine().pending.length = 0;
+
+    h.command({ type: 'seek', sentenceId: 's0', charOffset: 22 });
+    await h.flush();
+    const generation = h.controller.getScope()?.generationId ?? 0;
+    const requests = synthesizeRequests(h.engine(), generation).filter(
+      (job) => job.jobId?.split(':')[2] === '0',
+    );
+    const request = requests.at(-1);
+    const original = SENTENCES[0]?.text ?? '';
+    expect(request?.request?.text).toBe(original.slice(16));
+    expect(request?.request?.text).toBe('sentence one.');
+
+    const job = h.engine().pending.find(
+      (candidate) => candidate.generationId === generation && candidate.jobId.split(':')[2] === '0',
+    );
+    expect(job).toBeDefined();
+    h.engine().deliver(job!);
+    await h.flush();
+
+    const positions = h.events.filter(
+      (event): event is Extract<OffscreenEvent, { type: 'position' }> => event.type === 'position',
+    );
+    const last = positions.at(-1);
+    expect(last?.sentenceId).toBe('s0');
+    expect(last?.charStart).toBeGreaterThanOrEqual(16);
+    expect(last?.estimated).toBe(false);
+  });
+
+  it('skips a vanished look-ahead sentence instead of stalling (EX-7)', async () => {
+    const h = await createHarness({ sentences: SENTENCES.slice(0, 3) });
+    h.engine().holdSynthesis = true;
+    await h.start();
+    await h.flush();
+
+    h.command({ type: 'skipSentence', sentenceId: 's1' });
+    await h.flush();
+
+    for (const job of [...h.engine().pending]) {
+      if (job.jobId.includes(':1:')) h.engine().pending.splice(h.engine().pending.indexOf(job), 1);
+      else h.engine().deliver(job);
+    }
+    await h.flush();
+
+    expect(h.controller.snapshot().scheduled).toEqual([0, 2]);
+    expect(h.lastState()).toBe('playing');
+  });
+
+  it('restarts the current sentence on voice, speed and language changes', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    h.engine().holdSynthesis = true;
+
+    let generation = h.controller.getScope()?.generationId ?? 0;
+    h.command({ type: 'setSpeed', speed: 1.4 });
+    await h.flush();
+    expect(h.controller.getScope()?.generationId).toBe(generation + 1);
+    expect(synthesizeRequests(h.engine(), generation + 1).at(-1)?.request?.speed).toBe(1.4);
+
+    generation = h.controller.getScope()?.generationId ?? 0;
+    h.command({ type: 'setVoice', voice: 'af_bella' });
+    await h.flush();
+    expect(synthesizeRequests(h.engine(), generation + 1).at(-1)?.request?.voice).toBe('af_bella');
+
+    generation = h.controller.getScope()?.generationId ?? 0;
+    h.command({ type: 'setLangOverride', langOverride: 'es' });
+    await h.flush();
+    expect(synthesizeRequests(h.engine(), generation + 1).at(-1)?.request?.lang).toBe('es');
+  });
+});
+
+describe('controller: pause and resume', () => {
+  it('freezes the audio clock on pause and continues from the same point', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+
+    await h.advance(1);
+    h.command({ type: 'pause' });
+    await h.flush();
+
+    expect(h.ctx.suspendCalls).toBeGreaterThan(0);
+    expect(h.ctx.state).toBe('suspended');
+    expect(h.lastState()).toBe('paused');
+    const pausedPosition = h.events
+      .filter((event): event is Extract<OffscreenEvent, { type: 'position' }> => event.type === 'position')
+      .at(-1);
+    expect(pausedPosition?.sentenceId).toBe('s0');
+    expect(pausedPosition?.audioTime).toBeCloseTo(1, 1);
+
+    // Suspended time does not advance the clock.
+    await vi.advanceTimersByTimeAsync(5_000);
+    h.command({ type: 'resume' });
+    await h.flush();
+    expect(h.ctx.state).toBe('running');
+    expect(h.lastState()).toBe('playing');
+
+    await h.advance(0.5);
+    const resumedPosition = h.events
+      .filter((event): event is Extract<OffscreenEvent, { type: 'position' }> => event.type === 'position')
+      .at(-1);
+    expect(resumedPosition?.sentenceId).toBe('s0');
+    expect(resumedPosition?.audioTime).toBeCloseTo(1.5, 1);
+  });
+
+  it('navigation while paused moves the position but stays paused (NV-3)', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    h.command({ type: 'pause' });
+    await h.flush();
+    h.engine().holdSynthesis = true;
+
+    h.command({ type: 'nextBlock' });
+    await h.flush();
+    expect(h.lastState()).toBe('paused');
+    const positions = h.events.filter(
+      (event): event is Extract<OffscreenEvent, { type: 'position' }> => event.type === 'position',
+    );
+    expect(positions.at(-1)?.sentenceId).toBe('s2');
+  });
+});
+
+describe('controller: navigation', () => {
+  it('uses the two-second rule for Previous (NV-2)', async () => {
+    const longText =
+      'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo';
+    const sentences: SessionSentence[] = [
+      { id: 's0', blockId: 'b0', text: 'Opening paragraph.', lang: 'en', kind: 'paragraph', blockStart: true },
+      { id: 's1', blockId: 'b1', text: longText, lang: 'en', kind: 'paragraph', blockStart: true },
+      { id: 's2', blockId: 'b1', text: 'Second sentence of block one.', lang: 'en', kind: 'paragraph' },
+      { id: 's3', blockId: 'b2', text: 'Last paragraph.', lang: 'en', kind: 'paragraph', blockStart: true },
+    ];
+    const h = await createHarness({ sentences });
+    await h.start({ sentences, startSentence: 1 });
+    await h.flush();
+    await h.advance(1);
+
+    // Within two seconds of the block start: the previous block.
+    h.command({ type: 'prevBlock' });
+    await h.flush();
+    expect(h.controller.snapshot().index).toBe(0);
+
+    // Five seconds in: restart the current block instead.
+    h.command({ type: 'seek', sentenceId: 's1', charOffset: 0 });
+    await h.flush();
+    await h.advance(5);
+    h.command({ type: 'prevBlock' });
+    await h.flush();
+    expect(h.controller.snapshot().index).toBe(1);
+  });
+
+  it('finishes the session on Next from the last block (NV-4)', async () => {
+    const h = await createHarness({
+      sentences: [SENTENCES[4] as SessionSentence, SENTENCES[4] as SessionSentence],
+    });
+    await h.start();
+    await h.flush();
+    h.command({ type: 'nextBlock' });
+    await h.flush();
+    expect(h.lastState()).toBe('finished');
+  });
+
+  it('keeps a finished session finished when settings or navigation arrive', async () => {
+    const h = await createHarness({ sentences: [SENTENCES[0] as SessionSentence] });
+    await h.start();
+    await h.flush();
+    await h.advance(5);
+    expect(h.lastState()).toBe('finished');
+
+    h.command({ type: 'setSpeed', speed: 1.6 });
+    h.command({ type: 'nextBlock' });
+    h.command({ type: 'prevBlock' });
+    await h.flush();
+    expect(h.lastState()).toBe('finished');
+  });
+
+  it('finishes at the end and restarts from zero on play (PB-8)', async () => {
+    const h = await createHarness({ sentences: [SENTENCES[0] as SessionSentence] });
+    await h.start();
+    await h.flush();
+    await h.advance(5);
+
+    expect(h.lastState()).toBe('finished');
+    const generation = h.controller.getScope()?.generationId ?? 0;
+    const before = h.ctx.sources.length;
+
+    h.command({ type: 'play' });
+    await h.flush();
+    expect(h.controller.getScope()?.generationId).toBe(generation + 1);
+    expect(h.ctx.sources.length).toBeGreaterThan(before);
+    expect(h.lastState()).toBe('playing');
+    expect(h.controller.snapshot().index).toBe(0);
+  });
+});
+
+describe('controller: one active session (PB-6)', () => {
+  it('ends the previous session and tells its tab it stopped', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+
+    h.controller.handleCommand({
+      type: 'startSession',
+      sessionId: 'ra_other_tab',
+      generationId: 0,
+      sentences: SENTENCES,
+      startSentence: 0,
+      startChar: 0,
+    });
+    await h.flush();
+
+    const stopped = h
+      .stateMessages()
+      .find((message) => message.sessionId === SESSION && message.state === 'idle');
+    expect(stopped).toBeDefined();
+    expect(h.controller.getScope()?.sessionId).toBe('ra_other_tab');
+    expect(h.lastState()).toBe('playing');
+  });
+});
+
+describe('controller: errors and recovery', () => {
+  it('falls back to WASM once after a GPU failure and continues (ER-5)', async () => {
+    const h = await createHarness({ engine: 'webgpu' });
+    h.engine().loadErrors.push({ code: 'gpu-failure', message: 'no adapter' });
+    await h.start();
+    await h.flush();
+
+    const loads = h.engine().posted.filter((message) => message.type === 'load');
+    expect(loads.length).toBeGreaterThanOrEqual(2);
+    expect(loads[0]?.opts?.device).toBe('auto');
+    expect(loads[1]?.opts?.device).toBe('wasm');
+    expect(h.notices()).toContain('slowerMode');
+    expect(h.saved.some((patch) => patch.engine === 'wasm')).toBe(true);
+    expect(h.lastState()).toBe('playing');
+    expect(h.controller.snapshot().device).toBe('wasm');
+  });
+
+  it('shows an error when the WASM fallback also fails', async () => {
+    const h = await createHarness({ engine: 'webgpu' });
+    h.engine().loadErrors.push(
+      { code: 'gpu-failure', message: 'no adapter' },
+      { code: 'gpu-failure', message: 'still broken' },
+    );
+    await h.start();
+    await h.flush();
+    expect(h.lastState()).toBe('error');
+  });
+
+  it('reports a storage quota error with the needed size (ER-4)', async () => {
+    const h = await createHarness();
+    h.engine().loadErrors.push({ code: 'storage-quota', message: 'full', neededBytes: 96_000_000 });
+    await h.start();
+    await h.flush();
+
+    const error = h.stateMessages().at(-1)?.error;
+    expect(h.lastState()).toBe('error');
+    expect(error?.code).toBe('storage');
+    expect(error?.message).toContain('92 MB');
+  });
+
+  it('recovers from a worker crash once, then reports an error (ER-8)', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    expect(h.ports).toHaveLength(1);
+
+    h.engine().triggerError(new Error('crash'));
+    await h.flush();
+    expect(h.ports).toHaveLength(2);
+    expect(h.notices()).toContain('engineReloaded');
+    expect(h.lastState()).toBe('playing');
+
+    h.engine().triggerError(new Error('crash again'));
+    await h.flush();
+    expect(h.lastState()).toBe('error');
+  });
+
+  it('recreates the worker when a synthesis request times out (ER-8)', async () => {
+    const h = await createHarness({
+      config: { synthesisTimeoutMs: 5_000, loadTimeoutMs: 5_000 },
+    });
+    h.engine().holdSynthesis = true;
+    await h.start();
+    await h.flush();
+    expect(h.ports).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(5_500);
+    await h.flush();
+    expect(h.ports).toHaveLength(2);
+    expect(h.notices()).toContain('engineReloaded');
+  });
+
+  it('emits the slow-device notice after three slow WASM sentences (ER-6)', async () => {
+    const h = await createHarness();
+    let wall = 1_000;
+    const controller = new PlaybackController({
+      emit: (event) => h.events.push(event),
+      createEngine: () => {
+        const port = new FakeEnginePort();
+        port.device = 'wasm';
+        port.onSynthesize = () => {
+          wall += 20_000;
+        };
+        h.ports.push(port);
+        return port;
+      },
+      createAudioContext: () => h.ctx,
+      settings: {
+        load: async () => ({ sync: h.settings.sync, engine: 'wasm' }),
+        save: async () => {},
+      },
+      now: () => wall,
+      config: { ...DEFAULT_CONTROLLER_CONFIG, requestDelayMs: 0 },
+    });
+    controller.handleCommand({
+      type: 'startSession',
+      sessionId: SESSION,
+      generationId: 0,
+      sentences: SENTENCES,
+      startSentence: 0,
+      startChar: 0,
+    });
+    await h.flush(40);
+
+    expect(h.notices()).toContain('slowDevice');
+    expect(h.notices().filter((kind) => kind === 'slowDevice')).toHaveLength(1);
+    controller.dispose();
+  });
+});
+
+describe('controller: session resync (ER-8)', () => {
+  it('asks the content script to resend a session it does not know', async () => {
+    const h = await createHarness();
+    h.controller.handleCommand({ type: 'play', sessionId: 'ra_lost', generationId: 4 });
+
+    const resync = h.events.find(
+      (event): event is Extract<OffscreenEvent, { type: 'resync' }> => event.type === 'resync',
+    );
+    expect(resync).toMatchObject({ sessionId: 'ra_lost', generationId: 4, type: 'resync' });
+
+    // Pause/stop cannot recreate a session: no resync for them.
+    const before = h.events.length;
+    h.controller.handleCommand({ type: 'pause', sessionId: 'ra_lost', generationId: 4 });
+    h.controller.handleCommand({ type: 'stop', sessionId: 'ra_lost', generationId: 4 });
+    expect(h.events.slice(before)).toEqual([]);
+  });
+
+  it('does not ask for consent twice when retrying a failed download', async () => {
+    const h = await createHarness({ cached: false });
+    await h.start();
+    expect(h.lastState()).toBe('downloadConsent');
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    expect(h.lastState()).toBe('playing');
+    expect(h.engine().posted.filter((message) => message.type === 'load')).toHaveLength(1);
+  });
+});
+
+describe('controller: lifecycle', () => {
+  it('stops a paused session after ten minutes and closes the offscreen document later', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    h.command({ type: 'pause' });
+    await h.flush();
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(h.lastState()).toBe('idle');
+    expect(h.closeCalls()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 1_000);
+    expect(h.closeCalls()).toBe(1);
+  });
+
+  it('closes the offscreen document five minutes after finishing', async () => {
+    const h = await createHarness({ sentences: [SENTENCES[0] as SessionSentence] });
+    await h.start();
+    await h.flush();
+    await h.advance(5);
+    expect(h.lastState()).toBe('finished');
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 1_000);
+    expect(h.closeCalls()).toBe(1);
+  });
+
+  it('ignores commands with an unknown session or a future generation', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    const generation = h.controller.getScope()?.generationId ?? 0;
+
+    h.controller.handleCommand({ type: 'pause', sessionId: 'ra_nope', generationId: 0 });
+    expect(h.lastState()).toBe('playing');
+
+    h.controller.handleCommand({ type: 'pause', sessionId: SESSION, generationId: generation + 5 });
+    expect(h.lastState()).toBe('playing');
+
+    h.controller.handleCommand({ type: 'pause', sessionId: SESSION, generationId: generation });
+    expect(h.lastState()).toBe('paused');
+  });
+});

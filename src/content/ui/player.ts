@@ -349,6 +349,11 @@ export class Player {
     this.lastAnnouncement = text;
   }
 
+  /** Current aria-live text (diagnostics and the fake-build e2e hook). */
+  get statusText(): string {
+    return this.status.textContent ?? '';
+  }
+
   render(view: PlayerView): void {
     if (this.destroyed) return;
     const previous = this.view;

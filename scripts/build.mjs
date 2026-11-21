@@ -38,6 +38,9 @@ const SHARED = {
   target: 'chrome124',
   platform: 'browser',
   define: { __FAKE_ENGINE__: FAKE_ENGINE ? 'true' : 'false' },
+  // Fold the `__FAKE_ENGINE__` branches so the real build contains no test-only code (e.g. the
+  // content script's e2e hook) and the fake build contains no dead Kokoro engine references.
+  minifySyntax: true,
   logLevel: 'warning',
   // Keep license comments (Apache-2.0 attribution) in the bundled output.
   legalComments: 'eof',

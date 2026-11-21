@@ -7,7 +7,7 @@
 import { classifyPageUrl } from '../shared/restricted';
 import { clearRestrictedReason, getRestrictedReason } from '../shared/session-store';
 
-const DEFAULT_MESSAGE = "Chrome doesn't allow extensions to read browser pages like this one.";
+const DEFAULT_MESSAGE = "Chrome doesn't allow extensions to read this page.";
 
 function setText(id: string, text: string): void {
   const element = document.getElementById(id);

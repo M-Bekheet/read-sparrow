@@ -14,8 +14,40 @@
         only download is the voice model.
       </p>
 
-      <section class="panel" aria-labelledby="status-heading">
-        <h2 id="status-heading">Status</h2>
+      <section class="panel" aria-labelledby="engine-heading">
+        <h2 id="engine-heading">Voice engine</h2>
+        <fieldset class="choices">
+          <legend class="visually-hidden">Model variant</legend>
+          <label class="choice">
+            <input type="radio" name="engine" value="webgpu" />
+            <span><strong>WebGPU</strong> — fastest, larger fp32 model</span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="engine" value="wasm" />
+            <span><strong>WASM</strong> — works everywhere, smaller q8 model</span>
+          </label>
+        </fieldset>
+        <p class="hint" id="engine-note">
+          WebGPU falls back to WASM automatically when the GPU or the browser does not support it.
+        </p>
+        <dl class="status-list">
+          <div>
+            <dt>Download status</dt>
+            <dd id="model">Checking…</dd>
+          </div>
+          <div>
+            <dt>Download size</dt>
+            <dd id="model-size">—</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="panel" aria-labelledby="reading-heading">
+        <h2 id="reading-heading">Reading</h2>
+        <label class="choice">
+          <input type="checkbox" id="autoscroll" />
+          <span>Scroll the page to keep the sentence being read in view</span>
+        </label>
         <dl class="status-list">
           <div>
             <dt>Voices</dt>
@@ -25,21 +57,21 @@
             <dt>Speed</dt>
             <dd id="speed">Loading…</dd>
           </div>
-          <div>
-            <dt>Engine</dt>
-            <dd id="engine">Loading…</dd>
-          </div>
-          <div>
-            <dt>Model</dt>
-            <dd id="model">Loading…</dd>
-          </div>
         </dl>
       </section>
 
-      <p class="hint">
-        Settings UI (model variant, download status, auto-scroll, reset preferences) arrives in a
-        later milestone.
-      </p>
+      <section class="panel" aria-labelledby="data-heading">
+        <h2 id="data-heading">Downloaded data</h2>
+        <p class="hint">
+          The voice model is cached on this device only. Clearing it frees the space; the next
+          reading session offers the download again. Preferences sync with your Chrome profile.
+        </p>
+        <div class="actions">
+          <button id="clear-model" type="button">Clear downloaded model</button>
+          <button id="reset" type="button" class="secondary">Reset preferences</button>
+        </div>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </section>
     </main>
     <script type="module" src="options.js"></script>
   </body>

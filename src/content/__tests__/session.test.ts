@@ -220,6 +220,48 @@ describe('Session start and toggle', () => {
     harness.cleanup();
   });
 
+  it('restarts from the player Play button after the session was replaced (PB-6)', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    harness.emit(stateCommand('playing'));
+    harness.emit(stateCommand('idle'));
+    expect(isVisible(harness.shadow().querySelector('[data-area="stopped"]'))).toBe(true);
+
+    const startsBefore = harness.transport.sent.filter((command) => command.type === 'startSession').length;
+    click(page, harness.shadow().querySelector('[data-action="play"]'));
+    const startsAfter = harness.transport.sent.filter((command) => command.type === 'startSession').length;
+    expect(startsAfter).toBe(startsBefore + 1);
+    harness.cleanup();
+  });
+
+  it('resends the session from the current sentence when the controller lost it (ER-8)', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const first = harness.startCommand();
+    const target = first.sentences[4];
+    expect(target).toBeDefined();
+    if (target === undefined) return;
+
+    harness.emit({
+      type: 'position',
+      sentenceId: target.id,
+      wordIndex: 0,
+      charStart: 0,
+      charEnd: 5,
+      estimated: false,
+      audioTime: 0,
+    } as EventPayload);
+    harness.emit({ type: 'resync' } as EventPayload);
+
+    const starts = harness.transport.sent.filter(
+      (command): command is StartSessionMessage => command.type === 'startSession',
+    );
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.sessionId).not.toBe(first.sessionId);
+    expect(starts[1]?.startSentence).toBe(4);
+    harness.cleanup();
+  });
+
   it('starts a fresh session after the previous one was stopped', () => {
     const page = loadFixture('news-article.html');
     const harness = createHarness(page);

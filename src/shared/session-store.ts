@@ -46,7 +46,12 @@ export async function getTabSession(tabId: number): Promise<SessionId | null> {
 export async function forgetSession(sessionId: SessionId, tabId?: number): Promise<void> {
   if (!sessionAvailable()) return;
   const keys = [`${SESSION_TAB_PREFIX}${sessionId}`];
-  if (tabId !== undefined) keys.push(`${TAB_SESSION_PREFIX}${tabId}`);
+  if (tabId !== undefined) {
+    // A restart in the same tab already remembered the new session; only drop the backward
+    // pointer when it still names the session being forgotten.
+    const current = await getTabSession(tabId);
+    if (current === sessionId) keys.push(`${TAB_SESSION_PREFIX}${tabId}`);
+  }
   await chrome.storage.session.remove(keys);
 }
 
