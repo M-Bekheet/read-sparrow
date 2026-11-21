@@ -1,0 +1,289 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_CHUNK_BYTES,
+  DownloadError,
+  createMemoryCache,
+  createMemoryStore,
+  downloadFile,
+  isModelCached,
+  modelFiles,
+  modelFileUrl,
+  modelVariantForDevice,
+  modelBytes,
+  voiceUrl,
+  type FetchLike,
+  type ModelFileSpec,
+} from '../src/engine/download';
+import { sha256Hex } from '../src/engine/sha256';
+
+function makeBytes(length: number, seed = 7): Uint8Array {
+  const bytes = new Uint8Array(length);
+  for (let index = 0; index < length; index += 1) bytes[index] = (index * seed + 13) % 256;
+  return bytes;
+}
+
+interface MockOptions {
+  ignoreRange?: boolean;
+  failAfter?: number;
+  etag?: string | null;
+  status?: number;
+  /** Content-Length reported by HEAD, when it differs from the body (size verification test). */
+  headLength?: number;
+  /** Bodies of the requests, for assertions. */
+  requests?: { method: string; range: string | null }[];
+}
+
+function remoteFile(bytes: Uint8Array, options: MockOptions = {}): FetchLike {
+  const sha = options.etag === undefined ? sha256Hex(bytes) : options.etag;
+  const headers = (total: number): Headers =>
+    new Headers({
+      'content-type': 'application/octet-stream',
+      'content-length': String(total),
+      ...(sha === null ? {} : { 'x-linked-etag': `"${sha}"` }),
+    });
+  return async (_input, init) => {
+    const requestHeaders = new Headers(init?.headers);
+    const range = requestHeaders.get('range');
+    options.requests?.push({ method: init?.method ?? 'GET', range });
+    if (init?.method === 'HEAD') {
+      const length = options.headLength ?? bytes.length;
+      const headHeaders = headers(length);
+      headHeaders.set('content-length', String(length));
+      return new Response(null, { status: 200, headers: headHeaders });
+    }
+    if (options.status !== undefined) {
+      return new Response('nope', { status: options.status });
+    }
+    let start = 0;
+    const match = range?.match(/^bytes=(\d+)-$/);
+    if (match?.[1] !== undefined && options.ignoreRange !== true) start = Number(match[1]);
+    const body = bytes.subarray(start);
+    const responseHeaders = headers(bytes.length);
+    if (start > 0) {
+      responseHeaders.set('content-range', `bytes ${start}-${bytes.length - 1}/${bytes.length}`);
+    }
+    if (options.failAfter !== undefined) {
+      const limit = Math.max(0, Math.min(options.failAfter, body.length));
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (limit > 0) controller.enqueue(body.slice(0, limit));
+          // Error asynchronously: Streams discards queued chunks when `error()` runs in `start`.
+          setTimeout(() => controller.error(new Error('connection reset')), 0);
+        },
+      });
+      return new Response(stream, {
+        status: start > 0 ? 206 : 200,
+        headers: responseHeaders,
+      });
+    }
+    return new Response(body.slice(), {
+      status: start > 0 ? 206 : 200,
+      headers: responseHeaders,
+    });
+  };
+}
+
+function specFor(bytes: Uint8Array): ModelFileSpec {
+  return { path: 'onnx/model_quantized.onnx', url: modelFileUrl('onnx/model_quantized.onnx'), bytes: bytes.length };
+}
+
+async function readCached(cache: ReturnType<typeof createMemoryCache>, url: string): Promise<Uint8Array> {
+  const response = await cache.match(url);
+  expect(response).toBeDefined();
+  return new Uint8Array(await (response as Response).arrayBuffer());
+}
+
+describe('downloadFile', () => {
+  it('resumes an interrupted download from the last complete chunk', async () => {
+    const bytes = makeBytes(25);
+    const cache = createMemoryCache();
+    const store = createMemoryStore();
+    const requests: MockOptions['requests'] = [];
+    const spec = specFor(bytes);
+
+    const first = downloadFile(spec, {
+      fetch: remoteFile(bytes, { failAfter: 15, requests }),
+      cache,
+      store,
+      chunkSize: 10,
+    });
+    await expect(first).rejects.toBeInstanceOf(DownloadError);
+    // Chunk 0 (10 bytes) is persisted; the 5 buffered bytes are deliberately not.
+    expect(await store.listChunkIndexes(spec.path)).toEqual([0]);
+    expect(await cache.match(spec.url)).toBeUndefined();
+
+    const second = downloadFile(spec, {
+      fetch: remoteFile(bytes, { requests }),
+      cache,
+      store,
+      chunkSize: 10,
+    });
+    await expect(second).resolves.toBe(25);
+    expect(await readCached(cache, spec.url)).toEqual(bytes);
+    // The resume asked for the remaining bytes instead of restarting.
+    expect(requests.some((request) => request.range === 'bytes=10-')).toBe(true);
+    // Staging data is cleaned up after publishing.
+    expect(await store.listChunkIndexes(spec.path)).toEqual([]);
+    expect(await store.getMeta(spec.path)).toBeUndefined();
+  });
+
+  it('restarts when the host ignores the Range header', async () => {
+    const bytes = makeBytes(30);
+    const cache = createMemoryCache();
+    const store = createMemoryStore();
+    const spec = specFor(bytes);
+    await expect(
+      downloadFile(spec, {
+        fetch: remoteFile(bytes, { failAfter: 12 }),
+        cache,
+        store,
+        chunkSize: 10,
+      }),
+    ).rejects.toBeInstanceOf(DownloadError);
+
+    const requests: MockOptions['requests'] = [];
+    await expect(
+      downloadFile(spec, {
+        fetch: remoteFile(bytes, { ignoreRange: true, requests }),
+        cache,
+        store,
+        chunkSize: 10,
+      }),
+    ).resolves.toBe(30);
+    expect(requests.some((request) => request.range === 'bytes=10-')).toBe(true);
+    expect(await readCached(cache, spec.url)).toEqual(bytes);
+  });
+
+  it('verifies the SHA-256 provided by the host', async () => {
+    const bytes = makeBytes(40);
+    const cache = createMemoryCache();
+    const store = createMemoryStore();
+    // The store meta is written from the probe; a wrong etag must fail publication.
+    await expect(
+      downloadFile(specFor(bytes), {
+        fetch: remoteFile(bytes, { etag: 'f'.repeat(64) }),
+        cache,
+        store,
+        chunkSize: 16,
+      }),
+    ).rejects.toMatchObject({ code: 'integrity' });
+    expect(await cache.match(specFor(bytes).url)).toBeUndefined();
+    // Corrupt staging data is dropped so a retry starts cleanly.
+    expect(await store.listChunkIndexes(specFor(bytes).path)).toEqual([]);
+  });
+
+  it('verifies the final size against Content-Length', async () => {
+    const bytes = makeBytes(20);
+    const cache = createMemoryCache();
+    const store = createMemoryStore();
+    const spec = specFor(bytes);
+    await expect(
+      downloadFile(spec, {
+        fetch: remoteFile(bytes, { headLength: 25 }),
+        cache,
+        store,
+        chunkSize: 8,
+      }),
+    ).rejects.toMatchObject({ code: 'size' });
+  });
+
+  it('skips the network when the file is already cached', async () => {
+    const bytes = makeBytes(5);
+    const cache = createMemoryCache();
+    const store = createMemoryStore();
+    await cache.put(
+      specFor(bytes).url,
+      new Response(bytes.slice(), { headers: { 'content-length': String(bytes.length) } }),
+    );
+    let calls = 0;
+    const size = await downloadFile(specFor(bytes), {
+      fetch: async () => {
+        calls += 1;
+        throw new Error('must not fetch');
+      },
+      cache,
+      store,
+    });
+    expect(size).toBe(5);
+    expect(calls).toBe(0);
+  });
+
+  it('surfaces quota errors with the bytes needed', async () => {
+    const bytes = makeBytes(30);
+    const cache = createMemoryCache();
+    cache.put = async () => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    };
+    const store = createMemoryStore();
+    const failure = downloadFile(specFor(bytes), {
+      fetch: remoteFile(bytes),
+      cache,
+      store,
+      chunkSize: 10,
+    });
+    await expect(failure).rejects.toMatchObject({ code: 'quota', neededBytes: 30 });
+  });
+
+  it('reports HTTP failures', async () => {
+    const bytes = makeBytes(10);
+    const failure = downloadFile(specFor(bytes), {
+      fetch: remoteFile(bytes, { status: 503 }),
+      cache: createMemoryCache(),
+      store: createMemoryStore(),
+    });
+    await expect(failure).rejects.toMatchObject({ code: 'http' });
+  });
+
+  it('reports progress from zero to the full size', async () => {
+    const bytes = makeBytes(25);
+    const progress: number[] = [];
+    await downloadFile(specFor(bytes), {
+      fetch: remoteFile(bytes),
+      cache: createMemoryCache(),
+      store: createMemoryStore(),
+      chunkSize: 10,
+      onProgress: (event) => progress.push(event.loaded),
+    });
+    expect(progress[0]).toBe(0);
+    expect(progress[progress.length - 1]).toBe(25);
+  });
+
+  it('uses an 8 MB chunk by default', async () => {
+    expect(DEFAULT_CHUNK_BYTES).toBe(8 * 1024 * 1024);
+  });
+});
+
+describe('model metadata', () => {
+  it('maps devices to variants and sizes', () => {
+    expect(modelVariantForDevice('webgpu')).toBe('fp32');
+    expect(modelVariantForDevice('wasm')).toBe('q8');
+    expect(modelBytes('q8')).toBe(92361055);
+    expect(modelBytes('fp32')).toBe(325532171);
+  });
+
+  it('builds the exact cache keys transformers.js requests', () => {
+    expect(modelFileUrl('onnx/model.onnx')).toBe(
+      'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX-timestamped/resolve/dd4401a9add81ac692d20e240d22ec9dda82cc29/onnx/model.onnx',
+    );
+    expect(voiceUrl('ef_dora')).toBe(
+      'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX-timestamped/resolve/dd4401a9add81ac692d20e240d22ec9dda82cc29/voices/ef_dora.bin',
+    );
+    const files = modelFiles('q8').map((file) => file.path);
+    expect(files).toEqual([
+      'config.json',
+      'tokenizer.json',
+      'tokenizer_config.json',
+      'onnx/model_quantized.onnx',
+    ]);
+  });
+
+  it('reports cache presence without the network', async () => {
+    const cache = createMemoryCache();
+    expect(await isModelCached('q8', cache)).toBe(false);
+    for (const file of modelFiles('q8')) {
+      await cache.put(file.url, new Response('x'));
+    }
+    expect(await isModelCached('q8', cache)).toBe(true);
+    expect(await isModelCached('fp32', cache)).toBe(false);
+  });
+});

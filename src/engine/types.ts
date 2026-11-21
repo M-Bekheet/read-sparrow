@@ -10,11 +10,26 @@ export type EngineKind = 'fake' | 'kokoro';
 
 export type EngineDevice = 'webgpu' | 'wasm' | 'none';
 
-export type EngineErrorCode = 'not-implemented' | 'load-failed' | 'synthesis-failed' | 'cancelled' | 'unknown';
+export type EngineErrorCode =
+  | 'not-implemented'
+  | 'load-failed'
+  | 'synthesis-failed'
+  | 'cancelled'
+  /** The requested voice does not belong to the requested language. */
+  | 'voice-mismatch'
+  /** WebGPU failed at runtime; the controller should reload on WASM (ER-5). */
+  | 'gpu-failure'
+  /** The model or a voice file could not be downloaded (ER-3). */
+  | 'download-failed'
+  /** Not enough storage for the model download (ER-4). */
+  | 'storage-quota'
+  | 'unknown';
 
 export interface EngineError {
   code: EngineErrorCode;
   message: string;
+  /** For `storage-quota`: bytes the model needs (ER-4). */
+  neededBytes?: number;
 }
 
 export interface EngineProgress {
@@ -24,6 +39,8 @@ export interface EngineProgress {
   total: number;
   /** File currently being fetched, when known. */
   file?: string;
+  /** `download` while fetching model files, `load` while initializing ONNX/tokenizer. */
+  phase?: 'download' | 'load';
 }
 
 export interface LoadOptions {
@@ -68,6 +85,10 @@ export interface SynthesisResult {
 
 export interface TtsEngine {
   readonly kind: EngineKind;
+  /** Device the engine is actually running on once loaded (`none` for the fake engine). */
+  readonly device?: EngineDevice;
+  /** Model precision actually loaded (`fp32` on WebGPU, `q8` on WASM). */
+  readonly dtype?: 'fp32' | 'q8';
   /** Loads the model (or fake engine state). Resolves when `synthesize` can be called. */
   load(options: LoadOptions): Promise<void>;
   /** Resolves with PCM plus optional word timings. Serialized by the worker. */

@@ -2,25 +2,45 @@
  * TTS worker: the only context that loads the model, phonemizes and synthesizes.
  *
  * It knows nothing about playback state. It accepts one `load` (idempotent), a queue of
- * `synthesize` jobs and `cancel`; every inbound and outbound message carries the
- * `(sessionId, generationId)` scope so results for interrupted work can be dropped here as well as
- * in the controller.
+ * `synthesize` jobs, `cancel`, and the pre-playback `modelStatus` / `clearModel` requests. Every
+ * job and result carries the `(sessionId, generationId)` scope so work for an interrupted
+ * generation is dropped here as well as in the controller.
+ *
+ * Cancellation semantics: ONNX inference cannot be aborted midway, so a cancel never waits for the
+ * model. Queued jobs of the cancelled (or older) generation are dropped immediately; the job in
+ * flight runs to completion but its result is suppressed because it is known to be stale.
  */
 
-import type { EngineDevice, EngineError, TtsEngine } from './types';
 import { FakeEngine } from './fake';
+import { isWebGpuAvailable } from './device';
+import { GpuFailure } from './errors';
+import {
+  isWorkerRequest,
+  type ModelClearedEvent,
+  type ModelStatusEvent,
+  type ReadyEvent,
+  type WorkerEvent,
+  type WorkerRequest,
+} from './protocol';
+import {
+  clearModel,
+  isModelCached,
+  modelBytes,
+  modelVariantForDevice,
+  type ModelVariant,
+} from './download';
 import { KokoroEngine } from './kokoro';
+import type { EngineDevice, EngineError, EngineProgress, TtsEngine } from './types';
 import type {
   EngineCancelRequest,
-  EngineErrorEvent,
   EngineLoadRequest,
   EngineProgressEvent,
   EngineResultEvent,
   EngineSynthesizeRequest,
-  EngineWorkerEvent,
 } from '../shared/messages';
 import { isEngineWorkerRequest } from '../shared/messages';
 import type { Scope } from '../shared/ids';
+import { LANGUAGES } from '../shared/languages';
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -34,14 +54,14 @@ let active: { jobId: string; scope: Scope } | null = null;
 const cancelledJobs = new Set<string>();
 let draining = false;
 
-function post(event: EngineWorkerEvent): void {
+function post(event: WorkerEvent): void {
   workerScope.postMessage(event);
 }
 
-function postProgress(scope: Scope, progress: { loaded: number; total: number; file?: string }): void {
+function postProgress(scope: Scope, progress: EngineProgress): void {
   const event: EngineProgressEvent = {
     type: 'progress',
-    phase: 'download',
+    phase: progress.phase ?? 'download',
     sessionId: scope.sessionId,
     generationId: scope.generationId,
     loaded: progress.loaded,
@@ -77,76 +97,76 @@ function observe(scope: Scope): void {
   }
 }
 
-function resolveDevice(requested: EngineLoadRequest['opts']['device']): EngineDevice {
-  if (requested === 'auto') return 'wasm';
-  return requested;
-}
-
 async function handleLoad(request: EngineLoadRequest): Promise<void> {
   observe(request);
   const key = loadKey(request.opts);
   if (engine !== null && loadedKey === key) {
-    post({
-      type: 'ready',
-      sessionId: request.sessionId,
-      generationId: request.generationId,
-      engine: engine.kind,
-      device: engine.kind === 'fake' ? 'none' : resolveDevice(request.opts.device),
-    });
+    postReady(request, engine);
     return;
   }
 
-  // A new load supersedes everything queued or in flight.
-  queue = [];
-  if (active !== null) cancelledJobs.add(active.jobId);
-  engine?.cancel();
-  if (engine?.dispose) {
+  // A new load supersedes everything queued or in flight, and frees the previous model (the
+  // controller reloads on WASM after a GPU failure, so holding both would double GPU memory).
+  dropAllJobs();
+  const previous = engine;
+  engine = null;
+  loadedKey = null;
+  if (previous?.dispose !== undefined) {
     try {
-      await engine.dispose();
+      await previous.dispose();
     } catch {
       // A failing dispose must not block loading a fresh engine.
     }
   }
-
   const token = ++loadToken;
   const nextEngine = createEngine();
   engine = nextEngine;
-  loadedKey = null;
+  const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
   try {
     await nextEngine.load({
       device: request.opts.device,
       ...(request.opts.wasmPaths === undefined ? {} : { wasmPaths: request.opts.wasmPaths }),
-      onProgress: (progress) =>
-        postProgress(
-          { sessionId: request.sessionId, generationId: request.generationId },
-          progress,
-        ),
+      onProgress: (progress) => postProgress(scope, progress),
     });
     if (token !== loadToken) return;
     loadedKey = key;
-    post({
-      type: 'ready',
-      sessionId: request.sessionId,
-      generationId: request.generationId,
-      engine: nextEngine.kind,
-      device: nextEngine.kind === 'fake' ? 'none' : resolveDevice(request.opts.device),
-    });
+    postReady(request, nextEngine);
   } catch (error) {
     if (token !== loadToken) return;
     engine = null;
     loadedKey = null;
-    postError(
-      { sessionId: request.sessionId, generationId: request.generationId },
-      toEngineError(error),
-    );
+    postError(scope, toEngineError(error));
   }
+}
+
+function postReady(request: EngineLoadRequest, loaded: TtsEngine): void {
+  const event: ReadyEvent = {
+    type: 'ready',
+    sessionId: request.sessionId,
+    generationId: request.generationId,
+    engine: loaded.kind,
+    device: loaded.kind === 'fake' ? 'none' : (loaded.device ?? requestedDevice(request)),
+    ...(loaded.dtype === undefined ? {} : { dtype: loaded.dtype }),
+  };
+  post(event);
+}
+
+function requestedDevice(request: EngineLoadRequest): EngineDevice {
+  return request.opts.device === 'auto' ? 'wasm' : request.opts.device;
+}
+
+function dropAllJobs(): void {
+  for (const job of queue) cancelledJobs.delete(job.jobId);
+  queue = [];
+  if (active !== null) cancelledJobs.add(active.jobId);
+  engine?.cancel();
 }
 
 function handleSynthesize(request: EngineSynthesizeRequest): void {
   observe(request);
   if (isStale(request)) return;
   if (engine === null) {
-    postError(request, { code: 'load-failed', message: 'Engine is not loaded' });
+    postError(request, { code: 'load-failed', message: 'Engine is not loaded' }, request.jobId);
     return;
   }
   queue.push(request);
@@ -156,15 +176,67 @@ function handleSynthesize(request: EngineSynthesizeRequest): void {
 function handleCancel(request: EngineCancelRequest): void {
   observe(request);
   engine?.cancel();
-  for (const job of queue) {
-    if (request.jobId === undefined || job.jobId === request.jobId) cancelledJobs.add(job.jobId);
+  if (request.jobId !== undefined) {
+    cancelledJobs.add(request.jobId);
+    queue = queue.filter((job) => job.jobId !== request.jobId);
+    if (active?.jobId === request.jobId) cancelledJobs.add(active.jobId);
+    return;
   }
-  queue =
-    request.jobId === undefined
-      ? []
-      : queue.filter((job) => job.jobId !== request.jobId);
-  if (active !== null && (request.jobId === undefined || active.jobId === request.jobId)) {
-    cancelledJobs.add(active.jobId);
+  // No job id: drop everything from this session whose generation is not newer than the cancel.
+  queue = queue.filter(
+    (job) => job.sessionId === request.sessionId && job.generationId > request.generationId,
+  );
+  if (active !== null && isStale(active.scope)) cancelledJobs.add(active.jobId);
+}
+
+async function handleModelStatus(request: Extract<WorkerRequest, { type: 'modelStatus' }>): Promise<void> {
+  observe(request);
+  const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
+  if (__FAKE_ENGINE__) {
+    const event: ModelStatusEvent = {
+      type: 'modelStatus',
+      ...scope,
+      variant: 'q8',
+      cached: true,
+      bytes: 0,
+    };
+    post(event);
+    return;
+  }
+  try {
+    const resolved: 'webgpu' | 'wasm' =
+      request.device === 'auto' ? ((await isWebGpuAvailable()) ? 'webgpu' : 'wasm') : request.device;
+    const variant: ModelVariant = modelVariantForDevice(resolved);
+    const cached = await isModelCached(variant);
+    const event: ModelStatusEvent = {
+      type: 'modelStatus',
+      ...scope,
+      variant,
+      cached,
+      bytes: modelBytes(variant),
+    };
+    post(event);
+  } catch (error) {
+    postError(scope, toEngineError(error));
+  }
+}
+
+async function handleClearModel(request: Extract<WorkerRequest, { type: 'clearModel' }>): Promise<void> {
+  observe(request);
+  const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
+  try {
+    dropAllJobs();
+    await engine?.dispose?.();
+    engine = null;
+    loadedKey = null;
+    const voiceIds = Object.values(LANGUAGES).flatMap((language) =>
+      language.voices.map((voice) => voice.id),
+    );
+    await clearModel({}, voiceIds);
+    const event: ModelClearedEvent = { type: 'modelCleared', ...scope };
+    post(event);
+  } catch (error) {
+    postError(scope, toEngineError(error));
   }
 }
 
@@ -191,7 +263,8 @@ async function drain(): Promise<void> {
           jobId: job.jobId,
           result,
         };
-        post(event);
+        // Transfer the PCM instead of structured-cloning a copy (sentences can be seconds long).
+        workerScope.postMessage(event, [result.audio.buffer]);
       } catch (error) {
         if (cancelledJobs.has(job.jobId) || isStale(job)) continue;
         postError(job, toEngineError(error), job.jobId);
@@ -206,13 +279,21 @@ async function drain(): Promise<void> {
 }
 
 function toEngineError(error: unknown): EngineError {
+  if (error instanceof GpuFailure) {
+    return { code: 'gpu-failure', message: error.message };
+  }
   if (error instanceof Error) {
     const code = (error as Error & { code?: unknown }).code;
+    const needed = (error as Error & { neededBytes?: unknown }).neededBytes;
     const known: EngineError['code'][] = [
       'not-implemented',
       'load-failed',
       'synthesis-failed',
       'cancelled',
+      'voice-mismatch',
+      'gpu-failure',
+      'download-failed',
+      'storage-quota',
       'unknown',
     ];
     return {
@@ -221,25 +302,38 @@ function toEngineError(error: unknown): EngineError {
           ? (code as EngineError['code'])
           : 'unknown',
       message: error.message,
+      ...(typeof needed === 'number' ? { neededBytes: needed } : {}),
     };
   }
   return { code: 'unknown', message: String(error) };
 }
 
 function postError(scope: Scope, error: EngineError, jobId?: string): void {
-  const event: EngineErrorEvent = {
+  post({
     type: 'error',
     sessionId: scope.sessionId,
     generationId: scope.generationId,
     error,
     ...(jobId === undefined ? {} : { jobId }),
-  };
-  post(event);
+  });
 }
 
 workerScope.addEventListener('message', (message: MessageEvent<unknown>) => {
   const request: unknown = message.data;
-  if (!isEngineWorkerRequest(request)) return;
+  if (!isWorkerRequest(request)) return;
+  if (!isEngineWorkerRequest(request)) {
+    switch (request.type) {
+      case 'modelStatus':
+        void handleModelStatus(request);
+        break;
+      case 'clearModel':
+        void handleClearModel(request);
+        break;
+      default:
+        break;
+    }
+    return;
+  }
   switch (request.type) {
     case 'load':
       void handleLoad(request);
@@ -252,3 +346,5 @@ workerScope.addEventListener('message', (message: MessageEvent<unknown>) => {
       break;
   }
 });
+
+export { isWorkerRequest };

@@ -1,0 +1,2344 @@
+{
+  "generatedBy": "eSpeak NG text-to-speech: 1.52.0  Data at: /opt/homebrew/Cellar/espeak-ng/1.52.0/share/espeak-ng-data (-q -v es --ipa)",
+  "note": "Reference IPA for the rule-based Spanish G2P. eSpeak-NG is a development dependency only.",
+  "words": [
+    {
+      "text": "el",
+      "ipa": "ˈel"
+    },
+    {
+      "text": "la",
+      "ipa": "lˈa"
+    },
+    {
+      "text": "los",
+      "ipa": "lˈos"
+    },
+    {
+      "text": "las",
+      "ipa": "lˈas"
+    },
+    {
+      "text": "lo",
+      "ipa": "lˈo"
+    },
+    {
+      "text": "un",
+      "ipa": "ˈun"
+    },
+    {
+      "text": "una",
+      "ipa": "ˈuna"
+    },
+    {
+      "text": "unos",
+      "ipa": "ˈunos"
+    },
+    {
+      "text": "unas",
+      "ipa": "ˈunas"
+    },
+    {
+      "text": "de",
+      "ipa": "dˈe"
+    },
+    {
+      "text": "del",
+      "ipa": "dˈel"
+    },
+    {
+      "text": "al",
+      "ipa": "ˈal"
+    },
+    {
+      "text": "a",
+      "ipa": "ˈa"
+    },
+    {
+      "text": "en",
+      "ipa": "ˈen"
+    },
+    {
+      "text": "con",
+      "ipa": "kˈon"
+    },
+    {
+      "text": "por",
+      "ipa": "pˈoɾ"
+    },
+    {
+      "text": "para",
+      "ipa": "pˈaɾa"
+    },
+    {
+      "text": "sin",
+      "ipa": "sˈin"
+    },
+    {
+      "text": "sobre",
+      "ipa": "sˈoβɾe"
+    },
+    {
+      "text": "entre",
+      "ipa": "ˈɛntɾe"
+    },
+    {
+      "text": "desde",
+      "ipa": "dˈesðe"
+    },
+    {
+      "text": "hasta",
+      "ipa": "ˈasta"
+    },
+    {
+      "text": "hacia",
+      "ipa": "ˈaθja"
+    },
+    {
+      "text": "tras",
+      "ipa": "tɾˈas"
+    },
+    {
+      "text": "ante",
+      "ipa": "ˈante"
+    },
+    {
+      "text": "bajo",
+      "ipa": "bˈaxo"
+    },
+    {
+      "text": "y",
+      "ipa": "ˈi"
+    },
+    {
+      "text": "e",
+      "ipa": "ˈe"
+    },
+    {
+      "text": "o",
+      "ipa": "ˈo"
+    },
+    {
+      "text": "u",
+      "ipa": "ˈu"
+    },
+    {
+      "text": "que",
+      "ipa": "kˈe"
+    },
+    {
+      "text": "se",
+      "ipa": "sˈe"
+    },
+    {
+      "text": "me",
+      "ipa": "mˈe"
+    },
+    {
+      "text": "te",
+      "ipa": "tˈe"
+    },
+    {
+      "text": "le",
+      "ipa": "lˈe"
+    },
+    {
+      "text": "les",
+      "ipa": "lˈes"
+    },
+    {
+      "text": "nos",
+      "ipa": "nˈos"
+    },
+    {
+      "text": "os",
+      "ipa": "ˈos"
+    },
+    {
+      "text": "mi",
+      "ipa": "mˈi"
+    },
+    {
+      "text": "mis",
+      "ipa": "mˈis"
+    },
+    {
+      "text": "tu",
+      "ipa": "tˈu"
+    },
+    {
+      "text": "tus",
+      "ipa": "tˈus"
+    },
+    {
+      "text": "su",
+      "ipa": "sˈu"
+    },
+    {
+      "text": "sus",
+      "ipa": "sˈus"
+    },
+    {
+      "text": "nuestro",
+      "ipa": "nwˈestɾo"
+    },
+    {
+      "text": "nuestra",
+      "ipa": "nwˈestɾa"
+    },
+    {
+      "text": "vuestro",
+      "ipa": "bwˈestɾo"
+    },
+    {
+      "text": "si",
+      "ipa": "sˈi"
+    },
+    {
+      "text": "cuando",
+      "ipa": "kwˈando"
+    },
+    {
+      "text": "donde",
+      "ipa": "dˈonde"
+    },
+    {
+      "text": "adonde",
+      "ipa": "aðˈonde"
+    },
+    {
+      "text": "como",
+      "ipa": "kˈomo"
+    },
+    {
+      "text": "porque",
+      "ipa": "pˈoɾke"
+    },
+    {
+      "text": "pero",
+      "ipa": "pˈeɾo"
+    },
+    {
+      "text": "aunque",
+      "ipa": "ˈaʊnke"
+    },
+    {
+      "text": "mientras",
+      "ipa": "mjˈɛntɾas"
+    },
+    {
+      "text": "cuanto",
+      "ipa": "kwˈanto"
+    },
+    {
+      "text": "quien",
+      "ipa": "kjˈen"
+    },
+    {
+      "text": "quienes",
+      "ipa": "kjˈenes"
+    },
+    {
+      "text": "no",
+      "ipa": "nˈo"
+    },
+    {
+      "text": "ya",
+      "ipa": "ʝˈa"
+    },
+    {
+      "text": "muy",
+      "ipa": "mˈuj"
+    },
+    {
+      "text": "mas",
+      "ipa": "mˈas"
+    },
+    {
+      "text": "casa",
+      "ipa": "kˈasa"
+    },
+    {
+      "text": "perro",
+      "ipa": "pˈero"
+    },
+    {
+      "text": "pera",
+      "ipa": "pˈeɾa"
+    },
+    {
+      "text": "gato",
+      "ipa": "ɡˈato"
+    },
+    {
+      "text": "libro",
+      "ipa": "lˈiβɾo"
+    },
+    {
+      "text": "mesa",
+      "ipa": "mˈesa"
+    },
+    {
+      "text": "silla",
+      "ipa": "sˈiʎa"
+    },
+    {
+      "text": "puerta",
+      "ipa": "pwˈeɾta"
+    },
+    {
+      "text": "ventana",
+      "ipa": "bentˈana"
+    },
+    {
+      "text": "ciudad",
+      "ipa": "θjuðˈad"
+    },
+    {
+      "text": "país",
+      "ipa": "paˈis"
+    },
+    {
+      "text": "calle",
+      "ipa": "kˈaʎe"
+    },
+    {
+      "text": "plaza",
+      "ipa": "plˈaθa"
+    },
+    {
+      "text": "coche",
+      "ipa": "kˈotʃe"
+    },
+    {
+      "text": "niño",
+      "ipa": "nˈiɲo"
+    },
+    {
+      "text": "niña",
+      "ipa": "nˈiɲa"
+    },
+    {
+      "text": "señor",
+      "ipa": "seɲˈoɾ"
+    },
+    {
+      "text": "señora",
+      "ipa": "seɲˈoɾa"
+    },
+    {
+      "text": "madre",
+      "ipa": "mˈaðɾe"
+    },
+    {
+      "text": "padre",
+      "ipa": "pˈaðɾe"
+    },
+    {
+      "text": "hermano",
+      "ipa": "eɾmˈano"
+    },
+    {
+      "text": "hermana",
+      "ipa": "eɾmˈana"
+    },
+    {
+      "text": "amigo",
+      "ipa": "amˈiɣo"
+    },
+    {
+      "text": "amiga",
+      "ipa": "amˈiɣa"
+    },
+    {
+      "text": "agua",
+      "ipa": "ˈaɣwa"
+    },
+    {
+      "text": "fuego",
+      "ipa": "fwˈeɣo"
+    },
+    {
+      "text": "tierra",
+      "ipa": "tjˈera"
+    },
+    {
+      "text": "aire",
+      "ipa": "ˈaɪɾe"
+    },
+    {
+      "text": "tiempo",
+      "ipa": "tjˈempo"
+    },
+    {
+      "text": "día",
+      "ipa": "dˈia"
+    },
+    {
+      "text": "noche",
+      "ipa": "nˈotʃe"
+    },
+    {
+      "text": "mañana",
+      "ipa": "maɲˈana"
+    },
+    {
+      "text": "tarde",
+      "ipa": "tˈaɾðe"
+    },
+    {
+      "text": "año",
+      "ipa": "ˈaɲo"
+    },
+    {
+      "text": "mes",
+      "ipa": "mˈes"
+    },
+    {
+      "text": "semana",
+      "ipa": "semˈana"
+    },
+    {
+      "text": "hora",
+      "ipa": "ˈoɾa"
+    },
+    {
+      "text": "minuto",
+      "ipa": "minˈuto"
+    },
+    {
+      "text": "grande",
+      "ipa": "ɡɾˈande"
+    },
+    {
+      "text": "pequeño",
+      "ipa": "pekˈeɲo"
+    },
+    {
+      "text": "bueno",
+      "ipa": "bwˈeno"
+    },
+    {
+      "text": "malo",
+      "ipa": "mˈalo"
+    },
+    {
+      "text": "nuevo",
+      "ipa": "nwˈeβo"
+    },
+    {
+      "text": "viejo",
+      "ipa": "bjˈexo"
+    },
+    {
+      "text": "blanco",
+      "ipa": "blˈanko"
+    },
+    {
+      "text": "negro",
+      "ipa": "nˈeɣɾo"
+    },
+    {
+      "text": "rojo",
+      "ipa": "rˈoxo"
+    },
+    {
+      "text": "verde",
+      "ipa": "bˈeɾðe"
+    },
+    {
+      "text": "frío",
+      "ipa": "fɾˈio"
+    },
+    {
+      "text": "caliente",
+      "ipa": "kaljˈɛnte"
+    },
+    {
+      "text": "fácil",
+      "ipa": "fˈaθil"
+    },
+    {
+      "text": "difícil",
+      "ipa": "difˈiθil"
+    },
+    {
+      "text": "rápido",
+      "ipa": "rˈapiðo"
+    },
+    {
+      "text": "lento",
+      "ipa": "lˈɛnto"
+    },
+    {
+      "text": "feliz",
+      "ipa": "felˈiθ"
+    },
+    {
+      "text": "triste",
+      "ipa": "tɾˈiste"
+    },
+    {
+      "text": "hablar",
+      "ipa": "aβlˈaɾ"
+    },
+    {
+      "text": "hablo",
+      "ipa": "ˈaβlo"
+    },
+    {
+      "text": "hablas",
+      "ipa": "ˈaβlas"
+    },
+    {
+      "text": "habla",
+      "ipa": "ˈaβla"
+    },
+    {
+      "text": "hablamos",
+      "ipa": "aβlˈamos"
+    },
+    {
+      "text": "hablan",
+      "ipa": "ˈaβlan"
+    },
+    {
+      "text": "comer",
+      "ipa": "komˈeɾ"
+    },
+    {
+      "text": "comí",
+      "ipa": "komˈi"
+    },
+    {
+      "text": "comió",
+      "ipa": "komjˈo"
+    },
+    {
+      "text": "vivir",
+      "ipa": "biβˈiɾ"
+    },
+    {
+      "text": "vivo",
+      "ipa": "bˈiβo"
+    },
+    {
+      "text": "vive",
+      "ipa": "bˈiβe"
+    },
+    {
+      "text": "vivimos",
+      "ipa": "biβˈimos"
+    },
+    {
+      "text": "correr",
+      "ipa": "korˈeɾ"
+    },
+    {
+      "text": "corre",
+      "ipa": "kˈore"
+    },
+    {
+      "text": "caminar",
+      "ipa": "kˌaminˈaɾ"
+    },
+    {
+      "text": "camina",
+      "ipa": "kamˈina"
+    },
+    {
+      "text": "escribir",
+      "ipa": "ˌeskɾiβˈiɾ"
+    },
+    {
+      "text": "escribe",
+      "ipa": "eskɾˈiβe"
+    },
+    {
+      "text": "leer",
+      "ipa": "leˈeɾ"
+    },
+    {
+      "text": "leo",
+      "ipa": "lˈeo"
+    },
+    {
+      "text": "cantar",
+      "ipa": "kantˈaɾ"
+    },
+    {
+      "text": "canta",
+      "ipa": "kˈanta"
+    },
+    {
+      "text": "bailar",
+      "ipa": "baɪlˈaɾ"
+    },
+    {
+      "text": "baila",
+      "ipa": "bˈaɪla"
+    },
+    {
+      "text": "jugar",
+      "ipa": "xuɣˈaɾ"
+    },
+    {
+      "text": "juega",
+      "ipa": "xwˈeɣa"
+    },
+    {
+      "text": "trabajar",
+      "ipa": "tɾˌaβaxˈaɾ"
+    },
+    {
+      "text": "trabaja",
+      "ipa": "tɾaβˈaxa"
+    },
+    {
+      "text": "estudiar",
+      "ipa": "ˌestuðjˈaɾ"
+    },
+    {
+      "text": "estudia",
+      "ipa": "estˈuðja"
+    },
+    {
+      "text": "pensar",
+      "ipa": "pensˈaɾ"
+    },
+    {
+      "text": "piensa",
+      "ipa": "pjˈɛnsa"
+    },
+    {
+      "text": "querer",
+      "ipa": "keɾˈeɾ"
+    },
+    {
+      "text": "quiere",
+      "ipa": "kjˈeɾe"
+    },
+    {
+      "text": "poder",
+      "ipa": "poðˈeɾ"
+    },
+    {
+      "text": "puede",
+      "ipa": "pwˈeðe"
+    },
+    {
+      "text": "tener",
+      "ipa": "tenˈeɾ"
+    },
+    {
+      "text": "tiene",
+      "ipa": "tjˈene"
+    },
+    {
+      "text": "tengo",
+      "ipa": "tˈɛŋɡo"
+    },
+    {
+      "text": "hacer",
+      "ipa": "aθˈeɾ"
+    },
+    {
+      "text": "hace",
+      "ipa": "ˈaθe"
+    },
+    {
+      "text": "hago",
+      "ipa": "ˈaɣo"
+    },
+    {
+      "text": "decir",
+      "ipa": "deθˈiɾ"
+    },
+    {
+      "text": "dice",
+      "ipa": "dˈiθe"
+    },
+    {
+      "text": "digo",
+      "ipa": "dˈiɣo"
+    },
+    {
+      "text": "venir",
+      "ipa": "benˈiɾ"
+    },
+    {
+      "text": "viene",
+      "ipa": "bjˈene"
+    },
+    {
+      "text": "ir",
+      "ipa": "ˈiɾ"
+    },
+    {
+      "text": "va",
+      "ipa": "bˈa"
+    },
+    {
+      "text": "ser",
+      "ipa": "sˈer"
+    },
+    {
+      "text": "es",
+      "ipa": "ˈes"
+    },
+    {
+      "text": "estar",
+      "ipa": "estˈaɾ"
+    },
+    {
+      "text": "está",
+      "ipa": "estˈa"
+    },
+    {
+      "text": "haber",
+      "ipa": "aβˈeɾ"
+    },
+    {
+      "text": "hay",
+      "ipa": "ˈaɪ"
+    },
+    {
+      "text": "saber",
+      "ipa": "saβˈeɾ"
+    },
+    {
+      "text": "sabe",
+      "ipa": "sˈaβe"
+    },
+    {
+      "text": "ver",
+      "ipa": "bˈeɾ"
+    },
+    {
+      "text": "ve",
+      "ipa": "bˈe"
+    },
+    {
+      "text": "dar",
+      "ipa": "dˈaɾ"
+    },
+    {
+      "text": "da",
+      "ipa": "dˈa"
+    },
+    {
+      "text": "poner",
+      "ipa": "ponˈeɾ"
+    },
+    {
+      "text": "pone",
+      "ipa": "pˈone"
+    },
+    {
+      "text": "salir",
+      "ipa": "salˈiɾ"
+    },
+    {
+      "text": "sale",
+      "ipa": "sˈale"
+    },
+    {
+      "text": "llegar",
+      "ipa": "ʎeɣˈaɾ"
+    },
+    {
+      "text": "llega",
+      "ipa": "ʎˈeɣa"
+    },
+    {
+      "text": "pasar",
+      "ipa": "pasˈaɾ"
+    },
+    {
+      "text": "pasa",
+      "ipa": "pˈasa"
+    },
+    {
+      "text": "dejar",
+      "ipa": "dexˈaɾ"
+    },
+    {
+      "text": "deja",
+      "ipa": "dˈexa"
+    },
+    {
+      "text": "seguir",
+      "ipa": "seɣˈiɾ"
+    },
+    {
+      "text": "sigue",
+      "ipa": "sˈiɣe"
+    },
+    {
+      "text": "encontrar",
+      "ipa": "ˌenkontɾˈaɾ"
+    },
+    {
+      "text": "encuentra",
+      "ipa": "enkwˈɛntɾa"
+    },
+    {
+      "text": "llamar",
+      "ipa": "ʎamˈaɾ"
+    },
+    {
+      "text": "llama",
+      "ipa": "ʎˈama"
+    },
+    {
+      "text": "llevar",
+      "ipa": "ʎeβˈaɾ"
+    },
+    {
+      "text": "lleva",
+      "ipa": "ʎˈeβa"
+    },
+    {
+      "text": "volver",
+      "ipa": "bolβˈeɾ"
+    },
+    {
+      "text": "vuelve",
+      "ipa": "bwˈelβe"
+    },
+    {
+      "text": "tomar",
+      "ipa": "tomˈaɾ"
+    },
+    {
+      "text": "toma",
+      "ipa": "tˈoma"
+    },
+    {
+      "text": "conocer",
+      "ipa": "kˌonoθˈeɾ"
+    },
+    {
+      "text": "conoce",
+      "ipa": "konˈoθe"
+    },
+    {
+      "text": "sentir",
+      "ipa": "sentˈiɾ"
+    },
+    {
+      "text": "siente",
+      "ipa": "sjˈɛnte"
+    },
+    {
+      "text": "cantando",
+      "ipa": "kantˈando"
+    },
+    {
+      "text": "comiendo",
+      "ipa": "komjˈɛndo"
+    },
+    {
+      "text": "vivido",
+      "ipa": "biβˈiðo"
+    },
+    {
+      "text": "hablaré",
+      "ipa": "ˌaβlaɾˈe"
+    },
+    {
+      "text": "hablaría",
+      "ipa": "ˌaβlaɾˈia"
+    },
+    {
+      "text": "hable",
+      "ipa": "ˈaβle"
+    },
+    {
+      "text": "hablara",
+      "ipa": "aβlˈaɾa"
+    },
+    {
+      "text": "llave",
+      "ipa": "ʎˈaβe"
+    },
+    {
+      "text": "lluvia",
+      "ipa": "ʎˈuβja"
+    },
+    {
+      "text": "caballo",
+      "ipa": "kaβˈaʎo"
+    },
+    {
+      "text": "botella",
+      "ipa": "botˈeʎa"
+    },
+    {
+      "text": "millón",
+      "ipa": "miʎˈon"
+    },
+    {
+      "text": "amarillo",
+      "ipa": "ˌamaɾˈiʎo"
+    },
+    {
+      "text": "lleno",
+      "ipa": "ʎˈeno"
+    },
+    {
+      "text": "ella",
+      "ipa": "ˈeʎa"
+    },
+    {
+      "text": "ellos",
+      "ipa": "ˈeʎos"
+    },
+    {
+      "text": "allí",
+      "ipa": "aʎˈi"
+    },
+    {
+      "text": "allá",
+      "ipa": "aʎˈa"
+    },
+    {
+      "text": "España",
+      "ipa": "espˈaɲa"
+    },
+    {
+      "text": "español",
+      "ipa": "ˌespaɲˈol"
+    },
+    {
+      "text": "montaña",
+      "ipa": "montˈaɲa"
+    },
+    {
+      "text": "sueño",
+      "ipa": "swˈeɲo"
+    },
+    {
+      "text": "cariño",
+      "ipa": "kaɾˈiɲo"
+    },
+    {
+      "text": "baño",
+      "ipa": "bˈaɲo"
+    },
+    {
+      "text": "piña",
+      "ipa": "pˈiɲa"
+    },
+    {
+      "text": "carro",
+      "ipa": "kˈaro"
+    },
+    {
+      "text": "guerra",
+      "ipa": "ɡˈera"
+    },
+    {
+      "text": "correo",
+      "ipa": "korˈeo"
+    },
+    {
+      "text": "carrera",
+      "ipa": "karˈeɾa"
+    },
+    {
+      "text": "río",
+      "ipa": "rˈio"
+    },
+    {
+      "text": "rata",
+      "ipa": "rˈata"
+    },
+    {
+      "text": "radio",
+      "ipa": "rˈaðjo"
+    },
+    {
+      "text": "ahora",
+      "ipa": "aˈoɾa"
+    },
+    {
+      "text": "alrededor",
+      "ipa": "ˌalreðeðˈoɾ"
+    },
+    {
+      "text": "Israel",
+      "ipa": "ˌisraˈel"
+    },
+    {
+      "text": "chico",
+      "ipa": "tʃˈiko"
+    },
+    {
+      "text": "leche",
+      "ipa": "lˈetʃe"
+    },
+    {
+      "text": "ocho",
+      "ipa": "ˈotʃo"
+    },
+    {
+      "text": "hecho",
+      "ipa": "ˈetʃo"
+    },
+    {
+      "text": "mucho",
+      "ipa": "mˈutʃo"
+    },
+    {
+      "text": "escuchar",
+      "ipa": "ˌeskutʃˈaɾ"
+    },
+    {
+      "text": "ancho",
+      "ipa": "ˈantʃo"
+    },
+    {
+      "text": "chiste",
+      "ipa": "tʃˈiste"
+    },
+    {
+      "text": "queso",
+      "ipa": "kˈeso"
+    },
+    {
+      "text": "quiero",
+      "ipa": "kjˈeɾo"
+    },
+    {
+      "text": "aquí",
+      "ipa": "akˈi"
+    },
+    {
+      "text": "aquel",
+      "ipa": "akˈel"
+    },
+    {
+      "text": "máquina",
+      "ipa": "mˈakina"
+    },
+    {
+      "text": "quince",
+      "ipa": "kˈinθe"
+    },
+    {
+      "text": "guitarra",
+      "ipa": "ɡitˈara"
+    },
+    {
+      "text": "guapo",
+      "ipa": "ɡwˈapo"
+    },
+    {
+      "text": "conseguir",
+      "ipa": "kˌonseɣˈiɾ"
+    },
+    {
+      "text": "águila",
+      "ipa": "ˈaɣila"
+    },
+    {
+      "text": "vergüenza",
+      "ipa": "bˌeɾɣuˈɛnθa"
+    },
+    {
+      "text": "pingüino",
+      "ipa": "pˌiŋɡuˈino"
+    },
+    {
+      "text": "cigüeña",
+      "ipa": "θˌiɣuˈeɲa"
+    },
+    {
+      "text": "antigüedad",
+      "ipa": "ˌantiɣˌueðˈad"
+    },
+    {
+      "text": "cero",
+      "ipa": "θˈeɾo"
+    },
+    {
+      "text": "cinco",
+      "ipa": "θˈinko"
+    },
+    {
+      "text": "cocina",
+      "ipa": "koθˈina"
+    },
+    {
+      "text": "cena",
+      "ipa": "θˈena"
+    },
+    {
+      "text": "cine",
+      "ipa": "θˈine"
+    },
+    {
+      "text": "zapato",
+      "ipa": "θapˈato"
+    },
+    {
+      "text": "azul",
+      "ipa": "aθˈul"
+    },
+    {
+      "text": "paz",
+      "ipa": "pˈaθ"
+    },
+    {
+      "text": "luz",
+      "ipa": "lˈuθ"
+    },
+    {
+      "text": "voz",
+      "ipa": "bˈoθ"
+    },
+    {
+      "text": "corazón",
+      "ipa": "kˌoɾaθˈon"
+    },
+    {
+      "text": "cerveza",
+      "ipa": "θeɾβˈeθa"
+    },
+    {
+      "text": "caza",
+      "ipa": "kˈaθa"
+    },
+    {
+      "text": "pozo",
+      "ipa": "pˈoθo"
+    },
+    {
+      "text": "gente",
+      "ipa": "xˈɛnte"
+    },
+    {
+      "text": "general",
+      "ipa": "xˌeneɾˈal"
+    },
+    {
+      "text": "gigante",
+      "ipa": "xiɣˈante"
+    },
+    {
+      "text": "girasol",
+      "ipa": "xˌiɾasˈol"
+    },
+    {
+      "text": "energía",
+      "ipa": "ˌeneɾxˈia"
+    },
+    {
+      "text": "página",
+      "ipa": "pˈaxina"
+    },
+    {
+      "text": "mágico",
+      "ipa": "mˈaxiko"
+    },
+    {
+      "text": "colegio",
+      "ipa": "kolˈexjo"
+    },
+    {
+      "text": "elegir",
+      "ipa": "ˌelexˈiɾ"
+    },
+    {
+      "text": "dirigir",
+      "ipa": "dˌiɾixˈiɾ"
+    },
+    {
+      "text": "región",
+      "ipa": "rexjˈon"
+    },
+    {
+      "text": "joven",
+      "ipa": "xˈoβen"
+    },
+    {
+      "text": "jardín",
+      "ipa": "xaɾðˈin"
+    },
+    {
+      "text": "trabajo",
+      "ipa": "tɾaβˈaxo"
+    },
+    {
+      "text": "viaje",
+      "ipa": "bjˈaxe"
+    },
+    {
+      "text": "mejor",
+      "ipa": "mexˈoɾ"
+    },
+    {
+      "text": "mujer",
+      "ipa": "muxˈeɾ"
+    },
+    {
+      "text": "hijo",
+      "ipa": "ˈixo"
+    },
+    {
+      "text": "ojo",
+      "ipa": "ˈoxo"
+    },
+    {
+      "text": "ajo",
+      "ipa": "ˈaxo"
+    },
+    {
+      "text": "jamón",
+      "ipa": "xamˈon"
+    },
+    {
+      "text": "jefe",
+      "ipa": "xˈefe"
+    },
+    {
+      "text": "ejemplo",
+      "ipa": "exˈemplo"
+    },
+    {
+      "text": "ejercicio",
+      "ipa": "ˌexeɾθˈiθjo"
+    },
+    {
+      "text": "hola",
+      "ipa": "ˈola"
+    },
+    {
+      "text": "hombre",
+      "ipa": "ˈombɾe"
+    },
+    {
+      "text": "hambre",
+      "ipa": "ˈambɾe"
+    },
+    {
+      "text": "hielo",
+      "ipa": "jˈelo"
+    },
+    {
+      "text": "huevo",
+      "ipa": "wˈeβo"
+    },
+    {
+      "text": "huerto",
+      "ipa": "wˈeɾto"
+    },
+    {
+      "text": "ahí",
+      "ipa": "aˈi"
+    },
+    {
+      "text": "examen",
+      "ipa": "eksˈamen"
+    },
+    {
+      "text": "exacto",
+      "ipa": "eksˈakto"
+    },
+    {
+      "text": "éxito",
+      "ipa": "ˈeksito"
+    },
+    {
+      "text": "México",
+      "ipa": "mˈɛxiko"
+    },
+    {
+      "text": "taxi",
+      "ipa": "tˈaksi"
+    },
+    {
+      "text": "texto",
+      "ipa": "tˈeksto"
+    },
+    {
+      "text": "próximo",
+      "ipa": "pɾˈoksimo"
+    },
+    {
+      "text": "saxofón",
+      "ipa": "sˌaksofˈon"
+    },
+    {
+      "text": "web",
+      "ipa": "wˈeb"
+    },
+    {
+      "text": "wifi",
+      "ipa": "wˈifi"
+    },
+    {
+      "text": "bebé",
+      "ipa": "beβˈe"
+    },
+    {
+      "text": "beber",
+      "ipa": "beβˈeɾ"
+    },
+    {
+      "text": "cabeza",
+      "ipa": "kaβˈeθa"
+    },
+    {
+      "text": "abajo",
+      "ipa": "aβˈaxo"
+    },
+    {
+      "text": "arriba",
+      "ipa": "arˈiβa"
+    },
+    {
+      "text": "nueve",
+      "ipa": "nwˈeβe"
+    },
+    {
+      "text": "nieve",
+      "ipa": "njˈeβe"
+    },
+    {
+      "text": "invierno",
+      "ipa": "imbjˈeɾno"
+    },
+    {
+      "text": "enviar",
+      "ipa": "embjˈaɾ"
+    },
+    {
+      "text": "obvio",
+      "ipa": "ˈobβjo"
+    },
+    {
+      "text": "absoluto",
+      "ipa": "ˌaβsolˈuto"
+    },
+    {
+      "text": "submarino",
+      "ipa": "sˌubmaɾˈino"
+    },
+    {
+      "text": "caldo",
+      "ipa": "kˈalðo"
+    },
+    {
+      "text": "saldo",
+      "ipa": "sˈalðo"
+    },
+    {
+      "text": "falda",
+      "ipa": "fˈalða"
+    },
+    {
+      "text": "sueldo",
+      "ipa": "swˈelðo"
+    },
+    {
+      "text": "sordo",
+      "ipa": "sˈoɾðo"
+    },
+    {
+      "text": "gordo",
+      "ipa": "ɡˈoɾðo"
+    },
+    {
+      "text": "algo",
+      "ipa": "ˈalɣo"
+    },
+    {
+      "text": "alga",
+      "ipa": "ˈalɣa"
+    },
+    {
+      "text": "vengo",
+      "ipa": "bˈɛŋɡo"
+    },
+    {
+      "text": "luego",
+      "ipa": "luˈeɣo"
+    },
+    {
+      "text": "hongo",
+      "ipa": "ˈoŋɡo"
+    },
+    {
+      "text": "manga",
+      "ipa": "mˈaŋɡa"
+    },
+    {
+      "text": "dogma",
+      "ipa": "dˈoɡma"
+    },
+    {
+      "text": "acto",
+      "ipa": "ˈakto"
+    },
+    {
+      "text": "apto",
+      "ipa": "ˈapːto"
+    },
+    {
+      "text": "ritmo",
+      "ipa": "rˈitmo"
+    },
+    {
+      "text": "étnico",
+      "ipa": "ˈetniko"
+    },
+    {
+      "text": "tecnología",
+      "ipa": "tˌeknoloxˈia"
+    },
+    {
+      "text": "admirar",
+      "ipa": "ˌadmiɾˈaɾ"
+    },
+    {
+      "text": "adjetivo",
+      "ipa": "ˌaðxetˈiβo"
+    },
+    {
+      "text": "adquiere",
+      "ipa": "adkjˈeɾe"
+    },
+    {
+      "text": "confuso",
+      "ipa": "konfˈuso"
+    },
+    {
+      "text": "ánfora",
+      "ipa": "ˈanfoɾa"
+    },
+    {
+      "text": "enfermo",
+      "ipa": "enfˈeɾmo"
+    },
+    {
+      "text": "banco",
+      "ipa": "bˈanko"
+    },
+    {
+      "text": "manco",
+      "ipa": "mˈanko"
+    },
+    {
+      "text": "dedo",
+      "ipa": "dˈeðo"
+    },
+    {
+      "text": "dado",
+      "ipa": "dˈaðo"
+    },
+    {
+      "text": "nada",
+      "ipa": "nˈaða"
+    },
+    {
+      "text": "todo",
+      "ipa": "tˈoðo"
+    },
+    {
+      "text": "verdad",
+      "ipa": "beɾðˈad"
+    },
+    {
+      "text": "usted",
+      "ipa": "ustˈed"
+    },
+    {
+      "text": "ustedes",
+      "ipa": "ustˈeðes"
+    },
+    {
+      "text": "yo",
+      "ipa": "ʝˈo"
+    },
+    {
+      "text": "soy",
+      "ipa": "sˈoɪ"
+    },
+    {
+      "text": "estoy",
+      "ipa": "estˈoɪ"
+    },
+    {
+      "text": "voy",
+      "ipa": "bˈoɪ"
+    },
+    {
+      "text": "doy",
+      "ipa": "dˈoɪ"
+    },
+    {
+      "text": "rey",
+      "ipa": "rˈeɪ"
+    },
+    {
+      "text": "ley",
+      "ipa": "lˈeɪ"
+    },
+    {
+      "text": "hoy",
+      "ipa": "ˈoɪ"
+    },
+    {
+      "text": "ayer",
+      "ipa": "aʝˈeɾ"
+    },
+    {
+      "text": "ayuda",
+      "ipa": "aʝˈuða"
+    },
+    {
+      "text": "mayor",
+      "ipa": "maʝˈoɾ"
+    },
+    {
+      "text": "playa",
+      "ipa": "plˈaʝa"
+    },
+    {
+      "text": "yate",
+      "ipa": "ʝˈate"
+    },
+    {
+      "text": "yema",
+      "ipa": "ʝˈema"
+    },
+    {
+      "text": "reyes",
+      "ipa": "rˈeʝes"
+    },
+    {
+      "text": "leyes",
+      "ipa": "lˈeʝes"
+    },
+    {
+      "text": "bueyes",
+      "ipa": "bwˈeʝes"
+    },
+    {
+      "text": "proyecto",
+      "ipa": "pɾoʝˈekto"
+    },
+    {
+      "text": "ayuno",
+      "ipa": "aʝˈuno"
+    },
+    {
+      "text": "yogur",
+      "ipa": "ʝoɣˈuɾ"
+    },
+    {
+      "text": "yunta",
+      "ipa": "ʝˈunta"
+    },
+    {
+      "text": "yacimiento",
+      "ipa": "ʝˌaθimjˈɛnto"
+    },
+    {
+      "text": "Uruguay",
+      "ipa": "ˌuɾuɣwˈaɪ"
+    },
+    {
+      "text": "Paraguay",
+      "ipa": "pˌaɾaɣwˈaɪ"
+    },
+    {
+      "text": "guay",
+      "ipa": "ɡwˈaɪ"
+    },
+    {
+      "text": "buey",
+      "ipa": "bwˈeɪ"
+    },
+    {
+      "text": "cielo",
+      "ipa": "θjˈelo"
+    },
+    {
+      "text": "cuatro",
+      "ipa": "kwˈatɾo"
+    },
+    {
+      "text": "muerte",
+      "ipa": "mwˈeɾte"
+    },
+    {
+      "text": "ruido",
+      "ipa": "ruˈiðo"
+    },
+    {
+      "text": "cuidado",
+      "ipa": "kwiðˈaðo"
+    },
+    {
+      "text": "causa",
+      "ipa": "kˈaʊsa"
+    },
+    {
+      "text": "peine",
+      "ipa": "pˈeɪne"
+    },
+    {
+      "text": "reina",
+      "ipa": "rˈeɪna"
+    },
+    {
+      "text": "oigo",
+      "ipa": "ˈoɪɣo"
+    },
+    {
+      "text": "Europa",
+      "ipa": "eʊɾˈopa"
+    },
+    {
+      "text": "deuda",
+      "ipa": "dˈeʊða"
+    },
+    {
+      "text": "fuente",
+      "ipa": "fwˈɛnte"
+    },
+    {
+      "text": "cuenta",
+      "ipa": "kwˈɛnta"
+    },
+    {
+      "text": "hierro",
+      "ipa": "jˈero"
+    },
+    {
+      "text": "hueso",
+      "ipa": "wˈeso"
+    },
+    {
+      "text": "siete",
+      "ipa": "sjˈete"
+    },
+    {
+      "text": "diente",
+      "ipa": "djˈɛnte"
+    },
+    {
+      "text": "siempre",
+      "ipa": "sjˈempɾe"
+    },
+    {
+      "text": "pienso",
+      "ipa": "pjˈɛnso"
+    },
+    {
+      "text": "puedo",
+      "ipa": "pwˈeðo"
+    },
+    {
+      "text": "juego",
+      "ipa": "xwˈeɣo"
+    },
+    {
+      "text": "duele",
+      "ipa": "dwˈele"
+    },
+    {
+      "text": "ruina",
+      "ipa": "ruˈina"
+    },
+    {
+      "text": "ruiseñor",
+      "ipa": "ruˌiseɲˈoɾ"
+    },
+    {
+      "text": "viuda",
+      "ipa": "bjˈuða"
+    },
+    {
+      "text": "viudo",
+      "ipa": "bjˈuðo"
+    },
+    {
+      "text": "continuo",
+      "ipa": "kontˈinwo"
+    },
+    {
+      "text": "continuó",
+      "ipa": "kˌontinwˈo"
+    },
+    {
+      "text": "arduo",
+      "ipa": "ˈaɾdwo"
+    },
+    {
+      "text": "tenue",
+      "ipa": "tˈenwe"
+    },
+    {
+      "text": "fluido",
+      "ipa": "fluˈiðo"
+    },
+    {
+      "text": "juicio",
+      "ipa": "xwˈiθjo"
+    },
+    {
+      "text": "diurno",
+      "ipa": "djˈuɾno"
+    },
+    {
+      "text": "triunfo",
+      "ipa": "tɾiˈunfo"
+    },
+    {
+      "text": "construir",
+      "ipa": "kˌonstɾuˈiɾ"
+    },
+    {
+      "text": "incluir",
+      "ipa": "ˌinkluˈiɾ"
+    },
+    {
+      "text": "Luisa",
+      "ipa": "luˈisa"
+    },
+    {
+      "text": "huida",
+      "ipa": "wˈiða"
+    },
+    {
+      "text": "jesuita",
+      "ipa": "xeswˈita"
+    },
+    {
+      "text": "ríe",
+      "ipa": "rˈie"
+    },
+    {
+      "text": "veía",
+      "ipa": "beˈia"
+    },
+    {
+      "text": "leía",
+      "ipa": "leˈia"
+    },
+    {
+      "text": "caía",
+      "ipa": "kaˈia"
+    },
+    {
+      "text": "maíz",
+      "ipa": "maˈiθ"
+    },
+    {
+      "text": "baúl",
+      "ipa": "baˈul"
+    },
+    {
+      "text": "Raúl",
+      "ipa": "raˈul"
+    },
+    {
+      "text": "aula",
+      "ipa": "ˈaʊla"
+    },
+    {
+      "text": "alcohol",
+      "ipa": "ˌalkoˈol"
+    },
+    {
+      "text": "cooperar",
+      "ipa": "kˌoopeɾˈaɾ"
+    },
+    {
+      "text": "creer",
+      "ipa": "kɾeˈeɾ"
+    },
+    {
+      "text": "poseer",
+      "ipa": "pˌoseˈeɾ"
+    },
+    {
+      "text": "héroe",
+      "ipa": "ˈeɾoe"
+    },
+    {
+      "text": "océano",
+      "ipa": "oθˈeano"
+    },
+    {
+      "text": "poeta",
+      "ipa": "poˈeta"
+    },
+    {
+      "text": "toalla",
+      "ipa": "toˈaʎa"
+    },
+    {
+      "text": "teatro",
+      "ipa": "teˈatɾo"
+    },
+    {
+      "text": "realidad",
+      "ipa": "rˌealiðˈad"
+    },
+    {
+      "text": "poesía",
+      "ipa": "pˌoesˈia"
+    },
+    {
+      "text": "alegría",
+      "ipa": "ˌaleɣɾˈia"
+    },
+    {
+      "text": "María",
+      "ipa": "maɾˈia"
+    },
+    {
+      "text": "Lucía",
+      "ipa": "luθˈia"
+    },
+    {
+      "text": "todavía",
+      "ipa": "tˌoðaβˈia"
+    },
+    {
+      "text": "tío",
+      "ipa": "tˈio"
+    },
+    {
+      "text": "mío",
+      "ipa": "mˈio"
+    },
+    {
+      "text": "había",
+      "ipa": "aβˈia"
+    },
+    {
+      "text": "tenía",
+      "ipa": "tenˈia"
+    },
+    {
+      "text": "quería",
+      "ipa": "keɾˈia"
+    },
+    {
+      "text": "sabía",
+      "ipa": "saβˈia"
+    },
+    {
+      "text": "oído",
+      "ipa": "oˈiðo"
+    },
+    {
+      "text": "oír",
+      "ipa": "oˈiɾ"
+    },
+    {
+      "text": "reír",
+      "ipa": "reˈiɾ"
+    },
+    {
+      "text": "prohibir",
+      "ipa": "pɾˌoiβˈiɾ"
+    },
+    {
+      "text": "búho",
+      "ipa": "bˈuo"
+    },
+    {
+      "text": "cacahuete",
+      "ipa": "kˌakawˈete"
+    },
+    {
+      "text": "ahínco",
+      "ipa": "aˈinko"
+    },
+    {
+      "text": "médico",
+      "ipa": "mˈeðiko"
+    },
+    {
+      "text": "teléfono",
+      "ipa": "telˈefono"
+    },
+    {
+      "text": "música",
+      "ipa": "mˈusika"
+    },
+    {
+      "text": "público",
+      "ipa": "pˈuβliko"
+    },
+    {
+      "text": "lápiz",
+      "ipa": "lˈapiθ"
+    },
+    {
+      "text": "árbol",
+      "ipa": "ˈaɾβol"
+    },
+    {
+      "text": "azúcar",
+      "ipa": "aθˈukaɾ"
+    },
+    {
+      "text": "fútbol",
+      "ipa": "fˈutβol"
+    },
+    {
+      "text": "útil",
+      "ipa": "ˈutil"
+    },
+    {
+      "text": "débil",
+      "ipa": "dˈeβil"
+    },
+    {
+      "text": "hábil",
+      "ipa": "ˈaβil"
+    },
+    {
+      "text": "cuadro",
+      "ipa": "kwˈaðɾo"
+    },
+    {
+      "text": "calendario",
+      "ipa": "kˌalendˈaɾjo"
+    },
+    {
+      "text": "importante",
+      "ipa": "ˌimpoɾtˈante"
+    },
+    {
+      "text": "universidad",
+      "ipa": "ˌuniβˌeɾsiðˈad"
+    },
+    {
+      "text": "oportunidad",
+      "ipa": "ˌopoɾtˌuniðˈad"
+    },
+    {
+      "text": "libertad",
+      "ipa": "lˌiβeɾtˈad"
+    },
+    {
+      "text": "canción",
+      "ipa": "kanθjˈon"
+    },
+    {
+      "text": "papel",
+      "ipa": "papˈel"
+    },
+    {
+      "text": "hotel",
+      "ipa": "otˈel"
+    },
+    {
+      "text": "animal",
+      "ipa": "ˌanimˈal"
+    },
+    {
+      "text": "doctor",
+      "ipa": "doktˈoɾ"
+    },
+    {
+      "text": "pared",
+      "ipa": "paɾˈed"
+    },
+    {
+      "text": "reloj",
+      "ipa": "relˈox"
+    },
+    {
+      "text": "revolución",
+      "ipa": "rˌeβoluθjˈon"
+    },
+    {
+      "text": "comunista",
+      "ipa": "kˌomunˈista"
+    },
+    {
+      "text": "socialista",
+      "ipa": "sˌoθjalˈista"
+    },
+    {
+      "text": "literatura",
+      "ipa": "lˌiteɾatˈuɾa"
+    },
+    {
+      "text": "matemáticas",
+      "ipa": "mˌatemˈatikas"
+    },
+    {
+      "text": "economía",
+      "ipa": "ˌekonomˈia"
+    },
+    {
+      "text": "dificilísimo",
+      "ipa": "dˌifiθilˈisimo"
+    },
+    {
+      "text": "importantísimo",
+      "ipa": "ˌimpoɾtantˈisimo"
+    },
+    {
+      "text": "trabajador",
+      "ipa": "tɾˌaβaxaðˈoɾ"
+    },
+    {
+      "text": "rápidamente",
+      "ipa": "rˈapiðamˈente"
+    },
+    {
+      "text": "claramente",
+      "ipa": "klˈaɾamˈente"
+    },
+    {
+      "text": "lentamente",
+      "ipa": "lˈɛntamˈente"
+    },
+    {
+      "text": "llamativamente",
+      "ipa": "ʎˌamatˈiβamˈente"
+    },
+    {
+      "text": "fácilmente",
+      "ipa": "fˈaθilmˈente"
+    },
+    {
+      "text": "fuertemente",
+      "ipa": "fwˈeɾtemˈente"
+    }
+  ],
+  "sentences": [
+    {
+      "text": "Hola, ¿cómo estás?",
+      "ipa": "ˈola kˈomo estˈas"
+    },
+    {
+      "text": "El perro corre por la calle.",
+      "ipa": "el pˈero kˈore poɾ la kˈaʎe"
+    },
+    {
+      "text": "La casa de mi abuela es grande.",
+      "ipa": "la kˈasa ðe mi aβwˈela ˈes ɣɾˈande"
+    },
+    {
+      "text": "El niño juega con el perro en el parque.",
+      "ipa": "el nˈiɲo xwˈeɣa kon el pˈero en el pˈaɾke"
+    },
+    {
+      "text": "Yo tengo veintiún años.",
+      "ipa": "ʝˈo tˈɛŋɡo βeɪntjˈun ˈaɲos"
+    },
+    {
+      "text": "El agua está fría.",
+      "ipa": "el ˈaɣwa estˈa fɾˈia"
+    },
+    {
+      "text": "Mi amigo vive en Madrid.",
+      "ipa": "mi amˈiɣo βˈiβe en maðɾˈid"
+    },
+    {
+      "text": "La verdad es que no lo sé.",
+      "ipa": "la βeɾðˈað ˈes ke nˈo lo sˈe"
+    },
+    {
+      "text": "Ella dijo que llegaría tarde.",
+      "ipa": "ˈeʎa ðˈixo ke ʎˌeɣaɾˈia tˈaɾðe"
+    },
+    {
+      "text": "Los niños juegan mientras su madre cocina.",
+      "ipa": "los nˈiɲos xwˈeɣan mjˌentɾas su mˈaðɾe koθˈina"
+    },
+    {
+      "text": "Ayer llovió mucho en la ciudad.",
+      "ipa": "aʝˈeɾ ʎoβjˈo mˈutʃo en la θjuðˈad"
+    },
+    {
+      "text": "El pequeño pingüino nada en el agua.",
+      "ipa": "el pekˈeɲo pˌiŋɡuˈino nˈaða en el ˈaɣwa"
+    },
+    {
+      "text": "La vergüenza no me deja hablar.",
+      "ipa": "la βˌeɾɣuˈɛnθa nˈo me ðˈexa aβlˈaɾ"
+    },
+    {
+      "text": "El juez escuchó al testigo.",
+      "ipa": "el xwˈeθ ˌeskutʃˈo al testˈiɣo"
+    },
+    {
+      "text": "El ejercicio físico es muy útil.",
+      "ipa": "el ˌexeɾθˈiθjo fˈisiko ˈes mˈuj ˈutil"
+    },
+    {
+      "text": "La gente del pueblo es muy amable.",
+      "ipa": "la xˈɛnte ðel pwˈeβlo ˈes mˈuj amˈaβle"
+    },
+    {
+      "text": "Mi hermano mayor vive en el extranjero.",
+      "ipa": "mi eɾmˈano maʝˈoɾ βˈiβe en el ˌekstɾaŋxˈeɾo"
+    },
+    {
+      "text": "El bebé duerme en la cuna.",
+      "ipa": "el βeβˈe dwˈeɾme en la kˈuna"
+    },
+    {
+      "text": "Ustedes pueden venir cuando quieran.",
+      "ipa": "ustˈeðes pwˈeðem benˈiɾ kwˌando kjˈeɾan"
+    },
+    {
+      "text": "El reloj de la torre marca las doce.",
+      "ipa": "el relˈox ðe la tˈore mˈaɾka las ðˈoθe"
+    },
+    {
+      "text": "La playa de arena blanca era preciosa.",
+      "ipa": "la plˈaʝa ðe aɾˈena βlˈanka ˈeɾa pɾeθjˈosa"
+    },
+    {
+      "text": "Había una vez un rey muy sabio.",
+      "ipa": "aβˈia ˈuna βˈeθ ˈun rˈeɪ mˈuj sˈaβjo"
+    },
+    {
+      "text": "El oído humano es muy sensible.",
+      "ipa": "el oˈiðo umˈano ˈes mˈuj sensˈiβle"
+    },
+    {
+      "text": "La poesía de García Lorca es famosa.",
+      "ipa": "la pˌoesˈia ðe ɣaɾθˈia lˈoɾka ˈes famˈosa"
+    },
+    {
+      "text": "María y Lucía estudian música.",
+      "ipa": "maɾˈia i luθˈia estˈuðjan mˈusika"
+    },
+    {
+      "text": "El médico llegó rápido al hospital.",
+      "ipa": "el mˈeðiko ʎeɣˈo rˈapiðo al ˌospitˈal"
+    },
+    {
+      "text": "Es difícil aprender otro idioma.",
+      "ipa": "ˈes ðifˈiθil ˌapɾendˈeɾ ˈotɾo iðjˈoma"
+    },
+    {
+      "text": "La universidad está en el centro.",
+      "ipa": "la ˌuniβˌeɾsiðˈað estˈa en el θˈɛntɾo"
+    },
+    {
+      "text": "Los trabajadores pidieron un aumento.",
+      "ipa": "los tɾˌaβaxaðˈoɾes piðjˈeɾon ˈun aʊmˈɛnto"
+    },
+    {
+      "text": "La revolución cambió el país.",
+      "ipa": "la rˌeβoluθjˈon kambjˈo el paˈis"
+    },
+    {
+      "text": "El examen de matemáticas fue fácil.",
+      "ipa": "el eksˈamen de mˌatemˈatikas fwˈe fˈaθil"
+    },
+    {
+      "text": "México es un país muy grande.",
+      "ipa": "mˈɛxiko ˈes ˈum paˈis mˈuj ɣɾˈande"
+    },
+    {
+      "text": "El taxi llegó en cinco minutos.",
+      "ipa": "el tˈaksi ʎeɣˈo en θˈinko minˈutos"
+    },
+    {
+      "text": "El éxito depende del trabajo.",
+      "ipa": "el ˈeksito ðepˈɛnde ðel tɾaβˈaxo"
+    },
+    {
+      "text": "Cien mil personas asistieron.",
+      "ipa": "θjˈen mˈil peɾsˈonas ˌasistjˈeɾon"
+    },
+    {
+      "text": "Dos millones de euros fueron invertidos.",
+      "ipa": "dˈos miʎˈones ðe ˈeʊɾos fwˈeɾon ˌimbeɾtˈiðos"
+    },
+    {
+      "text": "El primer premio fue para ella.",
+      "ipa": "el pɾimˈeɾ pɾˈemjo fwˈe pˌaɾa ˈeʎa"
+    },
+    {
+      "text": "Vivimos en el siglo veintiuno.",
+      "ipa": "biβˈimos en el sˈiɣlo βeɪntjˈuno"
+    },
+    {
+      "text": "La zapatería está cerrada los domingos.",
+      "ipa": "la θˌapateɾˈia estˈa θerˈaða los ðomˈiŋɡos"
+    },
+    {
+      "text": "El corazón late sin parar.",
+      "ipa": "el kˌoɾaθˈon lˈate sim paɾˈaɾ"
+    },
+    {
+      "text": "El árbol del jardín creció mucho.",
+      "ipa": "el ˈaɾβol ðel xaɾðˈin kɾeθjˈo mˈutʃo"
+    },
+    {
+      "text": "Este es el lápiz que perdí.",
+      "ipa": "ˈeste ˈes el lˈapiθ ke peɾðˈi"
+    },
+    {
+      "text": "Aquella montaña es la más alta.",
+      "ipa": "akˈeʎa montˈaɲa ˈes la mˈas ˈalta"
+    },
+    {
+      "text": "Se lo dije ayer por teléfono.",
+      "ipa": "se lo ðˈixe aʝˈeɾ poɾ telˈefono"
+    },
+    {
+      "text": "¿Cuánto cuesta? Cuesta diez euros.",
+      "ipa": "kwˈanto kwˈesta kwˈesta ðjˈeθ ˈeʊɾos"
+    },
+    {
+      "text": "El fútbol es el deporte más popular.",
+      "ipa": "el fˈutβol ˈes el ðepˈoɾte mˈas pˌopulˈaɾ"
+    },
+    {
+      "text": "La caza del zorro está prohibida.",
+      "ipa": "la kˈaθa ðel θˈoro estˈa pɾˌoiβˈiða"
+    },
+    {
+      "text": "La cerveza está fría.",
+      "ipa": "la θeɾβˈeθa estˈa fɾˈia"
+    },
+    {
+      "text": "Aquel muchacho tiene veinte años.",
+      "ipa": "akˈel mutʃˈatʃo tjˈene βˈeɪnte ˈaɲos"
+    },
+    {
+      "text": "Añadió que no vendría.",
+      "ipa": "ˌaɲaðjˈo ke nˈo βendɾˈia"
+    },
+    {
+      "text": "La niña pequeña come piña.",
+      "ipa": "la nˈiɲa pekˈeɲa kˈome pˈiɲa"
+    },
+    {
+      "text": "El hombre honrado devolvió el dinero.",
+      "ipa": "el ˈombɾe onrˈaðo ðˌeβolβjˈo el ðinˈeɾo"
+    },
+    {
+      "text": "Los huevos están en la nevera.",
+      "ipa": "los wˈeβos estˈan en la neβˈeɾa"
+    },
+    {
+      "text": "El hielo cubrió el lago.",
+      "ipa": "el jˈelo kˌuβɾiˈo el lˈaɣo"
+    },
+    {
+      "text": "Mi hijo trabaja en el jardín.",
+      "ipa": "mi ˈixo tɾaβˈaxa en el xaɾðˈin"
+    },
+    {
+      "text": "El viaje fue maravilloso.",
+      "ipa": "el βjˈaxe fwˈe mˌaɾaβiʎˈoso"
+    },
+    {
+      "text": "La mujer joven cantaba una canción.",
+      "ipa": "la muxˈeɾ xˈoβen kantˈaβa ˈuna kanθjˈon"
+    },
+    {
+      "text": "El gigante comía girasoles.",
+      "ipa": "el xiɣˈante komˈia xˌiɾasˈoles"
+    },
+    {
+      "text": "La página siguiente es la mejor.",
+      "ipa": "la pˈaxina siɣjˈɛnte ˈes la mexˈoɾ"
+    },
+    {
+      "text": "Tengo 25 años.",
+      "ipa": "tˈɛŋɡo βˌeɪntiθˈinko ˈaɲos"
+    },
+    {
+      "text": "Cuesta 15 euros.",
+      "ipa": "kwˈesta kˈinθe ˈeʊɾos"
+    },
+    {
+      "text": "El año 1995 fue importante.",
+      "ipa": "el ˈaɲo mˈil nˌoβeθjˈɛntos noβˌɛntaiθˈinko fwˈe ˌimpoɾtˈante"
+    },
+    {
+      "text": "Han pasado 1.000 días.",
+      "ipa": "ˈam pasˈaðo mˈil ðˈias"
+    },
+    {
+      "text": "El 3,14 es un número famoso.",
+      "ipa": "el tɾˈes komˌa katˈoɾθe ˈes ˈun nˈumeɾo famˈoso"
+    },
+    {
+      "text": "La reunión es a las 9:30.",
+      "ipa": "la reʊnjˈon ˈes a las nwˈeβe tɾˈeɪnta"
+    },
+    {
+      "text": "El 50 % de la gente vino.",
+      "ipa": "el θinkwˈɛnta poɾθjˈɛnto ðe la xˈɛnte βˈino"
+    },
+    {
+      "text": "Compré un libro por 20 €.",
+      "ipa": "kompɾˈe ˈun lˈiβɾo poɾ βˈeɪnte ˈeʊɾo"
+    },
+    {
+      "text": "Pagué 5 $ por el café.",
+      "ipa": "paɣˈe θˈinko ðˈolaɾ poɾ el kafˈe"
+    },
+    {
+      "text": "El Dr. García y la Sra. López llegaron.",
+      "ipa": "el ðoktˈoɾ ɡaɾθˈia i la seɲˈoɾa lˈopeθ ʎeɣˈaɾon"
+    },
+    {
+      "text": "El Sr. Ruiz vive en la pág. 12.",
+      "ipa": "el seɲˈoɾ ruˈiθ βˈiβe en la pˈaɡ dˈoθe"
+    },
+    {
+      "text": "Me gustan las manzanas, las peras y las naranjas.",
+      "ipa": "me ɣˈustan las manθˈanas las pˈeɾas i las naɾˈaŋxas"
+    },
+    {
+      "text": "¿Quieres venir conmigo o prefieres quedarte?",
+      "ipa": "kjˈeɾes βenˈiɾ konmˈiɣo o pɾefjˈeɾes keðˈaɾte"
+    },
+    {
+      "text": "No sé si él vendrá mañana.",
+      "ipa": "nˈo sˈe si ˈel βendɾˈa maɲˈana"
+    },
+    {
+      "text": "Dos más dos son cuatro.",
+      "ipa": "dˈos mˈas ðˈos sˈon kwˈatɾo"
+    },
+    {
+      "text": "El libro tiene 300 páginas.",
+      "ipa": "el lˈiβɾo tjˈene tɾesθjˈentos pˈaxinas"
+    },
+    {
+      "text": "En 2024 hubo elecciones.",
+      "ipa": "en dˈos mˈil βeɪntikwˈatɾo ˈuβo ˌelekθjˈones"
+    },
+    {
+      "text": "El 1º de mayo es fiesta.",
+      "ipa": "el pɾimˈɛɾo ðe mˈaʝo ˈes fjˈesta"
+    },
+    {
+      "text": "La temperatura es de 21,5 grados.",
+      "ipa": "la tˌempeɾatˈuɾa ˈes ðe βˌeɪntiˈuno kˌoma θˈinko ɣɾˈaðos"
+    },
+    {
+      "text": "El siglo XXI empezó en 2001.",
+      "ipa": "el sˈiɣlo βˌeɪntiˈuno ˌempeθˈo en dˈos mˈil ˈuno"
+    },
+    {
+      "text": "Cuesta 1.250,50 euros.",
+      "ipa": "kwˈesta mˈil dosθjˈentos θinkwˈɛnta kˌoma θinkwˈɛnta ˈeʊɾos"
+    }
+  ]
+}
