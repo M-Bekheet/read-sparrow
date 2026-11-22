@@ -80,6 +80,7 @@ interface HookStats {
   audioSeconds?: number;
   rtf?: number;
   timed?: boolean;
+  isolated?: boolean;
 }
 
 interface HookSnapshot {
@@ -280,6 +281,27 @@ class BrowserCdp {
     };
   }
 
+  /** Evaluates `expression` in the first matching target (worker/offscreen self-checks). */
+  async evaluateMatching(
+    match: (target: { type: string; url: string }) => boolean,
+    expression: string,
+  ): Promise<unknown> {
+    for (const [sessionId, target] of this.targets) {
+      if (!match(target)) continue;
+      try {
+        const result = (await this.send(
+          'Runtime.evaluate',
+          { expression, returnByValue: true },
+          sessionId,
+        )) as { result?: { value?: unknown } } | undefined;
+        return result?.result?.value;
+      } catch {
+        // Stale session (the worker was replaced): try the next match.
+      }
+    }
+    return undefined;
+  }
+
   /** `type:url` of every target the collector attached to (diagnostics/self-checks). */
   get observedTargets(): string[] {
     return [...new Set([...this.targets.values()].map((target) => `${target.type}:${target.url}`))];
@@ -325,6 +347,11 @@ async function launch(userDataDir: string, extraArgs: string[] = []): Promise<Ha
       `--load-extension=${DIST}`,
       // The offscreen document has no user gesture; let its AudioContext start anyway.
       '--autoplay-policy=no-user-gesture-required',
+      // Playback timing comes from AudioContext.currentTime. A host without a usable output
+      // device can leave the clock frozen (state "running" but no rendering callbacks), which
+      // stalls every position after the first one. The fake sink renders in real time, so the
+      // gate measures the pipeline deterministically; audible output is not part of it.
+      '--disable-audio-output',
       `--remote-debugging-port=${port}`,
       ...extraArgs,
     ],
@@ -483,11 +510,23 @@ async function startReading(
 }
 
 /** Waits until the controller reports the end of the article. */
-async function waitForFinished(page: Page, timeoutMs: number): Promise<void> {
+async function waitForFinished(page: Page, label: string, timeoutMs: number): Promise<void> {
+  let lastReport = 0;
   await poll('the end of playback', timeoutMs, async () => {
     const snapshot = await readSnapshot(page);
     assertNoPlaybackError(snapshot);
-    return snapshot?.state === 'finished' ? true : null;
+    if (snapshot?.state === 'finished') return true;
+    if (Date.now() - lastReport > 10_000) {
+      lastReport = Date.now();
+      const events = await readEvents(page);
+      const positions = events.filter((event) => event.type === 'position');
+      const stats = await readStats(page);
+      console.log(
+        `[${label}] ${snapshot?.state ?? 'none'} positions=${positions.length} ` +
+          `audioTime=${positions.at(-1)?.audioTime ?? '—'} stats=${stats.length}`,
+      );
+    }
+    return null;
   });
 }
 
@@ -712,11 +751,15 @@ function assertOnlyModelTraffic(cdp: BrowserCdp, since: number, fixtureWords: re
   const writes = requests.filter((request) => request.method !== 'GET' && request.method !== 'HEAD');
   expect(writes.map((request) => `${request.method} ${request.url}`)).toEqual([]);
 
+  // Extension asset URLs are fixed files (`chrome-extension://…/content.js`); their scheme even
+  // contains the word "extension". Page text could only leak through an external URL or a body.
   const leaked = requests.filter((request) => {
-    const haystack = `${request.url} ${request.postData ?? ''}`.toLowerCase();
+    const body = request.postData ?? '';
+    const external = !/^(chrome-extension|data|blob|about):/.test(request.url);
+    const haystack = (external ? `${request.url} ${body}` : body).toLowerCase();
     return fixtureWords.some((word) => haystack.includes(word.toLowerCase()));
   });
-  expect(leaked.map((request) => request.url)).toEqual([]);
+  expect(leaked.map((request) => `${request.method} ${request.url}`)).toEqual([]);
 }
 
 /** Distinctive words of the fixture, used to prove no request carries page text. */
@@ -770,7 +813,7 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       });
       expect(coldStart.consentAt, 'a fresh profile must ask for the download').not.toBeNull();
 
-      await waitForFinished(cold.page, PLAYBACK_TIMEOUT);
+      await waitForFinished(cold.page, 'en webgpu cold', PLAYBACK_TIMEOUT);
       const coldEvents = await readEvents(cold.page);
       const coldStats = await readStats(cold.page);
       const coldMetrics = summarize('en webgpu (cold)', coldEvents, coldStats, {
@@ -835,7 +878,7 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
         timeoutMs: 120_000,
       });
       expect(spanishStart.consentAt, 'the English model is cached; Spanish only downloads a voice').toBeNull();
-      await waitForFinished(spanish.page, PLAYBACK_TIMEOUT);
+      await waitForFinished(spanish.page, 'es webgpu', PLAYBACK_TIMEOUT);
       const spanishEvents = await readEvents(spanish.page);
       const spanishStats = await readStats(spanish.page);
       const spanishMetrics = summarize('es webgpu', spanishEvents, spanishStats, {
@@ -861,7 +904,24 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
         allowConsent: true,
         timeoutMs: DOWNLOAD_TIMEOUT,
       });
-      await waitForFinished(wasm.page, PLAYBACK_TIMEOUT);
+      // ORT's WASM thread pool needs SharedArrayBuffer: both the offscreen document (COOP/COEP
+      // manifest keys) and the worker it spawns must be cross-origin isolated.
+      const workerDebug = (await harness.cdp.evaluateMatching(
+        (target) => target.url.endsWith('/engine-worker.js'),
+        'globalThis.__kokoroEngineDebug',
+      )) as { isolated?: boolean; numThreads?: number; cores?: number } | undefined;
+      const offscreenIsolated = await harness.cdp.evaluateMatching(
+        (target) => target.type === 'other' || target.url.includes('/offscreen.html'),
+        'crossOriginIsolated',
+      );
+      expect(offscreenIsolated, 'the offscreen document must be cross-origin isolated').toBe(true);
+      expect(workerDebug?.isolated, 'the engine worker must be cross-origin isolated').toBe(true);
+      expect(workerDebug?.numThreads, 'ORT must run with a thread pool').toBeGreaterThan(1);
+      console.log(
+        `isolation: offscreen=true worker=true numThreads=${workerDebug?.numThreads} cores=${workerDebug?.cores}`,
+      );
+
+      await waitForFinished(wasm.page, 'en wasm', PLAYBACK_TIMEOUT);
       const wasmEvents = await readEvents(wasm.page);
       const wasmStats = await readStats(wasm.page);
       const wasmMetrics = summarize('en wasm', wasmEvents, wasmStats, {
@@ -871,6 +931,7 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       rows.push(wasmMetrics);
       expect(wasmMetrics.device, 'the engine setting must force WASM').toBe('wasm');
       expect(wasmMetrics.dtype).toBe('q8');
+      expect(wasmStats.every((entry) => entry.isolated === true)).toBe(true);
       expect(wasmStats.length).toBeGreaterThan(2);
       expect(wasmMetrics.timedWordPercent ?? 0, 'WASM must still produce timings').toBeGreaterThanOrEqual(80);
       expect(wordProgression(wasmEvents).distinctWords).toBeGreaterThan(10);
@@ -948,7 +1009,7 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       await expect
         .poll(() => readSnapshot(offline.page).then((snapshot) => snapshot?.state), { timeout: 30_000 })
         .not.toBe('error');
-      await waitForFinished(offline.page, PLAYBACK_TIMEOUT);
+      await waitForFinished(offline.page, 'en offline', PLAYBACK_TIMEOUT);
       const offlineEvents = await readEvents(offline.page);
       const offlineStats = await readStats(offline.page);
       const offlineMetrics = summarize('en wasm (offline)', offlineEvents, offlineStats, {
@@ -956,6 +1017,8 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
         playingAt: offlineStart.playingAt,
       });
       rows.push(offlineMetrics);
+
+      console.log(`\nM0 real-engine summary\n\n${formatTable(rows)}\n`);
 
       expect(offlineMetrics.device).toBe('wasm');
       expect(offlineMetrics.dtype).toBe('q8');
@@ -981,7 +1044,6 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       );
       assertNoConsoleErrors(harness.cdp);
 
-      console.log(`\nM0 real-engine summary\n\n${formatTable(rows)}\n`);
       const fetched = new Set(
         onlinePaths.filter((path) =>
           /\/(onnx\/model(_quantized)?\.onnx|voices\/[a-z]{2}_[a-z]+\.bin)$/.test(path),
@@ -989,6 +1051,9 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       );
       console.log(`model/voice fetches observed: ${[...fetched].sort().join(', ')}`);
       console.log(`offline contexts: ${harness.cdp.observedTargets.join(', ')}`);
+      console.log(
+        `isolation: offscreen=${String(offscreenIsolated)} worker=${String(workerDebug?.isolated)} threads=${String(workerDebug?.numThreads)}`,
+      );
 
       await harness.context.close();
       harness = null;

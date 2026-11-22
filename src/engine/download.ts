@@ -31,7 +31,10 @@ export const TRANSFORMERS_CACHE = 'transformers-cache';
 export const VOICE_FILE_BYTES = 522240;
 export const DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024;
 
-export type ModelVariant = 'fp32' | 'q8';
+export type ModelVariant = 'fp32' | 'q8' | 'q4';
+
+/** All variants, for cleanup (and diagnostics). */
+export const MODEL_VARIANTS: readonly ModelVariant[] = ['fp32', 'q8', 'q4'];
 
 export interface ModelFileSpec {
   /** Repo-relative path, e.g. `onnx/model.onnx`. */
@@ -51,7 +54,31 @@ export function voiceUrl(voiceId: string): string {
 }
 
 export function modelVariantForDevice(device: 'webgpu' | 'wasm'): ModelVariant {
-  return device === 'webgpu' ? 'fp32' : 'q8';
+  if (device === 'webgpu') return 'fp32';
+  // The product default is q8; `WASM_VARIANT=q4` builds exist only to measure the alternative.
+  return __WASM_VARIANT__;
+}
+
+/** Transformers.js precision token for a variant (`q8` → `_quantized`, `q4` → `_q4`). */
+export function dtypeForVariant(variant: ModelVariant): 'fp32' | 'q8' | 'q4' {
+  return variant;
+}
+
+/** The ONNX file of a variant, with the pinned revision's size. */
+function modelFileOfVariant(variant: ModelVariant): ModelFileSpec {
+  switch (variant) {
+    case 'fp32':
+      return { path: 'onnx/model.onnx', url: modelFileUrl('onnx/model.onnx'), bytes: 325532171 };
+    case 'q4':
+      return { path: 'onnx/model_q4.onnx', url: modelFileUrl('onnx/model_q4.onnx'), bytes: 305215905 };
+    case 'q8':
+    default:
+      return {
+        path: 'onnx/model_quantized.onnx',
+        url: modelFileUrl('onnx/model_quantized.onnx'),
+        bytes: 92361055,
+      };
+  }
 }
 
 /** Total bytes the variant needs (for the consent dialog / ER-4). */
@@ -65,13 +92,7 @@ export function modelFiles(variant: ModelVariant): ModelFileSpec[] {
     { path: 'config.json', url: modelFileUrl('config.json') },
     { path: 'tokenizer.json', url: modelFileUrl('tokenizer.json') },
     { path: 'tokenizer_config.json', url: modelFileUrl('tokenizer_config.json') },
-    variant === 'fp32'
-      ? { path: 'onnx/model.onnx', url: modelFileUrl('onnx/model.onnx'), bytes: 325532171 }
-      : {
-          path: 'onnx/model_quantized.onnx',
-          url: modelFileUrl('onnx/model_quantized.onnx'),
-          bytes: 92361055,
-        },
+    modelFileOfVariant(variant),
   ];
 }
 
@@ -797,7 +818,7 @@ export async function clearModel(
   const cache = deps.cache ?? createCacheApi();
   const store = deps.store ?? createIndexedDbStore();
   const urls = new Set<string>();
-  for (const variant of ['fp32', 'q8'] as const) {
+  for (const variant of MODEL_VARIANTS) {
     for (const file of modelFiles(variant)) urls.add(file.url);
   }
   for (const voiceId of voiceIds) urls.add(voiceUrl(voiceId));

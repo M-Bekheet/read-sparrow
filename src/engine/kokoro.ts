@@ -24,6 +24,7 @@ import {
   ensureVoice,
   isModelCached,
   modelBytes,
+  dtypeForVariant,
   modelVariantForDevice,
   readCachedText,
   readVoice,
@@ -51,6 +52,11 @@ function engineError(
     code,
     ...(neededBytes === undefined ? {} : { neededBytes }),
   });
+}
+
+/** Cross-origin isolation (COOP/COEP) makes SharedArrayBuffer — and ORT's threads — available. */
+function isCrossOriginIsolated(): boolean {
+  return typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
 }
 
 /** The model object as we use it (the transformers.js typings do not describe this call). */
@@ -97,7 +103,7 @@ export class KokoroEngine implements TtsEngine {
   private model: SpeechModel | null = null;
   private vocab: Vocab | null = null;
   private deviceName: EngineDevice = 'none';
-  private dtypeName: 'fp32' | 'q8' | null = null;
+  private dtypeName: 'fp32' | 'q8' | 'q4' | null = null;
   private cancelled = false;
   private onProgress: ((progress: EngineProgress) => void) | null = null;
   private readonly voiceData = new Map<string, Float32Array>();
@@ -111,7 +117,7 @@ export class KokoroEngine implements TtsEngine {
     return this.deviceName;
   }
 
-  get dtype(): 'fp32' | 'q8' | undefined {
+  get dtype(): 'fp32' | 'q8' | 'q4' | undefined {
     return this.dtypeName ?? undefined;
   }
 
@@ -126,10 +132,18 @@ export class KokoroEngine implements TtsEngine {
       if (options.wasmPaths !== undefined && options.wasmPaths !== '') {
         wasm.wasmPaths = options.wasmPaths;
       }
-      wasm.numThreads =
-        typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated
-          ? Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency ?? 2) / 2)))
-          : 1;
+      // ORT can only use its thread pool when SharedArrayBuffer is available, which requires the
+      // offscreen document to be cross-origin isolated (COOP/COEP manifest keys). Leave one core
+      // for the audio/renderer side and cap at 4, matching the WASM benchmark range (ER-6).
+      const cores = navigator.hardwareConcurrency ?? 2;
+      wasm.numThreads = isCrossOriginIsolated() ? Math.max(1, Math.min(4, cores - 1)) : 1;
+      if (__TEST_HOOK__) {
+        (globalThis as Record<string, unknown>)['__kokoroEngineDebug'] = {
+          isolated: isCrossOriginIsolated(),
+          numThreads: wasm.numThreads,
+          cores,
+        };
+      }
     }
 
     const requested = options.device;
@@ -138,8 +152,6 @@ export class KokoroEngine implements TtsEngine {
     if (gpuAvailable) {
       try {
         await this.loadModel('webgpu');
-        this.deviceName = 'webgpu';
-        this.dtypeName = 'fp32';
         return;
       } catch (error) {
         lastGpuError = error;
@@ -148,8 +160,6 @@ export class KokoroEngine implements TtsEngine {
     }
     try {
       await this.loadModel('wasm');
-      this.deviceName = 'wasm';
-      this.dtypeName = 'q8';
     } catch (error) {
       await this.releaseModel();
       this.deviceName = 'none';
@@ -191,11 +201,15 @@ export class KokoroEngine implements TtsEngine {
     const model = (await StyleTextToSpeech2Model.from_pretrained(KOKORO_REPO, {
       revision: KOKORO_REVISION,
       device,
-      dtype: device === 'webgpu' ? 'fp32' : 'q8',
+      dtype: dtypeForVariant(variant),
     })) as unknown as SpeechModel;
 
     this.vocab = vocab;
     this.model = model;
+    // Record what actually loaded: the WASM path is q8 by default but a `WASM_VARIANT` build can
+    // use another variant, and diagnostics must not claim q8 in that case.
+    this.deviceName = device;
+    this.dtypeName = dtypeForVariant(variant);
     this.report({ loaded: 3, total: 3, file: 'model.onnx', phase: 'load' });
   }
 

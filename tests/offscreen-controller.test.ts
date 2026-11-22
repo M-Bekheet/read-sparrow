@@ -810,6 +810,34 @@ describe('controller: errors and recovery', () => {
     expect(h.notices()).toContain('engineReloaded');
   });
 
+  it('does not mistake look-ahead queueing for a stalled engine (ER-8)', async () => {
+    const h = await createHarness({
+      config: { synthesisTimeoutMs: 5_000, loadTimeoutMs: 5_000 },
+    });
+    h.engine().holdSynthesis = true;
+    await h.start();
+    await h.flush();
+    expect(h.ports).toHaveLength(1);
+
+    // The worker is healthy but slow: the first of three look-ahead jobs finishes after 4 s.
+    // A per-job watchdog would fire at 5 s for the jobs still queued behind it.
+    await vi.advanceTimersByTimeAsync(4_000);
+    const first = h.engine().pending.shift();
+    expect(first).toBeDefined();
+    if (first !== undefined) h.engine().deliver(first);
+    await h.flush();
+    await vi.advanceTimersByTimeAsync(4_000);
+    await h.flush();
+    expect(h.ports, 'progress keeps the worker alive').toHaveLength(1);
+    expect(h.notices()).not.toContain('engineReloaded');
+
+    // No progress at all after that: the watchdog still recreates the worker.
+    await vi.advanceTimersByTimeAsync(1_500);
+    await h.flush();
+    expect(h.ports).toHaveLength(2);
+    expect(h.notices()).toContain('engineReloaded');
+  });
+
   it('emits the slow-device notice after three slow WASM sentences (ER-6)', async () => {
     const h = await createHarness();
     let wall = 1_000;

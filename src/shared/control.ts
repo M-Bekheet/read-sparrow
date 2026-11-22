@@ -115,7 +115,7 @@ export function isModelStatusResult(value: unknown): value is ModelStatusResult 
     isRecord(value) &&
     value.ok === true &&
     (value.device === 'webgpu' || value.device === 'wasm') &&
-    (value.variant === 'fp32' || value.variant === 'q8') &&
+    (value.variant === 'fp32' || value.variant === 'q8' || value.variant === 'q4') &&
     typeof value.cached === 'boolean' &&
     typeof value.bytes === 'number'
   );

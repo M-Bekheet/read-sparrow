@@ -88,7 +88,7 @@ export interface TtsEngine {
   /** Device the engine is actually running on once loaded (`none` for the fake engine). */
   readonly device?: EngineDevice;
   /** Model precision actually loaded (`fp32` on WebGPU, `q8` on WASM). */
-  readonly dtype?: 'fp32' | 'q8';
+  readonly dtype?: 'fp32' | 'q8' | 'q4';
   /** Loads the model (or fake engine state). Resolves when `synthesize` can be called. */
   load(options: LoadOptions): Promise<void>;
   /** Resolves with PCM plus optional word timings. Serialized by the worker. */

@@ -19,7 +19,7 @@ import type { Scope } from '../shared/ids';
 import { isEngineWorkerRequest } from '../shared/messages';
 import type { ModelVariant } from './download';
 
-export type ModelDtype = 'fp32' | 'q8';
+export type ModelDtype = 'fp32' | 'q8' | 'q4';
 
 /**
  * The shared `ready` event plus the precision the engine actually loaded. The extra field is
@@ -70,7 +70,7 @@ export function isModelStatusEvent(value: unknown): value is ModelStatusEvent {
     isRecord(value) &&
     value.type === 'modelStatus' &&
     hasScope(value) &&
-    (value.variant === 'fp32' || value.variant === 'q8') &&
+    (value.variant === 'fp32' || value.variant === 'q8' || value.variant === 'q4') &&
     typeof value.cached === 'boolean' &&
     typeof value.bytes === 'number'
   );

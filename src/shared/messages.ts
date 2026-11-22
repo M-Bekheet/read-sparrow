@@ -302,7 +302,7 @@ export interface EngineReadyEvent extends Scope {
   engine: EngineKind;
   device: EngineDevice;
   /** Model precision actually loaded (`fp32` on WebGPU, `q8` on WASM); diagnostics only. */
-  dtype?: 'fp32' | 'q8';
+  dtype?: 'fp32' | 'q8' | 'q4';
 }
 
 export interface EngineProgressEvent extends Scope, EngineProgress {
@@ -314,6 +314,12 @@ export interface EngineResultEvent extends Scope {
   type: 'result';
   jobId: string;
   result: SynthesisResult;
+  /**
+   * TEST_HOOK builds only: wall time this synthesis took inside the worker, queue wait excluded.
+   * The controller's request-to-result time also covers look-ahead queueing, which is not a
+   * measure of engine speed (M0 RTF).
+   */
+  synthesisMs?: number;
 }
 
 export interface EngineErrorEvent extends Scope {

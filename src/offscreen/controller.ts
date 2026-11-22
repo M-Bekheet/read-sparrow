@@ -17,6 +17,7 @@
  */
 
 import type { EngineError, SynthesisResult, WordTiming } from '../engine/types';
+import type { ModelVariant } from '../engine/download';
 import { isModelClearedEvent, isModelStatusEvent, type ModelStatusEvent } from '../engine/protocol';
 import { estimateWordTimings } from '../engine/timing';
 import type { Scope } from '../shared/ids';
@@ -166,10 +167,10 @@ export interface PlaybackControllerDeps {
 /** TEST_HOOK builds only: synthesis measurement with no page text (ids, device and numbers). */
 export interface SynthesisStats {
   device: string;
-  dtype?: 'fp32' | 'q8';
+  dtype?: 'fp32' | 'q8' | 'q4';
   lang: Lang;
   voice: string;
-  /** Wall-clock seconds from request to result. */
+  /** Synthesis seconds inside the worker (look-ahead queueing excluded). */
   wallSeconds: number;
   /** Audio duration of the result. */
   audioSeconds: number;
@@ -177,6 +178,8 @@ export interface SynthesisStats {
   rtf: number;
   /** True when the model's durations were used instead of character-proportional estimates. */
   timed: boolean;
+  /** Offscreen document cross-origin isolation (ORT threads need it). */
+  isolated: boolean;
 }
 
 const IN_MEMORY_SETTINGS: SettingsPort = {
@@ -334,7 +337,7 @@ export class PlaybackController {
   private engine: EnginePort | null = null;
   private engineReady = false;
   private engineDevice: string = 'none';
-  private engineDtype: 'fp32' | 'q8' | undefined;
+  private engineDtype: 'fp32' | 'q8' | 'q4' | undefined;
   private devicePref: EnginePreference = 'webgpu';
   private lastSavedEngine: EnginePreference | null = null;
   private pendingStatus: {
@@ -364,7 +367,14 @@ export class PlaybackController {
   private positionTimer: ReturnType<typeof setTimeout> | null = null;
   private requestTimer: ReturnType<typeof setTimeout> | null = null;
   private loadTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly synthesisTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /**
+   * One watchdog for the whole synthesis queue. The worker runs jobs one at a time, so a job's
+   * request-to-result time includes the look-ahead jobs ahead of it; a per-job timer would
+   * therefore declare a healthy (but slow) engine dead and reload the model mid-playback. The
+   * watchdog only fires when *no* result has arrived for `synthesisTimeoutMs` while work is
+   * outstanding.
+   */
+  private synthesisTimer: ReturnType<typeof setTimeout> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private pausedTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -606,6 +616,7 @@ export class PlaybackController {
     this.engine = null;
     this.engineReady = false;
     this.engineEpoch += 1;
+    this.clearSynthesisWatchdog();
     if (this.pendingStatus !== null) {
       const pending = this.pendingStatus;
       this.pendingStatus = null;
@@ -693,7 +704,7 @@ export class PlaybackController {
   /** Options page: engine/model variant and download status (UI-5). */
   async modelStatus(preferred?: EnginePreference): Promise<{
     device: 'webgpu' | 'wasm';
-    variant: 'fp32' | 'q8';
+    variant: ModelVariant;
     cached: boolean;
     bytes: number;
   }> {
@@ -812,7 +823,7 @@ export class PlaybackController {
     const info = this.jobs.get(event.jobId);
     if (info === undefined) return;
     this.jobs.delete(event.jobId);
-    this.clearSynthesisTimer(event.jobId);
+    this.noteSynthesisProgress();
     this.requested.delete(info.index);
     const sentence = this.sentences[info.index];
     if (sentence === undefined) return;
@@ -830,7 +841,7 @@ export class PlaybackController {
       words,
       estimated,
     });
-    this.measureRealTimeFactor(info, duration, !estimated, sentence.lang);
+    this.measureRealTimeFactor(info, duration, !estimated, sentence.lang, event.synthesisMs);
     this.pump();
     this.requestLookAhead();
   }
@@ -854,6 +865,7 @@ export class PlaybackController {
     duration: number,
     timed: boolean,
     lang: Lang,
+    synthesisMs?: number,
   ): void {
     if (!(duration > 0)) return;
     const wall = (this.now() - info.startedAt) / 1000;
@@ -862,15 +874,21 @@ export class PlaybackController {
     this.rtfSamples.push(ratio);
     if (this.rtfSamples.length > 3) this.rtfSamples.shift();
     if (__TEST_HOOK__) {
+      // Prefer the worker's own timing: the request-to-result time includes look-ahead queueing.
+      const measured =
+        synthesisMs !== undefined && Number.isFinite(synthesisMs) && synthesisMs >= 0
+          ? synthesisMs / 1000
+          : wall;
       this.onSynthesisStats?.({
         device: this.engineDevice,
         ...(this.engineDtype === undefined ? {} : { dtype: this.engineDtype }),
         lang,
         voice: this.voiceFor(lang),
-        wallSeconds: wall,
+        wallSeconds: measured,
         audioSeconds: duration,
-        rtf: ratio,
+        rtf: measured / duration,
         timed,
+        isolated: typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated,
       });
     }
     if (
@@ -887,15 +905,13 @@ export class PlaybackController {
   private handleEngineError(event: Extract<EngineWorkerEvent, { type: 'error' }>): void {
     const error: EngineError = event.error;
     if (error.code === 'cancelled') return;
-    // TEMP-DEBUG
-    console.warn('[controller] engine error', error.code, error.message);
     const scope = this.scope;
     if (scope === null || event.sessionId !== scope.sessionId) return;
     if (event.jobId !== undefined) {
       const info = this.jobs.get(event.jobId);
       if (info === undefined) return;
       this.jobs.delete(event.jobId);
-      this.clearSynthesisTimer(event.jobId);
+      this.noteSynthesisProgress();
       this.requested.delete(info.index);
     }
 
@@ -1042,7 +1058,7 @@ export class PlaybackController {
         speed: this.speed,
       },
     });
-    this.armSynthesisTimer(jobId);
+    this.armSynthesisWatchdog();
   }
 
   /** Coalesces a burst of interruptions into one synthesis request for the final target. */
@@ -1223,8 +1239,7 @@ export class PlaybackController {
       clearTimeout(this.requestTimer);
       this.requestTimer = null;
     }
-    for (const timer of this.synthesisTimers.values()) clearTimeout(timer);
-    this.synthesisTimers.clear();
+    this.clearSynthesisWatchdog();
   }
 
   /** Interrupts and moves playback to a new position, requesting audio after a short coalescing window. */
@@ -1429,7 +1444,7 @@ export class PlaybackController {
     for (const [jobId, info] of [...this.jobs.entries()]) {
       if (info.index !== index) continue;
       this.jobs.delete(jobId);
-      this.clearSynthesisTimer(jobId);
+      this.noteSynthesisProgress();
       const scope = this.scope;
       if (scope !== null) {
         this.engine?.post({
@@ -1625,21 +1640,25 @@ export class PlaybackController {
     }
   }
 
-  private armSynthesisTimer(jobId: string): void {
-    this.clearSynthesisTimer(jobId);
-    const timer = setTimeout(() => {
-      this.synthesisTimers.delete(jobId);
-      if (!this.jobs.has(jobId)) return;
+  private armSynthesisWatchdog(): void {
+    if (this.synthesisTimer !== null || this.jobs.size === 0) return;
+    this.synthesisTimer = setTimeout(() => {
+      this.synthesisTimer = null;
+      if (this.jobs.size === 0) return;
       this.handleEngineCrash(new Error('synthesis timed out'));
     }, this.config.synthesisTimeoutMs);
-    this.synthesisTimers.set(jobId, timer);
   }
 
-  private clearSynthesisTimer(jobId: string): void {
-    const timer = this.synthesisTimers.get(jobId);
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    this.synthesisTimers.delete(jobId);
+  /** A job finished (or was dropped): restart the no-progress window for the remaining queue. */
+  private noteSynthesisProgress(): void {
+    this.clearSynthesisWatchdog();
+    this.armSynthesisWatchdog();
+  }
+
+  private clearSynthesisWatchdog(): void {
+    if (this.synthesisTimer === null) return;
+    clearTimeout(this.synthesisTimer);
+    this.synthesisTimer = null;
   }
 
   /**

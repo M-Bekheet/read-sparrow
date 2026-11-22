@@ -71,6 +71,7 @@ interface RecordedSynthesisStats {
   audioSeconds?: number;
   rtf?: number;
   timed?: boolean;
+  isolated?: boolean;
 }
 
 declare global {

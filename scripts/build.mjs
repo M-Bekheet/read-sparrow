@@ -25,6 +25,8 @@ const STATIC = join(ROOT, 'static');
 const WATCH = process.argv.includes('--watch');
 const FAKE_ENGINE = process.env.FAKE_ENGINE === '1' || process.env.FAKE_ENGINE === 'true';
 const TEST_HOOK = process.env.TEST_HOOK === '1' || process.env.TEST_HOOK === 'true';
+/** WASM model variant; q8 is the product default, q4 is measurable but not enabled by default. */
+const WASM_VARIANT = process.env.WASM_VARIANT === 'q4' ? 'q4' : 'q8';
 
 /**
  * ONNX Runtime files loaded by @huggingface/transformers 3.8.1 at runtime. Its bundled `ort` build
@@ -43,6 +45,7 @@ const SHARED = {
   define: {
     __FAKE_ENGINE__: FAKE_ENGINE ? 'true' : 'false',
     __TEST_HOOK__: TEST_HOOK ? 'true' : 'false',
+    __WASM_VARIANT__: JSON.stringify(WASM_VARIANT),
   },
   // Fold the `__FAKE_ENGINE__` / `__TEST_HOOK__` branches so a normal build contains no test-only
   // code (e.g. the content script's e2e hook) and the fake build contains no Kokoro references.
@@ -100,6 +103,15 @@ async function checkManifest() {
   }
   if ('host_permissions' in manifest) {
     throw new Error('manifest.json must not declare host_permissions');
+  }
+  // ORT's WASM thread pool needs SharedArrayBuffer, i.e. cross-origin isolation of the offscreen
+  // document (and therefore of its engine worker). Losing these keys silently makes WASM
+  // single-threaded and several times slower than real time, so the build enforces them.
+  if (manifest.cross_origin_embedder_policy?.value !== 'require-corp') {
+    throw new Error('manifest.json cross_origin_embedder_policy must be { "value": "require-corp" }');
+  }
+  if (manifest.cross_origin_opener_policy?.value !== 'same-origin') {
+    throw new Error('manifest.json cross_origin_opener_policy must be { "value": "same-origin" }');
   }
   if ('default_popup' in (manifest.action ?? {})) {
     throw new Error('manifest.json action must not declare default_popup (set dynamically)');
@@ -197,6 +209,7 @@ async function summarize() {
 
 async function main() {
   const mode = FAKE_ENGINE ? 'FAKE engine' : TEST_HOOK ? 'Kokoro engine + test hook' : 'Kokoro engine';
+  console.log(`WASM model: ${WASM_VARIANT}`);
   console.log(`${WATCH ? 'Watching' : 'Building'} Kokoro Read Aloud (${mode})${WATCH ? '' : ` → ${DIST}`}`);
 
   await checkManifest();

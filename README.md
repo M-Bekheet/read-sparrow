@@ -23,6 +23,7 @@ npm install
 
 npm run build        # dist/ with the local Kokoro engine (WebGPU/WASM)
 npm run build:fake   # dist/ with the deterministic fake engine — use this to try the pipeline
+npm run build:real   # real engine plus the e2e observability hook (TEST_HOOK=1)
 npm run watch        # rebuild on change (add FAKE_ENGINE=1 for the fake engine)
 npm run icons        # regenerate static/icons/*.png
 ```
@@ -50,11 +51,31 @@ npm test             # vitest unit tests
 npm run e2e          # Playwright; expects `npm run build:fake` first
 ```
 
+The real engine has an opt-in M0 feasibility gate (headed Chromium, WebGPU, real model downloads):
+
+```bash
+npm run build:real
+REAL_ENGINE=1 npx playwright test e2e/real-engine.spec.ts --headed
+```
+
+It starts from a fresh profile (first-run consent + model download), measures time-to-first-audio
+cold and warm, the WebGPU and WASM rates, Spanish `ef_dora`, and an offline restart with the model
+served from the Cache API; it also asserts that no request carries page text and that no extension
+context logs an error.
+
 All gates together:
 
 ```bash
 npm run typecheck && npm run lint && npm test && npm run build && npm run build:fake && npm run e2e
 ```
+
+### WASM model variant
+
+The WASM path uses Kokoro q8 (`onnx/model_quantized.onnx`) and, for a measurement build only,
+`WASM_VARIANT=q4 npm run build:real` selects `model_q4.onnx`. q8 remains the product default: with
+ORT threads the M0 gate measured q8 at RTF 1.14 (mean; 0.29 on WebGPU), and q4 at 1.43 in a
+separate run — no consistent win for a 305 MB download instead of 92 MB. WASM is at the real-time
+boundary and sensitive to host load; individual runs ranged from 1.1 to 2.9.
 
 ## Layout
 
@@ -97,6 +118,16 @@ relay, worker, `AudioContext`, position messages — run without the 92 MB model
 stable timing.
 
 The fake engine is for development and tests only; it is dead-code-eliminated from the normal build.
+The `TEST_HOOK=1` build (`npm run build:real`) keeps the real engine and adds only observability
+(`window.__readAloudTest`, synthesis stats); a normal build contains none of it.
+
+### Cross-origin isolation (WASM threads)
+
+`manifest.json` sets `cross_origin_embedder_policy: require-corp` and
+`cross_origin_opener_policy: same-origin`, so the offscreen document and its engine worker are
+cross-origin isolated and have `SharedArrayBuffer`. ONNX Runtime then uses
+`min(4, hardwareConcurrency - 1)` WASM threads; without isolation it is single-threaded and several
+times slower than real time.
 
 ## Current limitations
 

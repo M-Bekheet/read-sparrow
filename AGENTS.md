@@ -47,6 +47,10 @@ the chrome-API glue.
 - Voices: `https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/<id>.bin`
   (Float32 array, 510×256), cached with the Cache API.
 - Device/dtype: WebGPU → `fp32`; no WebGPU or GPU failure → WASM `q8` (`model_quantized.onnx`).
+- Cross-origin isolation: the manifest sets COOP `same-origin` + COEP `require-corp` so the offscreen
+  document and the engine worker get `SharedArrayBuffer`; ORT's WASM pool uses
+  `min(4, hardwareConcurrency - 1)` threads when isolated, 1 otherwise. A `WASM_VARIANT=q4` build can
+  select `model_q4.onnx` for measurements; q8 stays the default.
 - ONNX Runtime WASM files are bundled into `dist/ort/` and `env.backends.onnx.wasm.wasmPaths` points
   at the extension URL (passed into the worker). `env.allowLocalModels = false`. Nothing remote
   is ever loaded as code (MV3). CSP `extension_pages`: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`.
@@ -61,7 +65,8 @@ the chrome-API glue.
 - Engine interface (`src/engine/types.ts`): `load(opts)`, `synthesize({text, lang, voice, speed})
   → {audio: Float32Array, sampleRate, words?: {start,end,charStart,charEnd}[]}`, `cancel()`.
   A **fake engine** (`src/engine/fake.ts`, tone/silence with deterministic timings) is selectable
-  via build flag `FAKE_ENGINE=1` for e2e tests.
+  via build flag `FAKE_ENGINE=1` for e2e tests. A separate `TEST_HOOK=1` build keeps the real engine
+  and adds e2e observability (`__TEST_HOOK__`); it is never part of a normal build.
 
 ## Languages and voices
 

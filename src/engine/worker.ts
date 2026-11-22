@@ -260,6 +260,8 @@ async function drain(): Promise<void> {
       }
       if (isStale(job) || engine === null) continue;
       active = { jobId: job.jobId, scope: job };
+      // TEST_HOOK builds measure engine speed here, where only this job is running.
+      const startedAt = __TEST_HOOK__ ? performance.now() : 0;
       try {
         const result = await engine.synthesize(job.request);
         if (cancelledJobs.has(job.jobId) || isStale(job)) continue;
@@ -270,6 +272,7 @@ async function drain(): Promise<void> {
           jobId: job.jobId,
           result,
         };
+        if (__TEST_HOOK__) event.synthesisMs = Math.max(0, performance.now() - startedAt);
         // Transfer the PCM instead of structured-cloning a copy (sentences can be seconds long).
         workerScope.postMessage(event, [result.audio.buffer]);
       } catch (error) {

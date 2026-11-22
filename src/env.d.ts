@@ -7,3 +7,8 @@ declare const __FAKE_ENGINE__: boolean;
  * engine. Always false in a normal build, where the hook is dead-code eliminated.
  */
 declare const __TEST_HOOK__: boolean;
+/**
+ * WASM model variant chosen at build time (`WASM_VARIANT=q4 node scripts/build.mjs`). The default
+ * is q8; q4 exists so its speed can be measured against the PRD's WASM budget.
+ */
+declare const __WASM_VARIANT__: 'q8' | 'q4';
