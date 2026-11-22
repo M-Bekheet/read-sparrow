@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const DIST = resolve(HERE, '..', 'dist');
+const DIST = resolve(HERE, '..', 'dist-fake');
 
 interface Snapshot {
   active: boolean;
@@ -42,7 +42,7 @@ interface Harness {
 
 async function launch(): Promise<Harness> {
   await access(join(DIST, 'manifest.json')).catch(() => {
-    throw new Error('dist/manifest.json is missing — run `npm run build:fake` before `npm run e2e`.');
+    throw new Error('dist-fake/manifest.json is missing — run `npm run e2e` (it builds dist-fake first).');
   });
   const userDataDir = await mkdtemp(join(tmpdir(), 'kokoro-read-aloud-playback-'));
   const context = await chromium.launchPersistentContext(userDataDir, {

@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const DIST = resolve(HERE, '..', 'dist');
+const DIST = resolve(HERE, '..', 'dist-fake');
 const FIXTURE = join(HERE, 'fixtures', 'article.html');
 
 const PERMISSIONS = ['activeTab', 'scripting', 'offscreen', 'storage', 'unlimitedStorage'];
@@ -21,7 +21,7 @@ function normalized(text: string): string {
 test('unpacked extension registers its MV3 service worker', async () => {
   // `npm run e2e` expects a fake-engine build; fail with an actionable message if it is missing.
   await access(join(DIST, 'manifest.json')).catch(() => {
-    throw new Error('dist/manifest.json is missing — run `npm run build:fake` before `npm run e2e`.');
+    throw new Error('dist-fake/manifest.json is missing — run `npm run e2e` (it builds dist-fake first).');
   });
 
   const server: Server = createServer(async (_request, response) => {
@@ -74,7 +74,7 @@ test('unpacked extension registers its MV3 service worker', async () => {
 
 test('fake engine pipeline reaches playback through the offscreen document', async () => {
   await access(join(DIST, 'manifest.json')).catch(() => {
-    throw new Error('dist/manifest.json is missing — run `npm run build:fake` before `npm run e2e`.');
+    throw new Error('dist-fake/manifest.json is missing — run `npm run e2e` (it builds dist-fake first).');
   });
 
   const userDataDir = await mkdtemp(join(tmpdir(), 'kokoro-read-aloud-pipeline-'));
@@ -163,7 +163,7 @@ test('fake engine pipeline reaches playback through the offscreen document', asy
 
 test('content UI: player host, closed shadow root and CSS highlights', async () => {
   await access(join(DIST, 'manifest.json')).catch(() => {
-    throw new Error('dist/manifest.json is missing — run `npm run build:fake` before `npm run e2e`.');
+    throw new Error('dist-fake/manifest.json is missing — run `npm run e2e` (it builds dist-fake first).');
   });
 
   // Automation cannot grant `activeTab`: that requires a real toolbar-action click, which

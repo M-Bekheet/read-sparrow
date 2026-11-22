@@ -34,7 +34,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const DIST = resolve(HERE, '..', 'dist');
+const DIST = resolve(HERE, '..', 'dist-test');
 const FIXTURES = join(HERE, 'fixtures');
 
 const REAL_ENGINE = process.env.REAL_ENGINE === '1';

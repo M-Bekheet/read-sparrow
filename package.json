@@ -9,13 +9,13 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "build:fake": "FAKE_ENGINE=1 node scripts/build.mjs",
-    "build:real": "TEST_HOOK=1 node scripts/build.mjs",
+    "build:fake": "FAKE_ENGINE=1 OUT_DIR=dist-fake node scripts/build.mjs",
+    "build:real": "TEST_HOOK=1 OUT_DIR=dist-test node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "e2e": "playwright test",
+    "e2e": "npm run build:fake && playwright test",
     "icons": "node scripts/icons.mjs"
   },
   "dependencies": {

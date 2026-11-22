@@ -19,7 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const DIST = join(ROOT, 'dist');
+const DIST = join(ROOT, process.env.OUT_DIR ?? 'dist');
 const STATIC = join(ROOT, 'static');
 
 const WATCH = process.argv.includes('--watch');
