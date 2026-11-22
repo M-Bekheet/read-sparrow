@@ -22,7 +22,7 @@ Product spec: [`docs/PRD.md`](docs/PRD.md). Engineering decisions: [`AGENTS.md`]
 npm install
 
 npm run build        # dist/ with the local Kokoro engine (WebGPU/WASM)
-npm run build:fake   # dist/ with the deterministic fake engine — use this to try the pipeline
+npm run build:fake   # dist-fake/ with the deterministic fake engine (tests only; plays tones, not speech)
 npm run build:real   # real engine plus the e2e observability hook (TEST_HOOK=1)
 npm run watch        # rebuild on change (add FAKE_ENGINE=1 for the fake engine)
 npm run icons        # regenerate static/icons/*.png
@@ -48,7 +48,7 @@ cannot be read.
 npm run typecheck    # tsc --noEmit
 npm run lint         # eslint .
 npm test             # vitest unit tests
-npm run e2e          # Playwright; expects `npm run build:fake` first
+npm run e2e          # Playwright; builds dist-fake/ first
 ```
 
 The real engine has an opt-in M0 feasibility gate (headed Chromium, WebGPU, real model downloads):
