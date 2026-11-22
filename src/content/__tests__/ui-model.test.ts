@@ -54,8 +54,13 @@ describe('formatting', () => {
     expect(consentPrompt(326 * 1024 * 1024)).toBe('Download voice model (326 MB, one time)?');
     expect(consentPrompt(undefined)).toBe('Download voice model (one time)?');
     expect(downloadProgressText(12 * 1024 * 1024, 92 * 1024 * 1024)).toBe(
-      'Downloading voice model, 12 MB of 92 MB',
+      'Downloading voice model, 12 of 92 MB',
     );
+    // Same width at every point of the download (no player flicker).
+    const total = 326 * 1024 * 1024;
+    const widths = [0, 5, 50, 150, 326].map((mb) => downloadProgressText(mb * 1024 * 1024, total).length);
+    expect(new Set(widths).size).toBe(1);
+    expect(downloadProgressText(5 * 1024 * 1024, total)).toBe('Downloading voice model, \u2007\u20075 of 326 MB');
     expect(downloadProgressText(0, 0)).toBe('Downloading voice model…');
   });
 
@@ -111,7 +116,7 @@ describe('buildPlayerView', () => {
     });
     expect(view.showConsent).toBe(true);
     expect(view.consentText).toBe('Download voice model (92 MB, one time)?');
-    expect(view.downloadText).toBe('Downloading voice model, 46 MB of 92 MB');
+    expect(view.downloadText).toBe('Downloading voice model, 46 of 92 MB');
     expect(view.downloadFraction).toBeCloseTo(0.5, 5);
     expect(view.backToReading).toBe(true);
     expect(view.notice).toBe('Slower mode');

@@ -260,6 +260,10 @@ input:focus-visible {
   background: var(--chip-hover);
   overflow: hidden;
 }
+.progress-text {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .progress-fill {
   position: absolute;
   inset: 0 auto 0 0;

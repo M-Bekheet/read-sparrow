@@ -560,7 +560,7 @@ describe('Session player areas and settings', () => {
     });
     const progress = harness.shadow().querySelector('[data-area="download"]');
     expect(isVisible(progress)).toBe(true);
-    expect(progress?.textContent).toContain('Downloading voice model, 10 MB of 92 MB');
+    expect(progress?.textContent).toContain('Downloading voice model, 10 of 92 MB');
 
     harness.emit(
       stateCommand('error', { error: { code: 'network', message: 'Download failed' } }),

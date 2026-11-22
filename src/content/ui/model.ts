@@ -77,7 +77,13 @@ export function consentPrompt(sizeBytes?: number): string {
 
 export function downloadProgressText(loaded: number, total: number): string {
   if (!Number.isFinite(total) || total <= 0) return 'Downloading voice model…';
-  return `Downloading voice model, ${formatMegabytes(loaded)} of ${formatMegabytes(total)}`;
+  // Whole megabytes, with the loaded count padded to the total's digit count using FIGURE SPACE
+  // (U+2007, same advance as a digit under tabular-nums), so the text width never changes while the
+  // download runs. A width change would re-center the whole player and make it flicker.
+  const toMb = (bytes: number): number => Math.round(Math.max(0, bytes) / (1024 * 1024));
+  const totalMb = String(toMb(total));
+  const loadedMb = String(Math.min(toMb(loaded), Number(totalMb))).padStart(totalMb.length, '\u2007');
+  return `Downloading voice model, ${loadedMb} of ${totalMb} MB`;
 }
 
 export function voiceLabelOf(lang: Lang, voiceId: string): string {

@@ -143,7 +143,7 @@ describe('Player', () => {
       'Download voice model (92 MB, one time)?',
     );
     expect(textOf(shadow.querySelector('[data-area="download"]'))).toContain(
-      'Downloading voice model, 12 MB of 92 MB',
+      'Downloading voice model, 12 of 92 MB',
     );
     expect(shadow.querySelector('.progress-track')?.getAttribute('aria-valuenow')).toBe('13');
     expect(textOf(shadow.querySelector('[data-area="notice"]'))).toBe('Slower mode');

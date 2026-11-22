@@ -188,7 +188,7 @@ export class Player {
     this.progressTrack.setAttribute('aria-valuenow', '0');
     this.progressTrack.setAttribute('aria-label', 'Voice model download progress');
     this.progressTrack.append(this.progressFill);
-    this.progressText = this.element('span');
+    this.progressText = this.element('span', 'progress-text');
     const downloadArea = this.element('div', 'area');
     downloadArea.dataset['area'] = 'download';
     downloadArea.append(this.progressTrack, this.progressText);
