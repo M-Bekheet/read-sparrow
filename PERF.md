@@ -19,6 +19,16 @@ synthesis time divided by audio duration: below 1.0 means speech is generated fa
 | WASM, 4 threads | q8 (92 MB) | 1.14 | at the real-time boundary; single runs ranged from 1.1 to 2.9 depending on host load |
 | WASM, 4 threads | q4 (305 MB) | 1.43 | one run; no win over q8 for a larger download, so q8 stays the default |
 
+### Firefox (Firefox 154, same Apple-silicon Mac, 10 cores; Settings → System check benchmark)
+
+| Backend | Model | RTF | Notes |
+| --- | --- | --- | --- |
+| WebGPU (headed) | fp32 (326 MB) | 1.01 | works with ONNX Runtime's WebGPU backend; keeps up with playback but with no margin |
+| WASM, 1 thread | q8 (92 MB) | 2.6–2.7 | Firefox does not cross-origin isolate extension pages (bug 1673477), so no threads |
+
+Firefox without WebGPU is therefore usable only with pauses between sentences; the system check
+says so. Headless Firefox has no WebGPU adapter.
+
 What this means for the product:
 
 - On WebGPU, speed up to 3× is safe.

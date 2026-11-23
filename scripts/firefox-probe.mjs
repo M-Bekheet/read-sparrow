@@ -1,4 +1,4 @@
-/* global browser, chrome, document, navigator, CSS, crossOriginIsolated */
+/* global browser, chrome, document, navigator, window, CSS, crossOriginIsolated */
 /**
  * Firefox install check over WebDriver BiDi (no extra dependencies; Node's built-in WebSocket).
  *
@@ -77,6 +77,7 @@ await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
 let nextId = 1;
 const pending = new Map();
 const log = [];
+if (args.includes('--live')) log.push = (...items) => { for (const item of items) console.log(item); return 0; };
 ws.onmessage = (event) => {
   const msg = JSON.parse(event.data);
   if (msg.id !== undefined && pending.has(msg.id)) {
@@ -219,11 +220,14 @@ if (args.includes('--control')) {
   }
 }
 if (args.includes('--download')) {
-  await evaluate(control, () => browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'downloadModel', variant: option('variant', 'q8') }).then(() => true));
+  await evaluate(control, () => { window.__dl = []; browser.runtime.onMessage.addListener((m) => { if (m?.channel === 'read-aloud:model-download') window.__dl.push(m); }); return true; });
+  log.push('[probe] download ' + await evaluate(control, (variant) => browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'downloadModel', variant }).then((r) => JSON.stringify(r)), option('variant', 'q8')));
   for (let i = 0; i < 400; i += 1) {
     await new Promise((r) => setTimeout(r, 2000));
     const status = await evaluate(control, async () => JSON.stringify(await browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'modelStatus' })));
     if (String(status).includes('"cached":true')) { log.push(`[probe] model cached after ${(i + 1) * 2}s`); break; }
+    if (i === 3) log.push('[probe] broadcasts ' + String(await evaluate(control, () => JSON.stringify(window.__dl.slice(-5)))).slice(0, 800));
+    if (i % 10 === 0) log.push(`[probe] t=${(i + 1) * 2}s inventory ` + String(await evaluate(control, async () => JSON.stringify((await browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'modelInventory' })).inventory?.activeDownload ?? null))).slice(0, 200) + ' estimate ' + String(await evaluate(control, async () => JSON.stringify(await navigator.storage.estimate()))));
   }
 }
 if (args.includes('--benchmark')) {

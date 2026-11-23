@@ -45,8 +45,8 @@ Spanish. The text of the pages and documents you listen to never leaves your dev
 | Local PDF files | reader file picker / drag and drop | reader file picker / drag and drop |
 
 Measured on an Apple M-series Mac (10 cores): Chrome WebGPU RTF 0.29, Chrome WASM (4 threads)
-RTF about 1.1, Firefox WASM (1 thread) RTF 2.6 (lower is faster; below 1.0 keeps up with
-playback). See [PERF.md](PERF.md). Windows and Linux are expected to behave the same way per the
+RTF about 1.1, Firefox WebGPU RTF 1.0, Firefox WASM (1 thread) RTF 2.6 (lower is faster; at or
+below 1.0 keeps up with playback). See [PERF.md](PERF.md). Windows and Linux are expected to behave the same way per the
 table above but have not been tested on real machines yet.
 
 Keyboard shortcut: `Alt+Shift+R` (`Option+Shift+R` on a Mac) in both browsers. Change it at
