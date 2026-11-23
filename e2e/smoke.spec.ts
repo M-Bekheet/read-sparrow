@@ -12,7 +12,7 @@ const FIXTURE = join(HERE, 'fixtures', 'article.html');
 
 const PERMISSIONS = ['activeTab', 'scripting', 'offscreen', 'storage', 'unlimitedStorage'];
 
-const HIGHLIGHT_KEYS = 'kokoro-sentence,kokoro-word';
+const HIGHLIGHT_KEYS = 'read-sparrow-sentence,read-sparrow-word';
 
 function normalized(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -36,7 +36,7 @@ test('unpacked extension registers its MV3 service worker', async () => {
   });
   await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready));
   const { port } = server.address() as AddressInfo;
-  const userDataDir = await mkdtemp(join(tmpdir(), 'kokoro-read-aloud-'));
+  const userDataDir = await mkdtemp(join(tmpdir(), 'read-sparrow-'));
 
   let context: BrowserContext | null = null;
   try {
@@ -55,7 +55,7 @@ test('unpacked extension registers its MV3 service worker', async () => {
 
     const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.name).toBe('Kokoro Read Aloud');
+    expect(manifest.name).toBe('Read Sparrow');
     expect(manifest.minimum_chrome_version).toBe('124');
     expect(manifest.permissions).toEqual(PERMISSIONS);
     expect(manifest.host_permissions).toBeUndefined();
@@ -64,7 +64,7 @@ test('unpacked extension registers its MV3 service worker', async () => {
     const page = await context.newPage();
     const response = await page.goto(`http://127.0.0.1:${port}/article.html`);
     expect(response?.ok()).toBe(true);
-    await expect(page).toHaveTitle('Kokoro Read Aloud test article');
+    await expect(page).toHaveTitle('Read Sparrow test article');
   } finally {
     await context?.close();
     await new Promise<void>((done) => server.close(() => done()));
@@ -77,7 +77,7 @@ test('fake engine pipeline reaches playback through the offscreen document', asy
     throw new Error('dist-fake/manifest.json is missing — run `npm run e2e` (it builds dist-fake first).');
   });
 
-  const userDataDir = await mkdtemp(join(tmpdir(), 'kokoro-read-aloud-pipeline-'));
+  const userDataDir = await mkdtemp(join(tmpdir(), 'read-sparrow-pipeline-'));
   let context: BrowserContext | null = null;
   try {
     context = await chromium.launchPersistentContext(userDataDir, {
@@ -172,7 +172,7 @@ test('content UI: player host, closed shadow root and CSS highlights', async () 
   // extractor, transport, highlighter, player and offscreen fake-engine pipeline; only the
   // injection path (background → scripting.executeScript) is exercised by the first test.
   const fixture = await readFile(FIXTURE, 'utf8');
-  const userDataDir = await mkdtemp(join(tmpdir(), 'kokoro-read-aloud-ui-'));
+  const userDataDir = await mkdtemp(join(tmpdir(), 'read-sparrow-ui-'));
   let context: BrowserContext | null = null;
   try {
     context = await chromium.launchPersistentContext(userDataDir, {
@@ -219,7 +219,7 @@ test('content UI: player host, closed shadow root and CSS highlights', async () 
       .poll(
         () =>
           page.evaluate(() => {
-            const host = document.querySelector('[data-kokoro-read-aloud-player]');
+            const host = document.querySelector('[data-read-sparrow-player]');
             return host !== null && host.shadowRoot === null;
           }),
         { timeout: 20_000 },
@@ -239,10 +239,10 @@ test('content UI: player host, closed shadow root and CSS highlights', async () 
       .poll(
         async () => {
           snapshot = await page.evaluate(() => {
-            const sentence = CSS.highlights?.get('kokoro-sentence');
+            const sentence = CSS.highlights?.get('read-sparrow-sentence');
             const word =
-              CSS.highlights?.get('kokoro-word') ??
-              CSS.highlights?.get('kokoro-word-estimated');
+              CSS.highlights?.get('read-sparrow-word') ??
+              CSS.highlights?.get('read-sparrow-word-estimated');
             const text =
               sentence === undefined || sentence === null
                 ? ''

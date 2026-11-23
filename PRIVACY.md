@@ -2,7 +2,7 @@
 
 Effective date: 23 November 2026
 
-Kokoro Read Aloud is a Chrome extension that reads web pages aloud with a voice model that runs on
+Read Sparrow is a Chrome extension that reads web pages aloud with a voice model that runs on
 your computer. It is free, open source and has no backend.
 
 ## The short version

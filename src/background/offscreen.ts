@@ -35,7 +35,7 @@ export async function ensureOffscreenDocument(): Promise<void> {
     await chrome.offscreen.createDocument({
       url: OFFSCREEN_PATH,
       reasons: [chrome.offscreen.Reason.WORKERS, chrome.offscreen.Reason.AUDIO_PLAYBACK],
-      justification: 'Run the local Kokoro TTS worker and play synthesized audio.',
+      justification: 'Run the local text-to-speech worker and play synthesized audio.',
     });
   } catch (error) {
     // Racing callers can both try to create it; a second creation is not an error for us.

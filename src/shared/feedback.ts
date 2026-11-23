@@ -33,7 +33,7 @@ export const CONTACT_REASONS: ReadonlyArray<{ value: ContactReason; label: strin
 export function contactUrl(reason: ContactReason): string {
   const url = new URL(CONTACT_URL);
   url.searchParams.set('reason', reason);
-  url.searchParams.set('source', 'kokoro-read-aloud');
+  url.searchParams.set('source', 'read-sparrow');
   return url.toString();
 }
 

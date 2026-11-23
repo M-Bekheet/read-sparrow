@@ -44,7 +44,7 @@ async function launch(): Promise<Harness> {
   await access(join(DIST, 'manifest.json')).catch(() => {
     throw new Error('dist-fake/manifest.json is missing — run `npm run e2e` (it builds dist-fake first).');
   });
-  const userDataDir = await mkdtemp(join(tmpdir(), 'kokoro-read-aloud-playback-'));
+  const userDataDir = await mkdtemp(join(tmpdir(), 'read-sparrow-playback-'));
   const context = await chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium',
     headless: true,
@@ -118,7 +118,7 @@ function highlightKeys(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const registry = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS?.highlights;
     if (registry === undefined) return [];
-    return [...registry.keys()].filter((key) => key.startsWith('kokoro-')).sort();
+    return [...registry.keys()].filter((key) => key.startsWith('read-sparrow-')).sort();
   });
 }
 
@@ -132,9 +132,9 @@ test('toggle starts, pauses and resumes; Next 10× lands on the tenth block; dbl
     // The first injection started reading; the pipeline reached the player and highlights.
     await waitForState(page, 'playing');
     await expect
-      .poll(() => page.evaluate(() => document.querySelector('[data-kokoro-read-aloud-player]') !== null))
+      .poll(() => page.evaluate(() => document.querySelector('[data-read-sparrow-player]') !== null))
       .toBe(true);
-    await expect.poll(() => highlightKeys(page)).toEqual(['kokoro-sentence', 'kokoro-word']);
+    await expect.poll(() => highlightKeys(page)).toEqual(['read-sparrow-sentence', 'read-sparrow-word']);
 
     const tabId = await tabIdFor(harness, page);
     const started = await serviceWorkerToggle(harness, tabId);
@@ -220,7 +220,7 @@ test('toggle starts, pauses and resumes; Next 10× lands on the tenth block; dbl
     await page.evaluate(() => window.__readAloudTest?.stop());
     await expect
       .poll(() =>
-        page.evaluate(() => document.querySelector('[data-kokoro-read-aloud-player]') === null),
+        page.evaluate(() => document.querySelector('[data-read-sparrow-player]') === null),
       )
       .toBe(true);
     await expect.poll(() => highlightKeys(page)).toEqual([]);
@@ -230,7 +230,7 @@ test('toggle starts, pauses and resumes; Next 10× lands on the tenth block; dbl
     await serviceWorkerToggle(harness, tabId);
     await waitForState(page, 'playing');
     await expect
-      .poll(() => page.evaluate(() => document.querySelector('[data-kokoro-read-aloud-player]') !== null))
+      .poll(() => page.evaluate(() => document.querySelector('[data-read-sparrow-player]') !== null))
       .toBe(true);
 
     expect(pageErrors).toEqual([]);
@@ -257,7 +257,7 @@ test('starting in a second tab stops the first, whose player shows Stopped (PB-6
     await expect.poll(async () => (await snapshot(first))?.stopped).toBe(true);
     expect((await snapshot(first))?.statusText).toBe('Stopped');
     await expect
-      .poll(() => first.evaluate(() => document.querySelector('[data-kokoro-read-aloud-player]') !== null))
+      .poll(() => first.evaluate(() => document.querySelector('[data-read-sparrow-player]') !== null))
       .toBe(true);
     expect(await badge(harness, firstTab)).toBe('');
     expect(errors).toEqual([]);

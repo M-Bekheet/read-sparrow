@@ -1,4 +1,4 @@
-# PRD: Kokoro Read Aloud for Chrome
+# PRD: Read Sparrow (originally "Kokoro Read Aloud") for Chrome
 
 Nov 21, 2026 · @Mahmoud
 

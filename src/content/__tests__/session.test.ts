@@ -169,7 +169,7 @@ describe('Session start and toggle', () => {
     const page = loadFixture('news-article.html');
     const harness = createHarness(page);
 
-    expect(page.document.querySelectorAll('[data-kokoro-read-aloud-player]')).toHaveLength(1);
+    expect(page.document.querySelectorAll('[data-read-sparrow-player]')).toHaveLength(1);
     const start = harness.startCommand();
     expect(start.sentences.length).toBeGreaterThan(3);
     expect(start.startSentence).toBe(0);
@@ -303,8 +303,8 @@ describe('Session highlighting and auto-scroll', () => {
       estimated: false,
       audioTime: 0,
     });
-    expect(api.registry.get('kokoro-sentence')?.size).toBe(1);
-    expect(api.registry.get('kokoro-word')?.size).toBe(1);
+    expect(api.registry.get('read-sparrow-sentence')?.size).toBe(1);
+    expect(api.registry.get('read-sparrow-word')?.size).toBe(1);
     expect(harness.scrollTo).toHaveBeenCalledTimes(1);
 
     harness.transport.emit({
@@ -317,7 +317,7 @@ describe('Session highlighting and auto-scroll', () => {
       estimated: true,
       audioTime: 1,
     });
-    expect(api.registry.has('kokoro-word-estimated')).toBe(true);
+    expect(api.registry.has('read-sparrow-word-estimated')).toBe(true);
     expect(harness.scrollTo).toHaveBeenCalledTimes(1);
 
     harness.transport.emit({
@@ -479,7 +479,7 @@ describe('Session double-click seek', () => {
     if (seek?.type !== 'seek') return;
     expect(seek.sentenceId).toBe(sentence.id);
     expect(seek.charOffset).toBe(wordStart);
-    expect(api.registry.get('kokoro-word')?.size).toBe(1);
+    expect(api.registry.get('read-sparrow-word')?.size).toBe(1);
     expect(page.window.getSelection()?.isCollapsed).toBe(false);
 
     harness.transport.emit({
@@ -639,7 +639,7 @@ describe('Session player areas and settings', () => {
 
 describe('Session teardown', () => {
   function expectClean(harness: Harness, sheetsBefore: number): void {
-    expect(harness.page.document.querySelector('[data-kokoro-read-aloud-player]')).toBeNull();
+    expect(harness.page.document.querySelector('[data-read-sparrow-player]')).toBeNull();
     expect(api.registry.size).toBe(0);
     expect(harness.page.document.adoptedStyleSheets.length).toBe(sheetsBefore);
     expect(harness.transport.closed).toBe(true);

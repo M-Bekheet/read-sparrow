@@ -1,6 +1,6 @@
 # Performance
 
-How fast Kokoro Read Aloud speaks, measured with the real engine. The **real-time factor (RTF)** is
+How fast Read Sparrow speaks, measured with the real engine. The **real-time factor (RTF)** is
 synthesis time divided by audio duration: below 1.0 means speech is generated faster than it plays.
 
 ## Targets (from the PRD)

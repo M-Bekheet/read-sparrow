@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Kokoro Read Aloud",
+  "name": "Read Sparrow",
   "version": "1.0.0",
   "description": "Read web pages aloud with local neural voices in English and Spanish.",
   "minimum_chrome_version": "124",
@@ -10,7 +10,7 @@
   },
   "permissions": ["activeTab", "scripting", "offscreen", "storage", "unlimitedStorage"],
   "action": {
-    "default_title": "Kokoro Read Aloud",
+    "default_title": "Read Sparrow",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

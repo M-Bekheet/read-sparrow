@@ -290,7 +290,7 @@ async function summarize() {
 async function main() {
   const mode = FAKE_ENGINE ? 'FAKE engine' : TEST_HOOK ? 'Kokoro engine + test hook' : 'Kokoro engine';
   console.log(`WASM model: ${WASM_VARIANT}`);
-  console.log(`${WATCH ? 'Watching' : 'Building'} Kokoro Read Aloud (${mode})${WATCH ? '' : ` → ${DIST}`}`);
+  console.log(`${WATCH ? 'Watching' : 'Building'} Read Sparrow (${mode})${WATCH ? '' : ` → ${DIST}`}`);
 
   await checkManifest();
   await rm(DIST, { recursive: true, force: true });

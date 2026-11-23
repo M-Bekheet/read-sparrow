@@ -1,4 +1,4 @@
-# Kokoro Read Aloud — engineering contract
+# Read Sparrow — engineering contract
 
 Product spec: `docs/PRD.md` (read the sections relevant to your task). This file records the
 load-bearing technical decisions. Do not change them without being told to.

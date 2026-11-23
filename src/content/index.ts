@@ -18,7 +18,7 @@ import { getLocalSettings, getSyncSettings } from '../shared/settings';
 import { Session, type SessionSnapshot } from './session';
 import { createContentTransport } from './transport';
 
-const GLOBAL_KEY = '__kokoroReadAloud';
+const GLOBAL_KEY = '__readSparrow';
 
 interface InjectedApi {
   /** Called when the action/shortcut injects the script into an already-initialized tab. */
@@ -80,7 +80,7 @@ interface RecordedSynthesisStats {
 
 declare global {
   interface Window {
-    __kokoroReadAloud?: InjectedApi;
+    __readSparrow?: InjectedApi;
     /** Fake build only: e2e observability and command helpers. */
     __readAloudTest?: ReadAloudTestApi;
   }

@@ -1,9 +1,9 @@
 {
-  "name": "kokoro-read-aloud",
+  "name": "read-sparrow",
   "version": "1.0.0",
   "private": true,
   "license": "GPL-3.0-or-later",
-  "description": "Kokoro Read Aloud — local neural text-to-speech for Chrome (English and Spanish)",
+  "description": "Read Sparrow — private, local neural text-to-speech for web pages and PDFs (English and Spanish)",
   "type": "module",
   "engines": {
     "node": ">=20"

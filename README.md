@@ -1,8 +1,8 @@
 <p align="center"><img src="docs/logo.png" alt="" width="112" height="112" /></p>
 
-# Kokoro Read Aloud
+# Read Sparrow
 
-Listen to any article in a natural voice, read on your own computer. Kokoro Read Aloud is a free,
+Listen to any article in a natural voice, read on your own computer. Read Sparrow is a free,
 open-source Chrome extension that runs the [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)
 neural text-to-speech model locally, in English and Spanish. The text of the pages you listen to
 never leaves your device.

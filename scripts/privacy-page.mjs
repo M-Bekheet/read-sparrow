@@ -67,7 +67,7 @@ async function main() {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Privacy policy · Kokoro Read Aloud</title>
+<title>Privacy policy · Read Sparrow</title>
 <style>
   :root { color-scheme: light dark; --paper: #f5f7f5; --ink: #18201c; --soft: #4f5a54; --accent: #2f6f5e; }
   @media (prefers-color-scheme: dark) { :root { --paper: #121614; --ink: #e9eeeb; --soft: #a3aea8; --accent: #7fc9b2; } }

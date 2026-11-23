@@ -128,7 +128,7 @@ export class Player {
     });
 
     this.host = this.document.createElement('div');
-    this.host.setAttribute('data-kokoro-read-aloud-player', '');
+    this.host.setAttribute('data-read-sparrow-player', '');
     this.shadow = this.host.attachShadow({ mode: 'closed' });
 
     this.adoptStyles();

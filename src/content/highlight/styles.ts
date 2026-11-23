@@ -7,10 +7,10 @@
 
 import { cssColor, type HighlightPalette } from './color';
 
-export const SENTENCE_HIGHLIGHT = 'kokoro-sentence';
-export const WORD_HIGHLIGHT = 'kokoro-word';
+export const SENTENCE_HIGHLIGHT = 'read-sparrow-sentence';
+export const WORD_HIGHLIGHT = 'read-sparrow-word';
 /** Same `Highlight` object as `WORD_HIGHLIGHT`, registered under this name for estimated mode. */
-export const WORD_ESTIMATED_HIGHLIGHT = 'kokoro-word-estimated';
+export const WORD_ESTIMATED_HIGHLIGHT = 'read-sparrow-word-estimated';
 
 /**
  * Two visual levels (HL-1/HL-2): a soft sentence wash and a stronger word wash plus underline.

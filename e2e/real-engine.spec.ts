@@ -780,7 +780,7 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
   test('WebGPU + WASM, English + Spanish, offline reload with no page text on the wire', async () => {
     test.setTimeout(20 * 60_000);
 
-    await expect(readFile(join(DIST, 'manifest.json'), 'utf8')).resolves.toContain('Kokoro Read Aloud');
+    await expect(readFile(join(DIST, 'manifest.json'), 'utf8')).resolves.toContain('Read Sparrow');
     const contentBundle = await readFile(join(DIST, 'content.js'), 'utf8');
     if (!contentBundle.includes('__readAloudTest')) {
       throw new Error(

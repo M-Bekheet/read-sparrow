@@ -5,7 +5,7 @@ Character limits are checked by `node scripts/check-listing.mjs`.
 ## Title (max 45)
 
 <!-- title -->
-Kokoro Read Aloud: Private Text to Speech
+Read Sparrow: Private Text to Speech
 <!-- /title -->
 
 ## Short description (max 132)
@@ -24,7 +24,7 @@ English
 
 ## Full description
 
-Kokoro Read Aloud reads articles aloud in a natural voice, generated on your own computer. The text
+Read Sparrow reads articles aloud in a natural voice, generated on your own computer. The text
 of the pages you listen to never leaves your device.
 
 Click the toolbar icon (or press Alt+Shift+R) on an article. A small player appears, the extension

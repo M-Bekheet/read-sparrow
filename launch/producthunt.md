@@ -2,7 +2,7 @@
 
 ## Name
 
-Kokoro Read Aloud
+Read Sparrow
 
 ## Tagline (max 60)
 
@@ -20,7 +20,7 @@ Spanish, works offline. No account, no tracking, no server.
 
 ## Maker's first comment
 
-Hi Product Hunt! I built Kokoro Read Aloud because I listen to a lot of long articles, and the good
+Hi Product Hunt! I built Read Sparrow because I listen to a lot of long articles, and the good
 voices were all cloud services that send every page you read to a server.
 
 Kokoro-82M is an open text-to-speech model that is small enough to run in a browser. The extension

@@ -1,4 +1,4 @@
-# PLAN: Kokoro Read Aloud v1.0 release
+# PLAN: Read Sparrow v1.0 release
 
 Status: **implemented on `release/v1.0`** (approved with D1 GPL-3.0-or-later, D3 click-to-read, D4 3×
 on WebGPU only, D5 commits, D6 q8 vs fp32). Commit 10 (shared design tokens for the player) was cut

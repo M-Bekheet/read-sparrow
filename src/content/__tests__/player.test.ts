@@ -72,7 +72,7 @@ describe('Player', () => {
   }
 
   it('adds exactly one host element with a closed shadow root', () => {
-    const hosts = page.document.querySelectorAll('[data-kokoro-read-aloud-player]');
+    const hosts = page.document.querySelectorAll('[data-read-sparrow-player]');
     expect(hosts).toHaveLength(1);
     expect(hosts[0]?.parentElement).toBe(page.document.documentElement);
     expect(player.hostElement.shadowRoot).toBeNull();
@@ -387,7 +387,7 @@ describe('Player', () => {
 
   it('removes the host and all document listeners on destroy', () => {
     player.destroy();
-    expect(page.document.querySelector('[data-kokoro-read-aloud-player]')).toBeNull();
+    expect(page.document.querySelector('[data-read-sparrow-player]')).toBeNull();
     expect(actions).toEqual([]);
   });
 });

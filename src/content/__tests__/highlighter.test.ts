@@ -49,10 +49,10 @@ describe('Highlighter', () => {
     });
     highlighter.start();
 
-    expect(api.registry.has('kokoro-sentence')).toBe(true);
+    expect(api.registry.has('read-sparrow-sentence')).toBe(true);
     expect(api.registry.has(WORD_HIGHLIGHT)).toBe(true);
 
-    const sentenceHighlight = api.registry.get('kokoro-sentence');
+    const sentenceHighlight = api.registry.get('read-sparrow-sentence');
     const wordHighlight = api.registry.get(WORD_HIGHLIGHT);
     const result = highlighter.setPosition({
       sentenceId: sentence.id,
@@ -74,7 +74,7 @@ describe('Highlighter', () => {
       estimated: false,
     });
     // The same Highlight objects are reused on every word update.
-    expect(api.registry.get('kokoro-sentence')).toBe(sentenceHighlight);
+    expect(api.registry.get('read-sparrow-sentence')).toBe(sentenceHighlight);
     expect(api.registry.get(WORD_HIGHLIGHT)).toBe(wordHighlight);
     expect(wordHighlight?.size).toBe(1);
 
@@ -98,16 +98,16 @@ describe('Highlighter', () => {
     highlighter.start();
     const position = { sentenceId: sentence.id, charStart: 0, charEnd: 5, estimated: false };
     const result = highlighter.setPosition(position);
-    expect(api.registry.get('kokoro-sentence')?.size).toBe(1);
+    expect(api.registry.get('read-sparrow-sentence')?.size).toBe(1);
     expect(api.registry.get(WORD_HIGHLIGHT)?.size).toBe(0);
 
     highlighter.setStyle('off');
-    expect(api.registry.get('kokoro-sentence')?.size).toBe(0);
+    expect(api.registry.get('read-sparrow-sentence')?.size).toBe(0);
     const offResult = highlighter.setPosition(position);
     // Nothing painted, but the range still comes back for auto-scroll.
     expect(offResult.status).toBe('ok');
     expect(result.status).toBe('ok');
-    expect(api.registry.get('kokoro-sentence')?.size).toBe(0);
+    expect(api.registry.get('read-sparrow-sentence')?.size).toBe(0);
     expect(api.registry.get(WORD_HIGHLIGHT)?.size).toBe(0);
 
     highlighter.setStyle('word');
@@ -408,7 +408,7 @@ describe('Highlighter', () => {
     if (range === null) return;
     highlighter.showOptimistic(range);
 
-    expect(api.registry.get('kokoro-sentence')?.size).toBe(0);
+    expect(api.registry.get('read-sparrow-sentence')?.size).toBe(0);
     expect(api.registry.get(WORD_HIGHLIGHT)?.size).toBe(1);
     expect(api.registry.get(WORD_HIGHLIGHT)?.ranges[0]?.toString()).toBe(range.toString());
     highlighter.destroy();
@@ -449,7 +449,7 @@ describe('Highlighter', () => {
       estimated: false,
     });
     expect(highlighter.styles).toContain('rgba(139, 134, 255');
-    expect(highlighter.styles).toContain('::highlight(kokoro-word-estimated)');
+    expect(highlighter.styles).toContain('::highlight(read-sparrow-word-estimated)');
     highlighter.destroy();
     expect(document.adoptedStyleSheets.length).toBe(before);
   });
