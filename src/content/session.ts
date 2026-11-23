@@ -941,7 +941,8 @@ export class Session {
     this.beginSession(prepared.extraction, prepared.startSentence, prepared.startChar);
   }
 
-  private readWholePage(): void {
+  /** The player's "Read whole page" action (EX-5 fallback when no article was found). */
+  readWholePage(): void {
     const extraction = extract(this.document, { mode: 'wholePage' });
     if (extraction.sentences.length === 0) {
       this.showNoContent();

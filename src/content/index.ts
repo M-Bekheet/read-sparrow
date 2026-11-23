@@ -61,6 +61,8 @@ interface ReadAloudTestApi {
   consent(): void;
   /** Cancels a running model download (the player's Cancel button in the progress row). */
   cancelDownload(): void;
+  /** The player's "Read whole page" button on a page with no detected article. */
+  readWholePage(): void;
 }
 
 /** Test-only mirror of the offscreen document's debug stats (never contains page text). */
@@ -204,6 +206,7 @@ const installTestHook: () => void = __FAKE_ENGINE__ || __TEST_HOOK__
         stop: () => session?.stopReading(),
         consent: () => session?.consentToDownload(),
         cancelDownload: () => session?.cancelDownload(),
+        readWholePage: () => session?.readWholePage(),
       };
     }
   : () => {};

@@ -291,6 +291,23 @@ test('closing the tab during playback does not throw and the controller keeps wo
   }
 });
 
+test('a page with no article offers the whole page, and reading it plays (EX-5)', async () => {
+  const harness = await launch();
+  try {
+    const page = await prepareArticle(harness, 'no-article.html', 'no-article');
+    await expect.poll(async () => (await snapshot(page))?.noContent, { timeout: 20_000 }).toBe(true);
+    expect((await snapshot(page))?.sentences ?? []).toHaveLength(0);
+
+    await page.evaluate(() => window.__readAloudTest?.readWholePage());
+    await waitForState(page, 'playing');
+    const reading = await snapshot(page);
+    expect(reading?.noContent).toBe(false);
+    expect(reading?.sentences.map((sentence) => sentence.text)).toContain('Find a branch near you.');
+  } finally {
+    await shutdown(harness);
+  }
+});
+
 test('first-run consent: download, cancel mid-way, resume to playback (B2/B3)', async () => {
   const harness = await launch();
   try {
