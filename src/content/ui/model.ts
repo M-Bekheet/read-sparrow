@@ -32,6 +32,8 @@ export interface PlayerViewInput {
   speed: number;
   autoScrollPaused: boolean;
   theme: PlayerTheme;
+  /** One-time "rate it" line (after the third successful session). */
+  ratingPrompt?: boolean;
 }
 
 export interface PlayerView {
@@ -61,6 +63,7 @@ export interface PlayerView {
   langOverride: LangOverride;
   voiceByLang: Record<Lang, string>;
   theme: PlayerTheme;
+  ratingPrompt: boolean;
 }
 
 export function formatSpeed(speed: number): string {
@@ -177,6 +180,7 @@ export function buildPlayerView(input: PlayerViewInput): PlayerView {
     langOverride: input.langOverride,
     voiceByLang: input.voiceByLang,
     theme: input.theme,
+    ratingPrompt: input.ratingPrompt === true,
   };
 }
 

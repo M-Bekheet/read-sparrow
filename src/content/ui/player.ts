@@ -41,6 +41,9 @@ export type PlayerAction =
   | { type: 'consentSmaller' }
   | { type: 'decline' }
   | { type: 'cancelDownload' }
+  | { type: 'openSettings' }
+  | { type: 'rate' }
+  | { type: 'dismissRating' }
   | { type: 'retry' }
   | { type: 'readAgain' }
   | { type: 'readWholePage' }
@@ -83,6 +86,7 @@ export class Player {
   private readonly consentText: HTMLElement;
   private readonly consentArea: HTMLElement;
   private readonly consentSmaller: HTMLButtonElement;
+  private readonly ratingArea: HTMLElement;
   private readonly downloadArea: HTMLElement;
   private readonly progressFill: HTMLElement;
   private readonly progressTrack: HTMLElement;
@@ -155,6 +159,7 @@ export class Player {
     this.speedButton.setAttribute('aria-expanded', 'false');
     this.speedButton.classList.add('speed-chip');
 
+    const settings = this.toolbarButton('settings', 'Settings', createIcon(this.document, 'settings'));
     const close = this.toolbarButton('close', 'Stop reading', createIcon(this.document, 'close'));
 
     const firstDivider = this.element('span', 'divider');
@@ -170,6 +175,7 @@ export class Player {
       this.voiceButton,
       this.speedButton,
       secondDivider,
+      settings,
       close,
     );
 
@@ -243,6 +249,15 @@ export class Player {
     );
     this.noContentArea = noContentArea;
 
+    const ratingArea = this.element('div', 'area');
+    ratingArea.dataset['area'] = 'rating';
+    ratingArea.append(
+      this.text('span', 'Enjoying it? A rating on the Chrome Web Store helps others find it.'),
+      this.actionButton('rate', 'Rate it', 'primary'),
+      this.actionButton('dismissRating', 'No thanks'),
+    );
+    this.ratingArea = ratingArea;
+
     const backButton = this.element('button', 'back-chip');
     backButton.type = 'button';
     backButton.dataset['action'] = 'backToReading';
@@ -276,6 +291,7 @@ export class Player {
       this.finishedArea,
       this.stoppedArea,
       this.noContentArea,
+      this.ratingArea,
       this.backArea,
       this.voiceMenu,
       this.speedMenu,
@@ -291,6 +307,7 @@ export class Player {
       this.finishedArea,
       this.stoppedArea,
       this.noContentArea,
+      this.ratingArea,
       this.backArea,
       this.voiceMenu,
       this.speedMenu,
@@ -399,6 +416,7 @@ export class Player {
       this.progressTrack.setAttribute('aria-valuenow', String(percent));
     }
 
+    this.ratingArea.hidden = !view.ratingPrompt;
     this.noticeArea.hidden = view.notice === null;
     this.noticeText.textContent = view.notice ?? '';
 
@@ -667,6 +685,15 @@ export class Player {
         break;
       case 'cancelDownload':
         this.onAction({ type: 'cancelDownload' });
+        break;
+      case 'settings':
+        this.onAction({ type: 'openSettings' });
+        break;
+      case 'rate':
+        this.onAction({ type: 'rate' });
+        break;
+      case 'dismissRating':
+        this.onAction({ type: 'dismissRating' });
         break;
       case 'retry':
         this.onAction({ type: 'retry' });

@@ -3,7 +3,7 @@
  * Icons are built with `createElementNS` so no innerHTML is involved anywhere in the UI.
  */
 
-export type IconName = 'previous' | 'play' | 'pause' | 'next' | 'close' | 'download' | 'check';
+export type IconName = 'previous' | 'play' | 'pause' | 'next' | 'close' | 'download' | 'check' | 'settings';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -16,6 +16,8 @@ const PATHS: Readonly<Record<IconName, { d: string; fill: boolean }>> = {
   close: { d: 'M6.2 6.2l11.6 11.6M17.8 6.2L6.2 17.8', fill: false },
   download: { d: 'M12 4v10m0 0l-4-4m4 4l4-4M5 19h14', fill: false },
   check: { d: 'M5 12.5l4.2 4.2L19 7', fill: false },
+  // Two sliders: "settings" without a gear cliché.
+  settings: { d: 'M4 8h9m4 0h3M15 6v4M4 16h3m4 0h9M9 14v4', fill: false },
 };
 
 export function createIcon(document: Document, name: IconName): SVGSVGElement {

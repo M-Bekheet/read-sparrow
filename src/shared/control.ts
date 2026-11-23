@@ -11,6 +11,9 @@
 import type { ModelVariant } from './model-plan';
 import type { LocalSettings } from './settings';
 
+/** Content script → service worker: open the options page (the player's settings button). */
+export const OPEN_OPTIONS_CHANNEL = 'read-aloud:open-options';
+
 /** Service worker → content script: the toolbar icon / shortcut was pressed. */
 export const ACTION_CHANNEL = 'read-aloud:action';
 

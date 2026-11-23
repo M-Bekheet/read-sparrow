@@ -31,6 +31,8 @@ describe('settings defaults', () => {
       modelDownloaded: false,
       playerPosition: null,
       idleUnloadMin: 5,
+      successfulSessions: 0,
+      ratingPromptDone: false,
     });
   });
 
@@ -95,6 +97,8 @@ describe('settings defaults', () => {
       modelDownloaded: true,
       playerPosition: null,
       idleUnloadMin: 5,
+      successfulSessions: 0,
+      ratingPromptDone: false,
     });
     expect(normalizeLocalSettings({ backend: 'cpu', modelVariant: 'fp16' })).toMatchObject({
       backend: 'auto',

@@ -78,7 +78,7 @@ describe('Player', () => {
     expect(player.hostElement.shadowRoot).toBeNull();
   });
 
-  it('renders exactly the six toolbar controls with accessible names (UI-2)', () => {
+  it('renders exactly the seven toolbar controls with accessible names (UI-2)', () => {
     const buttons = toolbarButtons();
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
       'Previous paragraph',
@@ -86,6 +86,7 @@ describe('Player', () => {
       'Next paragraph',
       'Voice and language: English, Heart',
       'Speed: 1.0x',
+      'Settings',
       'Stop reading',
     ]);
     for (const button of buttons) {
@@ -114,10 +115,12 @@ describe('Player', () => {
     click(page, buttons[1] ?? null);
     click(page, buttons[2] ?? null);
     click(page, buttons[5] ?? null);
+    click(page, buttons[6] ?? null);
     expect(actions).toEqual([
       { type: 'previous' },
       { type: 'togglePlay' },
       { type: 'next' },
+      { type: 'openSettings' },
       { type: 'stop' },
     ]);
   });

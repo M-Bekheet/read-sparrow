@@ -63,6 +63,10 @@ export interface LocalSettings {
   modelDownloaded: boolean;
   playerPosition: PlayerPosition | null;
   idleUnloadMin: IdleUnloadMinutes;
+  /** Listening sessions that finished or lasted a minute (for the one-time rating prompt). */
+  successfulSessions: number;
+  /** The rating prompt was shown (it never shows again). */
+  ratingPromptDone: boolean;
 }
 
 export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
@@ -84,6 +88,8 @@ export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   modelDownloaded: false,
   playerPosition: null,
   idleUnloadMin: 5,
+  successfulSessions: 0,
+  ratingPromptDone: false,
 };
 
 export function clampSpeed(value: number): number {
@@ -159,6 +165,11 @@ export function normalizeLocalSettings(raw: unknown): LocalSettings {
         : DEFAULT_LOCAL_SETTINGS.modelDownloaded,
     playerPosition: isPlayerPosition(source.playerPosition) ? source.playerPosition : null,
     idleUnloadMin: isIdleUnload(source.idleUnloadMin) ? source.idleUnloadMin : DEFAULT_LOCAL_SETTINGS.idleUnloadMin,
+    successfulSessions:
+      typeof source.successfulSessions === 'number' && Number.isInteger(source.successfulSessions) && source.successfulSessions >= 0
+        ? source.successfulSessions
+        : 0,
+    ratingPromptDone: source.ratingPromptDone === true,
   };
 }
 

@@ -24,8 +24,11 @@ import type {
   StateMessage,
 } from '../shared/messages';
 import { createSessionId } from '../shared/ids';
+import { OPEN_OPTIONS_CHANNEL } from '../shared/control';
+import { isSuccessfulSession, shouldShowRatingPrompt, storeUrl } from '../shared/feedback';
 import {
   clampSpeed,
+  getLocalSettings,
   onSyncSettingsChanged,
   setLocalSettings,
   setSyncSettings,
@@ -194,6 +197,11 @@ export class Session {
   private consentAnswered = false;
   private download: { loaded: number; total: number; bytesPerSecond?: number } | null = null;
   private downloadSizeBytes: number | undefined;
+  /** Rating prompt bookkeeping: time heard in this session and whether it already counted. */
+  private playingSince: number | null = null;
+  private listenedMs = 0;
+  private sessionCounted = false;
+  private ratingPrompt = false;
   private downloadAlternative: { variant: 'q8'; bytes: number } | undefined;
   private error: PlaybackError | null = null;
   private notice: string | null = null;
@@ -404,6 +412,7 @@ export class Session {
 
   private handleState(message: StateMessage): void {
     this.state = message.state;
+    this.trackListening(message.state === 'playing', message.state === 'finished');
     if (message.state !== 'idle') this.hadState = true;
     // A later playback state supersedes the finished/stopped overlay (e.g. Read again).
     if (message.state !== 'finished') this.finished = false;
@@ -457,7 +466,40 @@ export class Session {
     this.render();
   }
 
+  /**
+   * Counts this session toward the rating prompt once it finished or played for a minute (wall
+   * time in the playing state). Runs on state changes and position ticks.
+   */
+  private trackListening(playing: boolean, finished: boolean): void {
+    const now = Date.now();
+    if (this.playingSince !== null) {
+      this.listenedMs += now - this.playingSince;
+      this.playingSince = null;
+    }
+    if (playing) this.playingSince = now;
+    if (this.sessionCounted) return;
+    if (!isSuccessfulSession({ finished, listenedSeconds: this.listenedMs / 1000 })) return;
+    this.sessionCounted = true;
+    void this.countSuccessfulSession();
+  }
+
+  private async countSuccessfulSession(): Promise<void> {
+    try {
+      const local = await getLocalSettings();
+      const next = { successfulSessions: local.successfulSessions + 1, ratingPromptDone: local.ratingPromptDone };
+      if (shouldShowRatingPrompt(next)) {
+        next.ratingPromptDone = true;
+        this.ratingPrompt = true;
+      }
+      await this.saveLocal(next);
+      if (this.ratingPrompt) this.render();
+    } catch {
+      // Storage being unavailable must never affect reading.
+    }
+  }
+
   private handlePosition(message: PositionMessage): void {
+    if (this.state === 'playing') this.trackListening(true, false);
     if (this.finished || this.stopped) return;
     const sentence = this.sentenceById(message.sentenceId);
     if (sentence === undefined) return;
@@ -589,6 +631,19 @@ export class Session {
       case 'cancelDownload':
         this.download = null;
         this.send({ type: 'cancelDownload' });
+        this.render();
+        break;
+      case 'openSettings':
+        // Content scripts cannot open the options page themselves; the service worker can.
+        void chrome.runtime.sendMessage({ channel: OPEN_OPTIONS_CHANNEL }).catch(() => {});
+        break;
+      case 'rate':
+        this.ratingPrompt = false;
+        this.window.open(storeUrl(chrome.runtime.id), '_blank', 'noopener');
+        this.render();
+        break;
+      case 'dismissRating':
+        this.ratingPrompt = false;
         this.render();
         break;
       case 'setSpeed':
@@ -992,6 +1047,7 @@ export class Session {
       speed: this.settings.sync.speed,
       autoScrollPaused: this.autoScrollPaused,
       theme: this.theme,
+      ratingPrompt: this.ratingPrompt,
     });
     player.render(view);
     this.playerBottom = player.height();
