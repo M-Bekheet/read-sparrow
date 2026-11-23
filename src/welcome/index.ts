@@ -1,0 +1,89 @@
+/**
+ * Onboarding (3 steps), opened once after install: what it does and the privacy promise; the system
+ * check plus the one-click model download; how to use it. Nothing downloads before the click.
+ */
+
+import { PRODUCT_NAME } from '../shared/brand';
+import { mountModelsPanel } from '../ui/models-panel';
+import { mountSystemPanel } from '../ui/system-panel';
+
+function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
+  return document.getElementById(id) as T | null;
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function announce(text: string, kind: 'info' | 'error' = 'info'): void {
+  const status = byId('status');
+  if (status === null) return;
+  status.textContent = text;
+  status.dataset['kind'] = kind;
+  status.dataset['visible'] = 'true';
+  if (toastTimer !== null) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    status.dataset['visible'] = 'false';
+  }, kind === 'error' ? 8_000 : 4_000);
+}
+
+function show(step: number): void {
+  for (const section of document.querySelectorAll<HTMLElement>('[data-step]')) {
+    section.hidden = section.dataset['step'] !== String(step);
+  }
+  for (const tab of document.querySelectorAll<HTMLElement>('[data-step-tab]')) {
+    if (tab.dataset['stepTab'] === String(step)) tab.setAttribute('aria-current', 'step');
+    else tab.removeAttribute('aria-current');
+  }
+  const heading = document.querySelector<HTMLElement>(`[data-step="${step}"] h2`);
+  heading?.setAttribute('tabindex', '-1');
+  heading?.focus();
+}
+
+function main(): void {
+  for (const node of document.querySelectorAll('[data-role="product-name"]')) node.textContent = PRODUCT_NAME;
+  document.title = `Welcome to ${PRODUCT_NAME}`;
+
+  for (const button of document.querySelectorAll<HTMLElement>('[data-go]')) {
+    button.addEventListener('click', () => show(Number(button.dataset['go'])));
+  }
+
+  const systemRoot = byId('system-panel');
+  const modelsRoot = byId('models-panel');
+  const system = systemRoot === null ? null : mountSystemPanel(systemRoot, { announce });
+  const next = byId<HTMLButtonElement>('step2-next');
+  const skipHint = byId('skip-hint');
+  const models =
+    modelsRoot === null
+      ? null
+      : mountModelsPanel(modelsRoot, {
+          compact: true,
+          announce,
+          recommended: async () => (await system?.refresh())?.plan.device ?? null,
+          onChange: (installed) => {
+            if (next !== null) next.textContent = installed ? 'Next' : 'Skip for now';
+            if (skipHint !== null) skipHint.hidden = installed;
+          },
+        });
+  void models?.refresh();
+
+  void chrome.commands
+    .getAll()
+    .then((commands) => {
+      const shortcut = commands.find((command) => command.name === 'toggle-reading')?.shortcut;
+      const target = byId('shortcut');
+      if (target !== null && shortcut) target.textContent = shortcut;
+    })
+    .catch(() => {});
+
+  byId('open-settings')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    void chrome.runtime.openOptionsPage();
+  });
+  byId('done')?.addEventListener('click', () => {
+    void chrome.tabs.getCurrent().then((tab) => {
+      if (tab?.id !== undefined) void chrome.tabs.remove(tab.id);
+      else window.close();
+    });
+  });
+}
+
+main();

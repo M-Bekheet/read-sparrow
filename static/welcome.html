@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Welcome to Kokoro Read Aloud</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="welcome">
+    <main class="onboarding" aria-labelledby="welcome-title">
+      <header class="onboarding-head">
+        <img class="mark" src="icons/icon-48.png" alt="" width="40" height="40" />
+        <h1 id="welcome-title"><span data-role="product-name">Kokoro Read Aloud</span> is installed</h1>
+      </header>
+
+      <ol class="steps" aria-label="Setup steps">
+        <li data-step-tab="1" aria-current="step">Listen</li>
+        <li data-step-tab="2">Download the voice</li>
+        <li data-step-tab="3">Start reading</li>
+      </ol>
+
+      <section class="step" data-step="1" aria-labelledby="step1-title">
+        <h2 id="step1-title">Listen to any article, in English or Spanish</h2>
+        <p class="lede">
+          Click the toolbar icon on a page and it reads the article aloud, highlighting each sentence
+          as it goes. The voice is Kokoro-82M, a neural text-to-speech model that runs on this
+          computer.
+        </p>
+        <ul class="promises">
+          <li>Page text never leaves this computer.</li>
+          <li>No account, no analytics, no tracking.</li>
+          <li>Free and open source.</li>
+        </ul>
+        <div class="row-actions"><button type="button" class="button primary" data-go="2">Next: set up the voice</button></div>
+      </section>
+
+      <section class="step" data-step="2" aria-labelledby="step2-title" hidden>
+        <h2 id="step2-title">Download the voice once</h2>
+        <p class="lede">
+          The voice model is downloaded once from Hugging Face and stays on this computer, so later
+          it works offline. Nothing downloads until you click Download.
+        </p>
+        <h3 class="subhead">This computer</h3>
+        <div id="system-panel"></div>
+        <div id="models-panel"></div>
+        <div class="row-actions">
+          <button type="button" class="button quiet" data-go="1">Back</button>
+          <button type="button" class="button" data-go="3" id="step2-next">Next</button>
+        </div>
+        <p class="hint" id="skip-hint">You can also skip this: the player asks before downloading the first time you read.</p>
+      </section>
+
+      <section class="step" data-step="3" aria-labelledby="step3-title" hidden>
+        <h2 id="step3-title">Start reading</h2>
+        <dl class="facts how-to">
+          <div><dt>Pin it</dt><dd>Open the puzzle-piece menu in the toolbar and pin the extension so its icon stays visible.</dd></div>
+          <div><dt>Read a page</dt><dd>Click the icon, or press <kbd id="shortcut">Alt+Shift+R</kbd>. Click again to pause.</dd></div>
+          <div><dt>Start somewhere else</dt><dd>Select text before clicking to start there, or double-click any word while reading to jump to it.</dd></div>
+          <div><dt>Move around</dt><dd>The player has previous and next paragraph buttons, speed and voice. With it focused, ← and → also work.</dd></div>
+        </dl>
+        <div class="row-actions">
+          <button type="button" class="button quiet" data-go="2">Back</button>
+          <button type="button" class="button primary" id="done">Done</button>
+          <a href="options.html" class="settings-link" id="open-settings">Open settings</a>
+        </div>
+      </section>
+
+      <p id="status" class="toast" role="status" aria-live="polite"></p>
+    </main>
+    <script type="module" src="welcome.js"></script>
+  </body>
+</html>

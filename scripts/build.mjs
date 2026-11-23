@@ -147,6 +147,11 @@ const BUILDS = [
     outfile: 'popup.js',
     format: 'esm',
   },
+  {
+    entry: 'src/welcome/index.ts',
+    outfile: 'welcome.js',
+    format: 'esm',
+  },
 ];
 
 const EXPECTED_PERMISSIONS = ['activeTab', 'scripting', 'offscreen', 'storage', 'unlimitedStorage'];
@@ -192,7 +197,7 @@ async function checkManifest() {
       throw new Error(`Missing icon ${icon} — run npm run icons`);
     }
   }
-  for (const page of ['offscreen.html', 'popup.html', 'options.html']) {
+  for (const page of ['offscreen.html', 'popup.html', 'options.html', 'welcome.html']) {
     if (!existsSync(join(STATIC, page))) throw new Error(`Missing static page ${page}`);
   }
 }

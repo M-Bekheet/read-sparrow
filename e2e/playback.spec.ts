@@ -321,6 +321,31 @@ test('first-run consent: download, cancel mid-way, resume to playback (B2/B3)', 
   }
 });
 
+test('onboarding opens on install; the model downloads only after the click', async () => {
+  const harness = await launch();
+  try {
+    await expect
+      .poll(() => harness.context.pages().some((candidate) => candidate.url().includes('welcome.html')), { timeout: 10_000 })
+      .toBe(true);
+    const page = harness.context.pages().find((candidate) => candidate.url().includes('welcome.html'));
+    if (page === undefined) throw new Error('welcome tab missing');
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.locator('[data-step="1"] [data-go="2"]').click();
+    // Make the automatic choice resolve to the smaller model, which the fake build lists as installed;
+    // then pick best quality, which is not installed, and download it.
+    await page.locator('input[name="model-variant"][value="fp32"]').check();
+    await expect(page.locator('#step2-next')).toHaveText('Skip for now', { timeout: 10_000 });
+    await page.locator('[data-role="download-primary"]').click();
+    await expect(page.locator('#step2-next')).toHaveText('Next', { timeout: 20_000 });
+    await page.locator('#step2-next').click();
+    await expect(page.locator('#step3-title')).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await shutdown(harness);
+  }
+});
+
 test('options models panel: download with progress, delete, system check benchmark', async () => {
   const harness = await launch();
   try {

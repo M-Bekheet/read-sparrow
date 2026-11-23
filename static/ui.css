@@ -658,3 +658,99 @@ body.popup {
   gap: var(--space-4);
   font-size: var(--text-xs);
 }
+
+/* --- onboarding ----------------------------------------------------------------------------- */
+
+body.welcome {
+  padding: 0 var(--space-4) var(--space-7);
+}
+
+.onboarding {
+  max-width: 640px;
+  margin: 0 auto;
+  padding-top: var(--space-7);
+}
+
+.onboarding-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.onboarding-head h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+/* A real sequence, so numbered. */
+.steps {
+  list-style: none;
+  counter-reset: step;
+  display: flex;
+  gap: var(--space-5);
+  margin: var(--space-5) 0 var(--space-6);
+  padding: 0 0 var(--space-3);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
+  flex-wrap: wrap;
+}
+
+.steps li {
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step) '. ';
+  font-variant-numeric: tabular-nums;
+}
+
+.steps li[aria-current='step'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.step h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-xl);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  outline: none;
+}
+
+.lede {
+  margin: 0 0 var(--space-5);
+  font-size: var(--text-md);
+  color: var(--ink-soft);
+  max-width: 60ch;
+}
+
+.subhead {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-md);
+}
+
+.promises {
+  margin: 0 0 var(--space-6);
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+}
+
+.how-to {
+  margin-bottom: var(--space-6);
+}
+
+kbd {
+  font: inherit;
+  font-size: var(--text-xs);
+  padding: 1px var(--space-2);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.settings-link {
+  margin-left: var(--space-3);
+}

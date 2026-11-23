@@ -22,6 +22,7 @@ import { isContentCommand } from '../shared/messages';
 import {
   ACTION_CHANNEL,
   CONTROL_CHANNEL,
+  OPEN_OPTIONS_CHANNEL,
   SETTINGS_CHANNEL,
   isActionResponse,
   isControlRequest,
@@ -156,6 +157,12 @@ async function activateTab(tab: chrome.tabs.Tab): Promise<void> {
     await openRestrictedPopup(tab);
   }
 }
+
+// Onboarding: once, right after installation (not on updates or browser restarts).
+chrome.runtime.onInstalled.addListener((details) => {
+  if (details.reason !== 'install') return;
+  void chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(() => {});
+});
 
 chrome.action.onClicked.addListener((tab) => {
   void activateTab(tab).catch(() => {
@@ -317,6 +324,10 @@ async function handleControl(request: ControlRequest): Promise<ControlResponse> 
 
 chrome.runtime.onMessage.addListener(
   (raw: unknown, _sender: chrome.runtime.MessageSender, sendResponse: (response: unknown) => void) => {
+    if (typeof raw === 'object' && raw !== null && (raw as { channel?: unknown }).channel === OPEN_OPTIONS_CHANNEL) {
+      void chrome.runtime.openOptionsPage().catch(() => {});
+      return false;
+    }
     if (isContentEventEnvelope(raw)) {
       void relayEvent(raw.event);
       return false;
