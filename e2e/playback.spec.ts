@@ -313,7 +313,7 @@ test('first-run consent: download, cancel mid-way, resume to playback (B2/B3)', 
   try {
     // Simulate a fresh install: clear the (fake) model through the options control path.
     const options = await harness.context.newPage();
-    await options.goto(`chrome-extension://${harness.extensionId}/options.html`);
+    await options.goto(`chrome-extension://${harness.extensionId}/options.html#about`);
     await options.locator('#clear-model').click();
     await options.locator('#clear-model').click(); // two-step confirmation
     await expect(options.locator('#status')).toContainText('cleared', { timeout: 20_000 });
@@ -369,7 +369,7 @@ test('options models panel: download with progress, delete, system check benchma
     const page = await harness.context.newPage();
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
-    await page.goto(`chrome-extension://${harness.extensionId}/options.html`);
+    await page.goto(`chrome-extension://${harness.extensionId}/options.html#models`);
     const fp32Row = page.locator('.variant-row').nth(1);
     await expect(fp32Row).toContainText('Not downloaded', { timeout: 20_000 });
 
@@ -381,6 +381,8 @@ test('options models panel: download with progress, delete, system check benchma
     await page.locator('[data-variant-action="delete-fp32"]').click();
     await expect(fp32Row).toContainText('Not downloaded', { timeout: 20_000 });
 
+    await page.locator('[data-page-link="system"]').click();
+    await expect(page.locator('#system-heading')).toBeFocused();
     await page.locator('[data-role="benchmark"]').click();
     await expect(page.locator('.benchmark-figure')).toContainText('Generates 1 minute of speech', { timeout: 30_000 });
     expect(pageErrors).toEqual([]);
@@ -395,9 +397,14 @@ test('options page shows download status, persists preferences, resets and clear
     const page = await harness.context.newPage();
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
-    await page.goto(`chrome-extension://${harness.extensionId}/options.html`);
+    await page.goto(`chrome-extension://${harness.extensionId}/options.html#models`);
 
     await expect(page.locator('.variant-row').first()).toContainText('Installed', { timeout: 20_000 });
+    // Only the selected page is shown; the sidebar link marks it.
+    await expect(page.locator('#page-reading')).toBeHidden();
+    await expect(page.locator('[data-page-link="models"]')).toHaveAttribute('aria-current', 'page');
+
+    await page.locator('[data-page-link="reading"]').click();
     await expect(page.locator('#voices')).toContainText('Heart');
     await expect(page.locator('#autoscroll')).toBeChecked();
 
@@ -406,18 +413,30 @@ test('options page shows download status, persists preferences, resets and clear
       .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.sync.get('autoScroll')).autoScroll))
       .toBe(false);
 
+    // Highlight color: a preset saves to sync storage.
+    await page.locator('input[name="highlight-color"][value="#eab308"]').check();
+    await expect
+      .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.sync.get('highlightColor')).highlightColor))
+      .toBe('#eab308');
+
+    await page.locator('[data-page-link="about"]').click();
     await page.locator('#reset').click();
     await expect(page.locator('#status')).toContainText('Preferences reset');
+    await page.locator('[data-page-link="reading"]').click();
     await expect(page.locator('#autoscroll')).toBeChecked();
+    await expect(page.locator('input[name="highlight-color"][value="#4338ca"]')).toBeChecked();
 
+    await page.locator('[data-page-link="system"]').click();
     await page.locator('input[name="backend"][value="wasm"]').check();
     await expect
       .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.local.get('backend')).backend))
       .toBe('wasm');
 
+    await page.locator('[data-page-link="about"]').click();
     await page.locator('#clear-model').click();
     await page.locator('#clear-model').click(); // two-step confirmation
     await expect(page.locator('#status')).toContainText('cleared', { timeout: 20_000 });
+    await page.locator('[data-page-link="models"]').click();
     await expect(page.locator('.variant-row').first()).toContainText('Not downloaded', { timeout: 20_000 });
     await expect
       .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.local.get('modelDownloaded')).modelDownloaded))

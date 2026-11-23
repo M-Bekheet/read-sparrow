@@ -19,8 +19,10 @@ First public release.
 - Model download manager: explicit consent before any download, choice of the 92 MB or 326 MB
   model, progress with rate and time left, cancel and resume, delete per model, low-space and
   offline messages.
-- Settings page: reading options (highlight style, auto-scroll, idle unload), voice models, a system
-  check with WebGPU details and a 5-second speed test, shortcuts, feedback links, about.
+- Settings, one page per sidebar link: reading options (highlight style and color, auto-scroll,
+  idle unload), voice models, a system check with WebGPU details and a 5-second speed test,
+  shortcuts, help and feedback, about.
+- Read Sparrow logo for the toolbar icon and the extension pages.
 - First-run onboarding page.
 - Feedback: a prefilled GitHub issue link (version, browser and backend only) and a contact link; a
   one-time rating prompt after three successful listening sessions.

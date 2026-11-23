@@ -33,7 +33,8 @@ finds the main text, and it starts reading while it highlights the current sente
 WHAT YOU GET
 • 31 natural Kokoro voices in English (US and UK) and Spanish
 • Sentence and word highlighting that scrolls with the reading
-• Double-click any sentence to jump to it, or select text to read only that
+• Highlight colors to choose from, kept readable on light and dark pages
+• Double-click any word to jump to it, or select text to read only that
 • Play/pause, previous/next paragraph, voice and speed (up to 3×) from the player or the keyboard
 • Works offline after a one-time model download
 • Light and dark themes; respects reduced motion; keyboard and screen-reader friendly

@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="" width="112" height="112" /></p>
+
 # Kokoro Read Aloud
 
 Listen to any article in a natural voice, read on your own computer. Kokoro Read Aloud is a free,
@@ -11,8 +13,8 @@ never leaves your device.
 
 - **Natural voices, offline.** 31 Kokoro voices (28 English, 3 Spanish). After the one-time model
   download, reading works without a network connection.
-- **Follows along.** Highlights the current sentence and word, scrolls with the reading, and pauses
-  auto-scroll when you scroll yourself. Double-click any sentence to jump there.
+- **Follows along.** Highlights the current sentence and word in the color you pick, scrolls with
+  the reading, and pauses auto-scroll when you scroll yourself. Double-click any word to jump there.
 - **Reads the article, not the menus.** Finds the main content of the page; select text first to
   read only that.
 - **A small floating player.** Play/pause, previous/next paragraph, voice, speed (up to 3×), and
@@ -102,7 +104,7 @@ src/
   ui/             shared extension-page components
   shared/         message contracts, settings, model plan, brand and links
 static/           manifest, HTML, CSS, icons (copied to dist/)
-scripts/          build, package, licenses, privacy page, icons
+scripts/          build, package, licenses, privacy page, icons (from assets/brand/)
 ```
 
 - The **content script** extracts text with Readability on a clone of the page, maps sentences back

@@ -86,11 +86,19 @@ voices, default voice, hidden voices). Only `en` and `es`. Curated list and defa
 ## Storage
 
 - `chrome.storage.sync`: `{ voiceByLang: {en, es}, speed (0.5–3; WASM capped at 2 via
-  effectiveSpeed), langOverride: 'auto'|'en'|'es', autoScroll, highlight: 'word'|'sentence'|'off' }`.
+  effectiveSpeed), langOverride: 'auto'|'en'|'es', autoScroll, highlight: 'word'|'sentence'|'off',
+  highlightColor: '#rrggbb' }`. The highlighter derives fills and a >= 3:1 underline from the color
+  per page background (`chooseHighlightPalette`).
 - `chrome.storage.local`: `{ backend: 'auto'|'webgpu'|'wasm', modelVariant: 'auto'|'q8'|'fp32',
   gpuFailed, lastDevice, modelDownloaded, playerPosition, idleUnloadMin: 1|5|15|30|0 }`
   (normalized in `src/shared/settings.ts`).
 - Model binaries: Cache API (Transformers.js cache + voices cache).
+
+## Brand assets
+
+- The logo source is `assets/brand/read-sparrow.jpeg`. `npm run icons` (sharp) cuts it out with
+  transparent corners into `static/icons/icon-{16,32,48,128}.png`, `static/icons/logo-256.png` and
+  `docs/logo.png`. Don't hand-edit the PNGs.
 
 ## Licensing and compliance
 

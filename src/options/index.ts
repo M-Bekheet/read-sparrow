@@ -1,6 +1,8 @@
 /**
  * Options page: reading preferences (applied live through chrome.storage.onChanged), the voice
- * model manager, the system check, shortcuts, feedback links and about/privacy.
+ * model manager, the system check, shortcuts, feedback links and about/privacy. Each is its own
+ * page in the sidebar; the URL hash (`options.html#models`) picks the page, so links from the
+ * popup and the player can open a specific one.
  *
  * Model and system requests go through the control channel to the service worker, which relays
  * them to the offscreen document that owns the engine worker. Preferences are written straight
@@ -28,6 +30,18 @@ import {
   type IdleUnloadMinutes,
 } from '../shared/settings';
 import { backendLabel } from '../shared/system-check';
+import {
+  HIGHLIGHT_COLOR_PRESETS,
+  highlightColorLabel,
+  normalizeHighlightColor,
+} from '../shared/highlight-colors';
+import {
+  LIGHT_BACKGROUND,
+  chooseHighlightPalette,
+  cssColor,
+  parseCssColor,
+  schemeForBackground,
+} from '../content/highlight/color';
 import { requestControl } from '../ui/control-client';
 import { el, openTab } from '../ui/dom';
 import { mountModelsPanel } from '../ui/models-panel';
@@ -49,6 +63,36 @@ function announce(text: string, kind: 'info' | 'error' = 'info'): void {
   toastTimer = setTimeout(() => {
     status.dataset['visible'] = 'false';
   }, kind === 'error' ? 8_000 : 4_000);
+}
+
+// --- pages ---------------------------------------------------------------------------------------
+
+const PAGES = ['reading', 'models', 'system', 'shortcuts', 'feedback', 'about'] as const;
+type Page = (typeof PAGES)[number];
+
+function pageFromHash(hash: string): Page {
+  const id = hash.replace(/^#/, '');
+  return (PAGES as readonly string[]).includes(id) ? (id as Page) : 'reading';
+}
+
+/** Shows one page; `focus` moves keyboard focus to its heading (after a nav click). */
+function showPage(page: Page, focus: boolean): void {
+  for (const section of document.querySelectorAll<HTMLElement>('[data-page]')) {
+    section.hidden = section.dataset['page'] !== page;
+  }
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-page-link]')) {
+    if (link.dataset['pageLink'] === page) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  const heading = byId(`${page}-heading`);
+  document.title = `${heading?.textContent ?? 'Settings'} · ${PRODUCT_NAME}`;
+  if (focus) heading?.focus();
+  window.scrollTo(0, 0);
+}
+
+function wirePages(): void {
+  showPage(pageFromHash(location.hash), false);
+  window.addEventListener('hashchange', () => showPage(pageFromHash(location.hash), true));
 }
 
 // --- reading ---------------------------------------------------------------------------------
@@ -85,10 +129,79 @@ async function renderReading(): Promise<void> {
   for (const input of document.querySelectorAll<HTMLInputElement>('input[name="highlight"]')) {
     input.checked = input.value === sync.highlight;
   }
+  renderHighlightColor(sync.highlightColor, sync.highlight);
   const autoscroll = byId<HTMLInputElement>('autoscroll');
   if (autoscroll !== null) autoscroll.checked = sync.autoScroll;
   const idle = byId<HTMLSelectElement>('idle');
   if (idle !== null) idle.value = String(local.idleUnloadMin);
+}
+
+// --- highlight color ---------------------------------------------------------------------------
+
+function buildSwatches(): void {
+  const row = byId('swatch-row');
+  const custom = row?.querySelector('.swatch.custom') ?? null;
+  if (row === null) return;
+  for (const preset of HIGHLIGHT_COLOR_PRESETS) {
+    const input = el('input', { type: 'radio', name: 'highlight-color', value: preset.hex });
+    input.setAttribute('aria-label', preset.label);
+    const label = el('label', { class: 'swatch', title: preset.label });
+    label.style.setProperty('--swatch', preset.hex);
+    label.append(input);
+    row.insertBefore(label, custom);
+  }
+}
+
+/** Paints the preview with the same palette the highlighter derives for this background. */
+function renderPreview(hex: string, style: string): void {
+  const preview = byId('highlight-preview');
+  if (preview === null) return;
+  preview.dataset['style'] = style;
+  const background =
+    parseCssColor(getComputedStyle(preview).backgroundColor) ?? { ...LIGHT_BACKGROUND, a: 1 };
+  const palette = chooseHighlightPalette(background, schemeForBackground(background), parseCssColor(hex));
+  preview.style.setProperty('--hl-sentence', cssColor(palette.sentenceFill));
+  preview.style.setProperty('--hl-word', cssColor(palette.wordFill));
+  preview.style.setProperty('--hl-ink', cssColor(palette.ink));
+}
+
+function renderHighlightColor(color: string, style: string): void {
+  const hex = normalizeHighlightColor(color);
+  let preset = false;
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="highlight-color"]')) {
+    input.checked = input.value === hex;
+    preset ||= input.checked;
+  }
+  const customInput = byId<HTMLInputElement>('highlight-custom');
+  if (customInput !== null && !preset) customInput.value = hex;
+  const customSwatch = customInput?.closest<HTMLElement>('.swatch.custom');
+  if (customSwatch) customSwatch.dataset['selected'] = String(!preset);
+  renderPreview(hex, style);
+}
+
+function currentHighlightStyle(): string {
+  return document.querySelector<HTMLInputElement>('input[name="highlight"]:checked')?.value ?? 'word';
+}
+
+function wireHighlightColor(): void {
+  buildSwatches();
+  const save = (hex: string): void => {
+    const color = normalizeHighlightColor(hex);
+    renderHighlightColor(color, currentHighlightStyle());
+    void setSyncSettings({ highlightColor: color }).then(() =>
+      announce(`Highlight color: ${highlightColorLabel(color).toLowerCase()}.`),
+    );
+  };
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="highlight-color"]')) {
+    input.addEventListener('change', () => {
+      if (input.checked) save(input.value);
+    });
+  }
+  const custom = byId<HTMLInputElement>('highlight-custom');
+  // Live preview while dragging in the picker; save once the user settles on a color.
+  custom?.addEventListener('input', () => renderPreview(custom.value, currentHighlightStyle()));
+  custom?.addEventListener('change', () => save(custom.value));
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => void renderReading());
 }
 
 function renderSpeedValue(value: number): void {
@@ -122,6 +235,7 @@ function wireReading(): void {
   for (const input of document.querySelectorAll<HTMLInputElement>('input[name="highlight"]')) {
     input.addEventListener('change', () => {
       if (input.checked && isHighlightStyle(input.value)) {
+        byId('highlight-preview')?.setAttribute('data-style', input.value);
         void setSyncSettings({ highlight: input.value }).then(() => announce('Highlight saved.'));
       }
     });
@@ -239,6 +353,8 @@ function wireData(refreshModels: () => Promise<void>): void {
 }
 
 function main(): void {
+  wirePages();
+  wireHighlightColor();
   wireReading();
   wireFeedback();
   void renderReading();
