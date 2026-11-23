@@ -22,6 +22,7 @@ describe('settings defaults', () => {
       langOverride: 'auto',
       autoScroll: true,
       highlight: 'word',
+      highlightColor: '#4338ca',
     });
     expect(DEFAULT_LOCAL_SETTINGS).toEqual({
       backend: 'auto',
@@ -50,6 +51,7 @@ describe('settings defaults', () => {
       langOverride: 'fr',
       autoScroll: 'yes',
       highlight: 'blink',
+      highlightColor: 'red',
     });
     expect(normalized).toEqual({
       voiceByLang: { en: 'af_heart', es: 'ef_dora' },
@@ -57,7 +59,9 @@ describe('settings defaults', () => {
       langOverride: 'auto',
       autoScroll: true,
       highlight: 'word',
+      highlightColor: '#4338ca',
     });
+    expect(normalizeSyncSettings({ highlightColor: '#EAB308' }).highlightColor).toBe('#eab308');
 
     expect(normalizeSyncSettings({ voiceByLang: { en: 'bf_emma', es: 'em_santa' } }).voiceByLang).toEqual({
       en: 'bf_emma',

@@ -210,6 +210,11 @@ export interface HighlightPalette {
 
 /** Base accent per scheme (violet/indigo; deliberately unlike default link colors). */
 const LIGHT_ACCENT: Rgb = { r: 67, g: 56, b: 202 };
+const WHITE: Rgb = { r: 255, g: 255, b: 255 };
+
+function sameRgb(a: Rgb, b: Rgb): boolean {
+  return a.r === b.r && a.g === b.g && a.b === b.b;
+}
 const DARK_ACCENT: Rgb = { r: 196, g: 181, b: 253 };
 const LIGHT_FILL: Rgb = { r: 99, g: 102, b: 241 };
 const DARK_FILL: Rgb = { r: 139, g: 134, b: 255 };
@@ -218,16 +223,26 @@ const DARK_FILL: Rgb = { r: 139, g: 134, b: 255 };
  * Builds a palette that stays legible on the given page background. `scheme` is normally derived
  * from the background; it is a parameter so tests and callers can force one.
  */
-export function chooseHighlightPalette(background: Rgb, scheme?: ColorScheme): HighlightPalette {
+export function chooseHighlightPalette(
+  background: Rgb,
+  scheme?: ColorScheme,
+  base?: Rgb | null,
+): HighlightPalette {
   const resolved = scheme ?? schemeForBackground(background);
   const dark = resolved === 'dark';
-  const ink = ensureContrast(dark ? DARK_ACCENT : LIGHT_ACCENT, background);
-  const fill = dark ? DARK_FILL : LIGHT_FILL;
+  const custom = base !== undefined && base !== null && !sameRgb(base, LIGHT_ACCENT);
+  // A custom color is lightened on dark pages (like the default pair); ensureContrast then keeps
+  // the underline at >= 3:1 whatever the user picked.
+  const inkBase = custom ? (dark ? mix(base, WHITE, 0.55) : base) : dark ? DARK_ACCENT : LIGHT_ACCENT;
+  const ink = ensureContrast(inkBase, background);
+  const fill = custom ? (dark ? mix(base, WHITE, 0.25) : base) : dark ? DARK_FILL : LIGHT_FILL;
+  // Light colors (yellow) barely show at the default opacity on white; scale it by luminance.
+  const boost = custom && !dark ? 1 + relativeLuminance(base) : 1;
   return {
     scheme: resolved,
     ink: { ...ink, a: 1 },
-    sentenceFill: { ...fill, a: dark ? 0.24 : 0.14 },
-    wordFill: { ...fill, a: dark ? 0.38 : 0.26 },
+    sentenceFill: { ...fill, a: (dark ? 0.24 : 0.14) * boost },
+    wordFill: { ...fill, a: (dark ? 0.38 : 0.26) * boost },
   };
 }
 

@@ -285,6 +285,7 @@ async function createHarness(
       langOverride: 'auto' as const,
       autoScroll: true,
       highlight: 'word' as const,
+      highlightColor: '#4338ca',
       ...options.sync,
     },
     engine: options.engine ?? ('wasm' as 'webgpu' | 'wasm'),

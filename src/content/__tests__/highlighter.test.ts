@@ -116,6 +116,29 @@ describe('Highlighter', () => {
     highlighter.destroy();
   });
 
+  it('repaints with a new highlight color right away (Settings)', () => {
+    const { document } = loadFixture('news-article.html');
+    const extraction = extract(document, { mode: 'main' });
+    const sentence = extraction.sentences[1];
+    if (sentence === undefined) throw new Error('fixture has no second sentence');
+    const highlighter = new Highlighter({
+      document,
+      segmentMap: extraction.segmentMap,
+      onSkip: () => {},
+      root: extraction.root,
+      highlightApi: api.api,
+    });
+    highlighter.start();
+    highlighter.setPosition({ sentenceId: sentence.id, charStart: 0, charEnd: 4, estimated: false });
+    const before = highlighter.styles;
+    expect(before).toContain('rgba(99, 102, 241');
+
+    highlighter.setColor('#eab308');
+    expect(highlighter.styles).not.toBe(before);
+    expect(highlighter.styles).toContain('rgba(234, 179, 8');
+    highlighter.destroy();
+  });
+
   it('switches to the underline-only highlight name in estimated mode (HL-2)', () => {
     const { document } = loadFixture('news-article.html');
     const extraction = extract(document, { mode: 'main' });

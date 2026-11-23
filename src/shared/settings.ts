@@ -6,6 +6,7 @@
  * corrupted or outdated value must never crash a context.
  */
 
+import { DEFAULT_HIGHLIGHT_COLOR, normalizeHighlightColor } from './highlight-colors';
 import { isLang, normalizeVoiceForLang, type Lang } from './languages';
 import {
   isBackendPreference,
@@ -49,6 +50,8 @@ export interface SyncSettings {
   autoScroll: boolean;
   /** Word + sentence (default), sentence only, or no highlight. */
   highlight: HighlightStyle;
+  /** Base highlight color, `#rrggbb` (see src/shared/highlight-colors.ts). */
+  highlightColor: string;
 }
 
 export interface LocalSettings {
@@ -78,6 +81,7 @@ export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
   langOverride: 'auto',
   autoScroll: true,
   highlight: 'word',
+  highlightColor: DEFAULT_HIGHLIGHT_COLOR,
 };
 
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
@@ -146,6 +150,7 @@ export function normalizeSyncSettings(raw: unknown): SyncSettings {
     langOverride: isLangOverride(source.langOverride) ? source.langOverride : 'auto',
     autoScroll: typeof source.autoScroll === 'boolean' ? source.autoScroll : true,
     highlight: isHighlightStyle(source.highlight) ? source.highlight : 'word',
+    highlightColor: normalizeHighlightColor(source.highlightColor),
   };
 }
 

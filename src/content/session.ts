@@ -674,6 +674,7 @@ export class Session {
     this.settings.sync = { ...next, voiceByLang: { ...next.voiceByLang } };
     if (next.autoScroll !== previous.autoScroll) this.autoScroll?.setEnabled(next.autoScroll);
     if (next.highlight !== previous.highlight) this.highlighter?.setStyle(next.highlight);
+    if (next.highlightColor !== previous.highlightColor) this.highlighter?.setColor(next.highlightColor);
     if (!this.active || !this.sessionStarted) {
       this.render();
       return;
@@ -893,6 +894,7 @@ export class Session {
       onSkip: (sentenceId) => this.skipSentence(sentenceId),
       prefersDark: () => this.prefersDark(),
       style: this.settings.sync.highlight,
+      color: this.settings.sync.highlightColor,
       ...(this.highlightApi === undefined ? {} : { highlightApi: this.highlightApi }),
     });
     this.highlighter.start();

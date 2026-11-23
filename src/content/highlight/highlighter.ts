@@ -14,8 +14,10 @@ import {
   DARK_BACKGROUND,
   backgroundColorBehind,
   chooseHighlightPalette,
+  parseCssColor,
   schemeForBackground,
   type HighlightPalette,
+  type Rgb,
 } from './color';
 import { DirtySentences } from './dirty';
 import {
@@ -51,6 +53,8 @@ export interface HighlighterOptions {
   highlightApi?: HighlightApi | null;
   /** Word + sentence (default), sentence only, or nothing painted. */
   style?: HighlightStyle;
+  /** Base highlight color (`#rrggbb`, Settings); omitted means the default violet. */
+  color?: string;
 }
 
 type HighlightCtor = new (...ranges: Range[]) => Highlight;
@@ -100,13 +104,15 @@ export class Highlighter {
   /** Persistent ranges: their boundaries are updated instead of allocating on every word. */
   private sentenceRange: Range | null = null;
   private wordRange: Range | null = null;
-  private readonly cssByElement = new WeakMap<Element, string>();
+  private cssByElement = new WeakMap<Element, string>();
+  private base: Rgb | null = null;
   private fallbackCss: string | null = null;
   private active = false;
   private style: HighlightStyle = 'word';
 
   constructor(options: HighlighterOptions) {
     this.style = options.style ?? 'word';
+    this.base = baseColor(options.color);
     this.document = options.document;
     this.segmentMap = options.segmentMap;
     this.onSkip = options.onSkip;
@@ -195,6 +201,22 @@ export class Highlighter {
       this.wordHighlight.clear();
       this.wordHighlight.add(target);
       this.registerWord(WORD_HIGHLIGHT);
+    }
+  }
+
+  /** Applies the Settings highlight color live: drops the cached palettes and repaints now. */
+  setColor(color: string): void {
+    const next = baseColor(color);
+    if (next?.r === this.base?.r && next?.g === this.base?.g && next?.b === this.base?.b) return;
+    this.base = next;
+    this.cssByElement = new WeakMap();
+    this.fallbackCss = null;
+    if (!this.active) return;
+    if (this.currentSentenceId !== null) {
+      this.applyPalette(this.currentSentenceId);
+    } else {
+      this.currentCss = this.defaultPaletteCss();
+      this.sheet?.update(this.currentCss);
     }
   }
 
@@ -314,6 +336,7 @@ export class Highlighter {
         const palette = chooseHighlightPalette(
           background ?? (scheme === 'dark' ? DARK_BACKGROUND : LIGHT_BACKGROUND),
           scheme,
+          this.base,
         );
         css = highlightStyles(palette);
         this.cssByElement.set(element, css);
@@ -332,9 +355,15 @@ export class Highlighter {
       const palette: HighlightPalette = chooseHighlightPalette(
         scheme === 'dark' ? DARK_BACKGROUND : LIGHT_BACKGROUND,
         scheme,
+        this.base,
       );
       this.fallbackCss = highlightStyles(palette);
     }
     return this.fallbackCss;
   }
+}
+
+function baseColor(color: string | undefined): Rgb | null {
+  const parsed = parseCssColor(color);
+  return parsed === null ? null : { r: parsed.r, g: parsed.g, b: parsed.b };
 }
