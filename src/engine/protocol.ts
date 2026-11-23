@@ -88,6 +88,62 @@ export interface DeleteVariantRequest extends Scope {
   variant: ModelVariant;
 }
 
+/** Options page / onboarding "System check". */
+export interface SystemInfoRequest extends Scope {
+  type: 'systemInfo';
+  device: 'auto' | 'webgpu' | 'wasm';
+  variant?: 'auto' | 'q8' | 'fp32';
+}
+
+export interface SystemInfoEvent extends Scope {
+  type: 'systemInfo';
+  gpu: {
+    available: boolean;
+    vendor?: string;
+    architecture?: string;
+    description?: string;
+    shaderF16: boolean;
+    /** Why WebGPU is unavailable, when it is. */
+    error?: string;
+  };
+  /** Cross-origin isolated (SharedArrayBuffer → ORT threads). */
+  isolated: boolean;
+  cores: number;
+  /** ORT WASM threads the engine would use. */
+  threads: number;
+  /** What the current settings would load. */
+  plan: { device: 'webgpu' | 'wasm'; variant: ModelVariant };
+}
+
+/** Loads the model if needed (never downloads) and synthesizes for ~5 s. */
+export interface BenchmarkRequest extends Scope {
+  type: 'benchmark';
+  device: 'auto' | 'webgpu' | 'wasm';
+  variant?: 'auto' | 'q8' | 'fp32';
+  wasmPaths?: string;
+}
+
+export interface BenchmarkEvent extends Scope {
+  type: 'benchmark';
+  device: 'webgpu' | 'wasm' | 'none';
+  dtype?: ModelVariant;
+  loadMs: number;
+  /** First synthesis (includes warm-up), excluded from the rate. */
+  firstMs: number;
+  audioSeconds: number;
+  wallSeconds: number;
+  /** Real-time factor: seconds of compute per second of speech (lower is faster). */
+  rtf: number;
+}
+
+export function isSystemInfoEvent(value: unknown): value is SystemInfoEvent {
+  return isRecord(value) && value.type === 'systemInfo' && hasScope(value) && isRecord(value.gpu) && isRecord(value.plan);
+}
+
+export function isBenchmarkEvent(value: unknown): value is BenchmarkEvent {
+  return isRecord(value) && value.type === 'benchmark' && hasScope(value) && typeof value.rtf === 'number';
+}
+
 export interface VariantDeletedEvent extends Scope {
   type: 'variantDeleted';
   variant: ModelVariant;
@@ -105,7 +161,9 @@ export type WorkerRequest =
   | InventoryRequest
   | DownloadRequest
   | AbortDownloadRequest
-  | DeleteVariantRequest;
+  | DeleteVariantRequest
+  | SystemInfoRequest
+  | BenchmarkRequest;
 
 export type WorkerEvent =
   | EngineWorkerEvent
@@ -113,7 +171,9 @@ export type WorkerEvent =
   | ModelClearedEvent
   | InventoryEvent
   | DownloadedEvent
-  | VariantDeletedEvent;
+  | VariantDeletedEvent
+  | SystemInfoEvent
+  | BenchmarkEvent;
 
 function isVariantValue(value: unknown): value is ModelVariant {
   return value === 'fp32' || value === 'q8' || value === 'q4';
@@ -181,6 +241,9 @@ export function isWorkerRequest(value: unknown): value is WorkerRequest {
     case 'download':
     case 'deleteVariant':
       return isVariantValue(value.variant);
+    case 'systemInfo':
+    case 'benchmark':
+      return value.device === 'auto' || value.device === 'webgpu' || value.device === 'wasm';
     default:
       return false;
   }

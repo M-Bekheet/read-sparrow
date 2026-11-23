@@ -149,3 +149,45 @@ describe('engine worker (fake engine)', () => {
     expect(harness.posted).toHaveLength(0);
   });
 });
+
+describe('engine worker: system check and download manager (fake engine)', () => {
+  it('reports system info with the plan for the given preferences', async () => {
+    harness.send({ type: 'systemInfo', ...scope(0), device: 'wasm', variant: 'auto' });
+    await flush();
+    const info = harness.posted.map((entry) => entry.event).find((event) => event.type === 'systemInfo') as
+      | { plan: { device: string; variant: string }; threads: number; gpu: { available: boolean } }
+      | undefined;
+    expect(info?.plan).toEqual({ device: 'wasm', variant: 'q8' });
+    expect(info?.threads).toBeGreaterThanOrEqual(1);
+  });
+
+  it('runs a benchmark and reports a real-time factor', async () => {
+    harness.send({ type: 'benchmark', ...scope(0), device: 'wasm', variant: 'auto' });
+    await flush(200);
+    const result = harness.posted.map((entry) => entry.event).find((event) => event.type === 'benchmark') as
+      | { rtf: number; audioSeconds: number; firstMs: number }
+      | undefined;
+    expect(result).toBeDefined();
+    expect(result?.audioSeconds).toBeGreaterThan(0);
+    expect(result?.rtf).toBeGreaterThanOrEqual(0);
+  });
+
+  it('reports inventory, deletes and re-downloads a variant', async () => {
+    harness.send({ type: 'inventory', ...scope(0) });
+    await flush();
+    const first = harness.posted.map((entry) => entry.event).filter((event) => event.type === 'inventory').at(-1) as
+      | { variants: Array<{ variant: string; cached: boolean }> }
+      | undefined;
+    expect(first?.variants.find((entry) => entry.variant === 'q8')?.cached).toBe(true);
+
+    harness.send({ type: 'deleteVariant', ...scope(0), variant: 'q8' });
+    await flush();
+    expect(harness.posted.some((entry) => entry.event.type === 'variantDeleted')).toBe(true);
+
+    harness.send({ type: 'download', ...scope(0), variant: 'q8' });
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    await flush();
+    expect(harness.posted.some((entry) => entry.event.type === 'downloaded')).toBe(true);
+    expect(harness.posted.some((entry) => entry.event.type === 'progress')).toBe(true);
+  });
+});

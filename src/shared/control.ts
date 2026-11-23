@@ -38,6 +38,8 @@ export const CONTROL_ACTIONS = [
   'downloadModel',
   'cancelDownload',
   'deleteVariant',
+  'systemInfo',
+  'benchmark',
 ] as const;
 
 export type ControlAction = (typeof CONTROL_ACTIONS)[number];
@@ -131,7 +133,54 @@ export interface ControlSuccess {
   ok: true;
 }
 
-export type ControlResponse = ModelStatusResult | ModelInventoryResult | ControlSuccess | ControlFailure;
+export interface SystemInfo {
+  gpu: {
+    available: boolean;
+    vendor?: string;
+    architecture?: string;
+    description?: string;
+    shaderF16: boolean;
+    error?: string;
+  };
+  isolated: boolean;
+  cores: number;
+  threads: number;
+  plan: { device: 'webgpu' | 'wasm'; variant: ModelVariant };
+}
+
+export interface SystemInfoResult {
+  ok: true;
+  system: SystemInfo;
+}
+
+export interface BenchmarkResult {
+  ok: true;
+  benchmark: {
+    device: 'webgpu' | 'wasm' | 'none';
+    dtype?: ModelVariant;
+    loadMs: number;
+    firstMs: number;
+    audioSeconds: number;
+    wallSeconds: number;
+    rtf: number;
+  };
+}
+
+export type ControlResponse =
+  | ModelStatusResult
+  | ModelInventoryResult
+  | SystemInfoResult
+  | BenchmarkResult
+  | ControlSuccess
+  | ControlFailure;
+
+export function isSystemInfoResult(value: unknown): value is SystemInfoResult {
+  return isRecord(value) && value.ok === true && isRecord(value.system) && isRecord(value.system.gpu);
+}
+
+export function isBenchmarkResult(value: unknown): value is BenchmarkResult {
+  return isRecord(value) && value.ok === true && isRecord(value.benchmark) && typeof value.benchmark.rtf === 'number';
+}
 
 /** Offscreen → service worker: settings live behind this channel (offscreen has no chrome.storage). */
 export const SETTINGS_CHANNEL = 'read-aloud:settings';

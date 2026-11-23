@@ -19,8 +19,12 @@
 import type { EngineError, SynthesisResult, WordTiming } from '../engine/types';
 import { KOKORO_REVISION, modelBytes, type ModelVariant } from '../engine/download';
 import {
+  isBenchmarkEvent,
   isDownloadedEvent,
   isInventoryEvent,
+  isSystemInfoEvent,
+  type BenchmarkEvent,
+  type SystemInfoEvent,
   isModelClearedEvent,
   isModelStatusEvent,
   isVariantDeletedEvent,
@@ -29,8 +33,10 @@ import {
 } from '../engine/protocol';
 import {
   MODEL_DOWNLOAD_CHANNEL,
+  type BenchmarkResult,
   type ModelDownloadEvent,
   type ModelInventory,
+  type SystemInfo,
 } from '../shared/control';
 import { estimateWordTimings } from '../engine/timing';
 import { RateMeter } from '../shared/rate';
@@ -826,7 +832,11 @@ export class PlaybackController {
   // --- download manager (options page / onboarding) ----------------------------------------------
 
   /** Sends a worker request and waits for the first event `match` accepts. */
-  private requestWorker<T>(message: Record<string, unknown>, match: (raw: unknown) => raw is T): Promise<T> {
+  private requestWorker<T>(
+    message: Record<string, unknown>,
+    match: (raw: unknown) => raw is T,
+    timeoutMs = this.config.modelStatusTimeoutMs,
+  ): Promise<T> {
     this.ensureEngine();
     const engine = this.engine;
     if (engine === null) return Promise.reject(new Error('no engine'));
@@ -847,7 +857,7 @@ export class PlaybackController {
       const timer = setTimeout(() => {
         this.workerWaiters.delete(waiter);
         reject(new Error('The voice engine did not answer in time.'));
-      }, this.config.modelStatusTimeoutMs);
+      }, timeoutMs);
       this.workerWaiters.add(waiter);
       engine.post(message);
     });
@@ -905,6 +915,61 @@ export class PlaybackController {
     this.engineReady = false;
     if (this.consentedVariant === variant) this.consentedVariant = null;
     this.syncLifecycleTimers();
+  }
+
+  /** System check: WebGPU adapter, isolation/threads, and what the current settings would load. */
+  async systemInfo(): Promise<SystemInfo> {
+    if (this.scope === null) await this.reloadLocalSettings();
+    const event = await this.requestWorker<SystemInfoEvent>(
+      { type: 'systemInfo', ...CONTROL_SCOPE, device: this.engineDeviceOption(), variant: this.local.modelVariant },
+      isSystemInfoEvent,
+    );
+    this.syncLifecycleTimers();
+    return { gpu: event.gpu, isolated: event.isolated, cores: event.cores, threads: event.threads, plan: event.plan };
+  }
+
+  /**
+   * The ~5 s benchmark. Refused while reading (it would compete for the engine) and never
+   * downloads: an uncached model answers "download it first".
+   */
+  async benchmark(): Promise<BenchmarkResult['benchmark']> {
+    if (this.scope !== null && this.machine.state !== 'finished' && this.machine.state !== 'error') {
+      throw new Error('Stop reading first, then run the benchmark.');
+    }
+    if (this.scope !== null) this.stopSession();
+    await this.reloadLocalSettings();
+    let event: BenchmarkEvent;
+    try {
+      event = await this.requestWorker<BenchmarkEvent>(
+        {
+          type: 'benchmark',
+          ...CONTROL_SCOPE,
+          device: this.engineDeviceOption(),
+          variant: this.local.modelVariant,
+          wasmPaths: this.wasmPaths(),
+        },
+        isBenchmarkEvent,
+        this.config.loadTimeoutMs,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/not downloaded/i.test(message)) {
+        throw new Error('Download the voice model first, then run the benchmark.', { cause: error });
+      }
+      throw error;
+    } finally {
+      this.syncLifecycleTimers();
+    }
+    // The benchmark left a loaded engine in the worker; the next session reuses it.
+    return {
+      device: event.device,
+      ...(event.dtype === undefined ? {} : { dtype: event.dtype }),
+      loadMs: event.loadMs,
+      firstMs: event.firstMs,
+      audioSeconds: event.audioSeconds,
+      wallSeconds: event.wallSeconds,
+      rtf: event.rtf,
+    };
   }
 
   /** Worker events for the options/onboarding download; true when consumed. */

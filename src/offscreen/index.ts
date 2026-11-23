@@ -69,6 +69,10 @@ async function handleControl(request: ControlRequest): Promise<ControlResponse> 
       case 'cancelDownload':
         controller.cancelModelDownload();
         return { ok: true };
+      case 'systemInfo':
+        return { ok: true, system: await controller.systemInfo() };
+      case 'benchmark':
+        return { ok: true, benchmark: await controller.benchmark() };
       case 'deleteVariant':
         if (request.variant === undefined) return { ok: false, error: 'No model variant given' };
         await controller.deleteVariant(request.variant);

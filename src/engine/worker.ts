@@ -15,8 +15,10 @@ import { FakeEngine } from './fake';
 import { GpuFailure } from './errors';
 import {
   isWorkerRequest,
+  type BenchmarkEvent,
   type DownloadedEvent,
   type InventoryEvent,
+  type SystemInfoEvent,
   type ModelClearedEvent,
   type ModelStatusEvent,
   type VariantDeletedEvent,
@@ -145,11 +147,22 @@ function observe(scope: Scope): void {
 
 async function handleLoad(request: EngineLoadRequest): Promise<void> {
   observe(request);
-  const key = loadKey(request.opts);
-  if (engine !== null && loadedKey === key) {
-    postReady(request, engine);
-    return;
+  const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
+  try {
+    const loaded = await loadEngine(request);
+    if (loaded !== null) postReady(request, loaded);
+  } catch (error) {
+    postError(scope, toEngineError(error));
   }
+}
+
+/**
+ * Loads (or reuses) the engine for `request.opts`. Resolves with the engine, or null when a newer
+ * load superseded this one; rejects with the load error.
+ */
+async function loadEngine(request: EngineLoadRequest): Promise<TtsEngine | null> {
+  const key = loadKey(request.opts);
+  if (engine !== null && loadedKey === key) return engine;
 
   // A new load supersedes everything queued or in flight, and frees the previous model (the
   // controller reloads on WASM after a GPU failure, so holding both would double GPU memory).
@@ -184,15 +197,115 @@ async function handleLoad(request: EngineLoadRequest): Promise<void> {
       onProgress: (progress) => postProgress(scope, progress),
     });
     if (loadAbort === abort) loadAbort = null;
-    if (token !== loadToken) return;
+    if (token !== loadToken) return null;
     loadedKey = key;
     if (__FAKE_ENGINE__) fakeModelPresent = true;
-    postReady(request, nextEngine);
+    return nextEngine;
   } catch (error) {
     if (loadAbort === abort) loadAbort = null;
-    if (token !== loadToken) return;
+    if (token !== loadToken) return null;
     engine = null;
     loadedKey = null;
+    throw error;
+  }
+}
+
+// --- system check ------------------------------------------------------------------------------
+
+interface GpuAdapterLike {
+  info?: { vendor?: string; architecture?: string; device?: string; description?: string };
+  features?: { has(name: string): boolean };
+}
+
+async function handleSystemInfo(request: Extract<WorkerRequest, { type: 'systemInfo' }>): Promise<void> {
+  const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
+  let adapter: GpuAdapterLike | null = null;
+  let gpuError: string | undefined;
+  try {
+    const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<GpuAdapterLike | null> } }).gpu;
+    if (gpu === undefined) gpuError = 'navigator.gpu is not available in this browser';
+    else adapter = await gpu.requestAdapter();
+    if (gpu !== undefined && adapter === null) gpuError = 'No WebGPU adapter (GPU blocklisted or hardware acceleration off)';
+  } catch (error) {
+    gpuError = error instanceof Error ? error.message : String(error);
+  }
+  const isolated = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
+  const cores = navigator.hardwareConcurrency ?? 1;
+  const plan = await resolveModelPlan(request.device, request.variant ?? 'auto');
+  const info = adapter?.info;
+  const event: SystemInfoEvent = {
+    type: 'systemInfo',
+    ...scope,
+    gpu: {
+      available: adapter !== null,
+      ...(info?.vendor ? { vendor: info.vendor } : {}),
+      ...(info?.architecture ? { architecture: info.architecture } : {}),
+      ...(info?.description ? { description: info.description } : {}),
+      shaderF16: adapter?.features?.has('shader-f16') ?? false,
+      ...(gpuError === undefined ? {} : { error: gpuError }),
+    },
+    isolated,
+    cores,
+    threads: isolated ? Math.max(1, Math.min(4, cores - 1)) : 1,
+    plan,
+  };
+  post(event);
+}
+
+const BENCHMARK_TEXT = [
+  'The quick brown fox jumps over the lazy dog while the morning light fills the quiet room.',
+  'Reading aloud on your own device keeps the page private and works without a network connection.',
+  'This short benchmark measures how many seconds of speech the voice engine produces per second.',
+];
+const BENCHMARK_BUDGET_MS = 5_000;
+
+/** Loads the model (never downloading) and synthesizes for about five seconds. */
+async function handleBenchmark(request: Extract<WorkerRequest, { type: 'benchmark' }>): Promise<void> {
+  const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
+  try {
+    const loadStarted = performance.now();
+    const loaded = await loadEngine({
+      type: 'load',
+      ...scope,
+      opts: {
+        device: request.device,
+        variant: request.variant ?? 'auto',
+        ...(request.wasmPaths === undefined ? {} : { wasmPaths: request.wasmPaths }),
+      },
+    });
+    if (loaded === null) throw new Error('The benchmark was interrupted');
+    const loadMs = performance.now() - loadStarted;
+    let audioSeconds = 0;
+    let wallMs = 0;
+    let firstMs = 0;
+    let runs = 0;
+    while (wallMs < BENCHMARK_BUDGET_MS && runs < 30) {
+      const text = BENCHMARK_TEXT[runs % BENCHMARK_TEXT.length] ?? '';
+      const started = performance.now();
+      const result = await loaded.synthesize({ text, lang: 'en', voice: 'af_heart', speed: 1 });
+      const elapsed = performance.now() - started;
+      if (runs === 0) firstMs = elapsed;
+      // The first run includes shader/kernel warm-up; it is reported separately, not in the rate.
+      if (runs > 0) {
+        wallMs += elapsed;
+        audioSeconds += result.audio.length / result.sampleRate;
+      }
+      runs += 1;
+    }
+    const wallSeconds = wallMs / 1000;
+    const event: BenchmarkEvent = {
+      type: 'benchmark',
+      ...scope,
+      device: loaded.kind === 'fake' ? 'none' : (loaded.device ?? 'none'),
+      ...(loaded.dtype === undefined ? {} : { dtype: loaded.dtype }),
+      loadMs: Math.round(loadMs),
+      firstMs: Math.round(firstMs),
+      audioSeconds,
+      wallSeconds,
+      rtf: audioSeconds > 0 ? wallSeconds / audioSeconds : 0,
+    };
+    post(event);
+  } catch (error) {
     postError(scope, toEngineError(error));
   }
 }
@@ -538,6 +651,12 @@ workerScope.addEventListener('message', (message: MessageEvent<unknown>) => {
         break;
       case 'deleteVariant':
         void handleDeleteVariant(request);
+        break;
+      case 'systemInfo':
+        void handleSystemInfo(request);
+        break;
+      case 'benchmark':
+        void handleBenchmark(request);
         break;
       default:
         break;
