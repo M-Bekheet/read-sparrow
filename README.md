@@ -1,138 +1,139 @@
 # Kokoro Read Aloud
 
-A Manifest V3 Chrome extension that reads web pages aloud with Kokoro-82M running locally, in
-English and Spanish. Page text never leaves the device; the only download is the model itself.
+Listen to any article in a natural voice, read on your own computer. Kokoro Read Aloud is a free,
+open-source Chrome extension that runs the [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)
+neural text-to-speech model locally, in English and Spanish. The text of the pages you listen to
+never leaves your device.
 
-The extension is feature-complete for the MVP scope: live extraction and highlighting, the local
-Kokoro engine (WebGPU or WASM), the playback controller in an offscreen document, the floating
-player, settings, the restricted-page popup and the options page. A deterministic fake engine is
-available for development and end-to-end tests.
+<!-- Demo GIF: 1280×800, article page, player at the top, sentence and word highlight moving. -->
 
-Product spec: [`docs/PRD.md`](docs/PRD.md). Engineering decisions: [`AGENTS.md`](AGENTS.md).
+## Features
 
-## Requirements
+- **Natural voices, offline.** 31 Kokoro voices (28 English, 3 Spanish). After the one-time model
+  download, reading works without a network connection.
+- **Follows along.** Highlights the current sentence and word, scrolls with the reading, and pauses
+  auto-scroll when you scroll yourself. Double-click any sentence to jump there.
+- **Reads the article, not the menus.** Finds the main content of the page; select text first to
+  read only that.
+- **A small floating player.** Play/pause, previous/next paragraph, voice, speed (up to 3×), and
+  keyboard control (Space, ←/→, Esc). Drag it anywhere; it follows your light or dark theme.
+- **You choose the download.** Nothing is downloaded until you agree. A 92 MB model runs on any
+  modern computer; a higher-quality 326 MB model runs on WebGPU. Manage, cancel or delete models in
+  Settings.
+- **System check.** Settings shows whether WebGPU is available and runs a 5-second speed test.
+- **Private by design.** No account, no analytics, no ads, no backend. See [PRIVACY.md](PRIVACY.md).
 
-- Node.js 20 or newer
-- Chrome 124 or newer (Chromium-based browsers are best effort)
-- For e2e tests: Playwright's Chromium (`npx playwright install chromium`)
+## Install
+
+- **Chrome Web Store:** link coming with the 1.0 listing.
+- **From source:** see [Build](#build), then load `dist/` unpacked.
+
+Requires Chrome 124 or newer on desktop. Other Chromium browsers (Edge, Brave) should work but are
+best effort.
+
+## FAQ
+
+**Why is there a large download?** The voice is a neural network that runs on your computer instead
+of a server. That is what keeps your reading private and makes it work offline. It downloads once
+and is reused.
+
+**Which model should I pick?** If Settings → System check shows WebGPU, the 326 MB model sounds a
+little better and is fast. Otherwise use the 92 MB model, which runs on the CPU (WebAssembly).
+
+**Why is speed capped at 2× on some computers?** Without WebGPU, the CPU has to generate speech
+faster than it is played. Above 2× most computers can't keep up, so playback would stall.
+
+**Which pages can't be read?** Chrome's own pages (`chrome://…`), the Chrome Web Store and the
+built-in PDF viewer don't allow extensions. Text inside iframes isn't read yet.
+
+**Does it send anything anywhere?** It downloads the model and voices from huggingface.co, and
+nothing else. Your settings sync through your Chrome profile if Chrome sync is on.
 
 ## Build
+
+Requirements: Node.js 20 or newer. For e2e tests, also Playwright's Chromium
+(`npx playwright install chromium`).
 
 ```bash
 npm install
 
-npm run build        # dist/ with the local Kokoro engine (WebGPU/WASM)
-npm run build:fake   # dist-fake/ with the deterministic fake engine (tests only; plays tones, not speech)
-npm run build:real   # real engine plus the e2e observability hook (TEST_HOOK=1)
+npm run build        # dist/: the extension with the local Kokoro engine (WebGPU/WASM)
+npm run build:fake   # dist-fake/: deterministic fake engine for tests (plays tones, not speech)
+npm run build:real   # dist-test/: real engine plus the e2e observability hook
 npm run watch        # rebuild on change (add FAKE_ENGINE=1 for the fake engine)
-npm run icons        # regenerate static/icons/*.png
+npm run package      # release/kokoro-read-aloud-<version>.zip for the Chrome Web Store
+npm run licenses     # regenerate THIRD_PARTY_LICENSES.md
+npm run docs         # regenerate docs/privacy.html from PRIVACY.md
 ```
 
-`dist/` is the unpacked extension.
-
-### Load it in Chrome
-
-1. Open `chrome://extensions`.
-2. Enable **Developer mode**.
-3. Choose **Load unpacked** and select the `dist/` folder.
-4. Open any article and click the Kokoro Read Aloud toolbar icon (or press `Alt+Shift+R`).
-
-The floating player appears at the top of the page with previous/play/next, voice and speed
-controls. With the fake-engine build you hear a short tone per word instead of speech. Restricted
-pages (`chrome://…`, the Chrome Web Store, the built-in PDF viewer) show a popup explaining why they
-cannot be read.
+To load it: open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and
+select `dist/`. Then open an article and click the toolbar icon (or press `Alt+Shift+R`).
 
 ## Tests
 
 ```bash
-npm run typecheck    # tsc --noEmit
-npm run lint         # eslint .
-npm test             # vitest unit tests
-npm run e2e          # Playwright; builds dist-fake/ first
+npm run typecheck && npm run lint && npm test && npm run build && npm run e2e
 ```
 
-The real engine has an opt-in M0 feasibility gate (headed Chromium, WebGPU, real model downloads):
+`npm run e2e` builds `dist-fake/` and runs the Playwright suite in headless Chromium. CI runs the
+same gates on every push and pull request ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
+The real engine has an opt-in check (headed Chromium, WebGPU, real model downloads):
 
 ```bash
 npm run build:real
 REAL_ENGINE=1 npx playwright test e2e/real-engine.spec.ts --headed
 ```
 
-It starts from a fresh profile (first-run consent + model download), measures time-to-first-audio
-cold and warm, the WebGPU and WASM rates, Spanish `ef_dora`, and an offline restart with the model
-served from the Cache API; it also asserts that no request carries page text and that no extension
-context logs an error.
+It starts from a fresh profile and measures time to first audio (cold and warm), the WebGPU and
+WASM real-time factors, Spanish, and an offline restart. It also asserts that no request carries
+page text. Results are in [PERF.md](PERF.md).
 
-All gates together:
-
-```bash
-npm run typecheck && npm run lint && npm test && npm run build && npm run build:fake && npm run e2e
-```
-
-### WASM model variant
-
-The WASM path uses Kokoro q8 (`onnx/model_quantized.onnx`) and, for a measurement build only,
-`WASM_VARIANT=q4 npm run build:real` selects `model_q4.onnx`. q8 remains the product default: with
-ORT threads the M0 gate measured q8 at RTF 1.14 (mean; 0.29 on WebGPU), and q4 at 1.43 in a
-separate run — no consistent win for a 305 MB download instead of 92 MB. WASM is at the real-time
-boundary and sensitive to host load; individual runs ranged from 1.1 to 2.9.
-
-## Layout
+## How it works
 
 ```
 src/
-  background/     service worker: action, shortcut, injection, offscreen creation, badge, relay
-  content/        page-side script: extraction, highlighting, auto-scroll, seek, player, session
-  offscreen/      playback controller: state machine, queue, AudioContext clock, worker port
-  engine/         TtsEngine contract, fake engine, Kokoro engine + downloader, module worker
-  options/        options page: engine/model status, auto-scroll, clear model, reset
-  popup/          restricted-page popup
-  shared/         message unions + guards, languages, settings, ids, session storage, URLs
-static/           manifest, HTML pages, styles, generated icons (copied to dist/)
-scripts/          esbuild build, icon generator
-tests/            vitest unit tests
-e2e/              Playwright smoke tests and fixtures
+  background/     service worker: toolbar action, shortcut, injection, offscreen document, badge
+  content/        page side: extraction, highlighting, auto-scroll, seek, floating player
+  offscreen/      playback controller: state machine, look-ahead queue, Web Audio clock
+  engine/         Kokoro engine, G2P, tokenizer, resumable verified downloader, worker
+  options/        settings page (reading, models, system check, shortcuts, feedback, about)
+  welcome/        first-run onboarding
+  ui/             shared extension-page components
+  shared/         message contracts, settings, model plan, brand and links
+static/           manifest, HTML, CSS, icons (copied to dist/)
+scripts/          build, package, licenses, privacy page, icons
 ```
 
-### Contexts and messaging
+- The **content script** extracts text with Readability on a clone of the page, maps sentences back
+  to live DOM ranges, and draws highlights with the CSS Custom Highlight API. The player lives in
+  a closed Shadow DOM.
+- The **offscreen document** owns playback: it asks the engine worker for the current sentence plus
+  two ahead, schedules audio on an `AudioContext`, and drops stale results by generation id.
+- The **engine worker** runs Kokoro through transformers.js and ONNX Runtime Web: WebGPU with the
+  fp32 model, or WebAssembly (multi-threaded, thanks to cross-origin isolation) with the q8 model.
+- Model files come from a pinned Hugging Face revision. They download in 8 MB resumable chunks, are
+  checked against SHA-256 hashes, and are then kept in the Cache API.
+- Permissions are `activeTab`, `scripting`, `offscreen`, `storage` and `unlimitedStorage`, with no
+  host permissions. See [PERMISSIONS.md](PERMISSIONS.md).
 
-- The **service worker** routes: it opens a long-lived `chrome.runtime` port per content script,
-  creates the offscreen document on demand (`WORKERS` + `AUDIO_PLAYBACK`), and relays messages. It
-  keeps tab/session mappings and restricted-page reasons in `chrome.storage.session`.
-- The **content script** extracts text and owns the page. It sends `ContentCommand`s and receives
-  `OffscreenEvent`s.
-- The **offscreen document** owns the playback state machine and audio. It spawns
-  `engine-worker.js` and posts `EngineWorkerRequest`s.
-- Every playback message and engine result carries `(sessionId, generationId)`. The controller bumps
-  the generation on seek / paragraph jump / voice / speed / language changes; older results are
-  dropped.
+Engineering notes for contributors: [AGENTS.md](AGENTS.md). Product spec: [docs/PRD.md](docs/PRD.md).
 
-All message shapes and runtime guards live in `src/shared/messages.ts`.
+## Contributing
 
-### The fake engine
+Bug reports and feature requests are welcome in GitHub issues. The "Report a bug" link in Settings
+fills in your extension version, browser and backend; it never includes page content. For code,
+please run the test gates above before opening a pull request.
 
-`FAKE_ENGINE=1` is compiled into `__FAKE_ENGINE__` at build time. The worker then uses
-`src/engine/fake.ts`, which produces a quiet tone with word timings derived deterministically from
-the text (punctuation and word length included, speed-aware). This lets the whole pipeline — port,
-relay, worker, `AudioContext`, position messages — run without the 92 MB model, and gives e2e tests
-stable timing.
+Plans for later versions are in [ROADMAP.md](ROADMAP.md).
 
-The fake engine is for development and tests only; it is dead-code-eliminated from the normal build.
-The `TEST_HOOK=1` build (`npm run build:real`) keeps the real engine and adds only observability
-(`window.__readAloudTest`, synthesis stats); a normal build contains none of it.
+## License
 
-### Cross-origin isolation (WASM threads)
+GPL-3.0-or-later ([LICENSE](LICENSE)). The extension bundles eSpeak NG (GPL) through the
+`phonemizer` package for English pronunciation, which is why the whole extension is GPL. The
+Kokoro-82M model and voices are Apache-2.0. Full notices are in
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
-`manifest.json` sets `cross_origin_embedder_policy: require-corp` and
-`cross_origin_opener_policy: same-origin`, so the offscreen document and its engine worker are
-cross-origin isolated and have `SharedArrayBuffer`. ONNX Runtime then uses
-`min(4, hardwareConcurrency - 1)` WASM threads; without isolation it is single-threaded and several
-times slower than real time.
+## Support
 
-## Current limitations
-
-- Spanish phonemization is our own rule-based G2P (the `phonemizer` package has no Spanish); some
-  loanwords and regional variants may sound approximate.
-- WebGPU is preferred but falls back to WASM (with a one-time notice) when unavailable. The WASM
-  path needs a reasonably fast machine to keep up at higher speeds.
-- PDFs, Google Docs and languages other than English and Spanish are out of scope for the MVP.
+If it's useful to you, you can [buy me a coffee](https://buymeacoffee.com/read-sparrow).

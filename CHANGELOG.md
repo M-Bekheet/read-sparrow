@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[semantic versioning](https://semver.org/).
+
+## [1.0.0] - 2026-11-23
+
+First public release.
+
+### Added
+
+- Reads web pages aloud with Kokoro-82M running locally (WebGPU with the fp32 model, or
+  multi-threaded WebAssembly with the q8 model), in English and Spanish, with 31 voices.
+- Main-content extraction, sentence and word highlighting, auto-scroll that pauses when you scroll,
+  double-click to seek, read selection only.
+- Floating player in a closed Shadow DOM: play/pause, previous/next paragraph, voice, speed up to
+  3× (2× on WebAssembly), keyboard control, draggable, light and dark.
+- Model download manager: explicit consent before any download, choice of the 92 MB or 326 MB
+  model, progress with rate and time left, cancel and resume, delete per model, low-space and
+  offline messages.
+- Settings page: reading options (highlight style, auto-scroll, idle unload), voice models, a system
+  check with WebGPU details and a 5-second speed test, shortcuts, feedback links, about.
+- First-run onboarding page.
+- Feedback: a prefilled GitHub issue link (version, browser and backend only) and a contact link; a
+  one-time rating prompt after three successful listening sessions.
+- Privacy policy, permission justifications, third-party license notices, and `npm run package`
+  for the store zip.
+- CI on GitHub Actions: typecheck, lint, unit tests, build, end-to-end tests and the package
+  artifact.
+
+### Security
+
+- No remote code: the build strips transformers.js' CDN default for the ONNX Runtime files and
+  fails if a bundle references a code CDN.
+- Model downloads use a pinned revision and are verified with SHA-256.

@@ -1,6 +1,8 @@
 # PLAN: Kokoro Read Aloud v1.0 release
 
-Status: **draft, waiting for approval.** No code changes yet.
+Status: **implemented on `release/v1.0`** (approved with D1 GPL-3.0-or-later, D3 click-to-read, D4 3×
+on WebGPU only, D5 commits, D6 q8 vs fp32). Commit 10 (shared design tokens for the player) was cut
+and moved to ROADMAP.md. Still manual: PERF.md headed runs, the reading corpus, store screenshots.
 
 Time box: about 2 weekends of evening work. I count that as **~24 hours**. Every commit below has an
 estimate. Anything outside the box is in "Moved to ROADMAP.md" at the end.
