@@ -1,0 +1,61 @@
+# Building the Firefox package from source (for AMO review)
+
+This archive is the complete source of Read Sparrow. The uploaded Firefox package is built from it
+with open-source tools only, offline after `npm ci`, and the result is byte-for-byte identical.
+
+## Requirements
+
+- Any OS (tested on macOS 26 and Ubuntu 24.04), Node.js 20 or newer (tested with 24 and 26) and
+  the npm that comes with it.
+- About 1 GB of disk for `node_modules`. No network access is needed after `npm ci`.
+
+## Steps
+
+```sh
+npm ci --ignore-scripts      # exact versions from package-lock.json; no install scripts are needed
+npm run build:firefox        # → dist-firefox/ (the unpacked add-on)
+```
+
+`dist-firefox/` is the content of `read-sparrow-<version>-firefox.zip`. To produce the zips
+themselves: `npm run package` (also runs `web-ext lint`).
+
+## What the build does
+
+`scripts/build.mjs` bundles the TypeScript entry points in `src/` with esbuild (no minification
+beyond constant folding; names and structure are kept readable), copies `static/`, writes the
+Firefox manifest derived from `static/manifest.json` (`scripts/manifest.mjs`), and copies these
+third-party files unmodified from `node_modules`:
+
+| File in the package | From | Version |
+| --- | --- | --- |
+| `ort/ort-wasm-simd-threaded.jsep.mjs`, `.wasm` | `@huggingface/transformers/dist/` (ONNX Runtime Web) | 3.8.1 |
+| `pdfjs/pdf.worker.min.mjs` | `pdfjs-dist/build/` | 6.5.438 |
+
+`pdf.js` (the reader page bundle) contains `pdfjs-dist/build/pdf.min.mjs` unmodified.
+`engine-worker.js` contains `@huggingface/transformers` and `phonemizer` (which embeds eSpeak NG
+compiled to WebAssembly, GPL-3.0-or-later; its source is at https://github.com/espeak-ng/espeak-ng
+and the phonemizer package at https://www.npmjs.com/package/phonemizer). The only change the build
+makes to third-party code: the jsDelivr default for ONNX Runtime's WASM path in transformers.js is
+replaced with an empty string (`stripRemoteDefaultsPlugin`), because the extension always loads
+those files from its own package.
+
+## Notes for reviewers
+
+- **No remote code.** Every script and WebAssembly module is in the package. At runtime the
+  extension downloads only data, after the user clicks Download: the Kokoro-82M ONNX model, its
+  tokenizer/config JSON and voice vectors, from a pinned revision on huggingface.co, verified with
+  SHA-256. The PDF reader downloads the PDF the user is viewing, from that site, only after the
+  user grants that one site (optional host permission).
+- **No data collection** (`data_collection_permissions: { required: ["none"] }`). Page and PDF text
+  stays in the browser.
+- **Known `web-ext lint` warnings**, all in third-party code:
+  - `DANGEROUS_EVAL` in `ort/ort-wasm-simd-threaded.jsep.mjs` and `engine-worker.js`: Emscripten's
+    `Function("return this")()` fallback, reached only when `globalThis` is missing. The CSP
+    (`script-src 'self' 'wasm-unsafe-eval'`) forbids eval in any case.
+  - `UNSAFE_VAR_ASSIGNMENT` (dynamic `import()`) in `engine-worker.js`, `pdf.js` and
+    `pdfjs/pdf.worker.min.mjs`: ONNX Runtime imports its own `.mjs` from the extension URL; pdf.js
+    has a dynamic import for optional modules that this configuration never loads.
+  - `UNSAFE_VAR_ASSIGNMENT` (innerHTML) in `content.js`: Mozilla's Readability, which works on a
+    detached clone of the page to find the article; nothing from it is inserted into the page.
+- Firefox-specific code paths are selected at build time (`__BROWSER__`), see
+  `src/shared/platform.ts`, `src/background/offscreen.ts` and `src/offscreen/keep-alive.ts`.

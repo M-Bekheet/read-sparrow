@@ -66,7 +66,15 @@ if (process.env.START === 'hook') {
 }
 log.push('[probe] ' + res);
 await page.waitForTimeout(6000);
-if (process.env.CLICK) { const [x,y]=process.env.CLICK.split(',').map(Number); await page.mouse.click(x,y); log.push('[probe] clicked '+process.env.CLICK); }
+if (process.env.CLICK) {
+  for (const step of process.env.CLICK.split(';')) {
+    if (step.startsWith('wait:')) { await page.waitForTimeout(Number(step.slice(5))); continue; }
+    const [x, y] = step.split(',').map(Number);
+    await page.mouse.click(x, y);
+    log.push('[probe] clicked ' + step);
+    await page.waitForTimeout(1500);
+  }
+}
 await page.waitForTimeout(Number(process.env.WAIT ?? 0));
 const info = await ext.evaluate((id) => new Promise(r => chrome.developerPrivate.getExtensionInfo(id, r)), id);
 console.log(JSON.stringify({ id, installWarnings: info.installWarnings, manifestErrors: info.manifestErrors?.map(e => e.message), runtimeErrors: info.runtimeErrors?.map(e => `${e.message} @ ${e.source}:${e.lineNumber} (ctx ${e.contextUrl})`), runtimeWarnings: info.runtimeWarnings }, null, 2));

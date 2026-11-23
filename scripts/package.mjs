@@ -1,6 +1,15 @@
 /**
- * Builds the Chrome Web Store zip: a clean production build of dist/ (real engine, no test hooks,
- * no source maps), a few release assertions, then release/<name>-<version>.zip.
+ * Store packages, one command:  npm run package
+ *
+ *   release/read-sparrow-<version>-chrome.zip    Chrome Web Store upload (from a fresh dist/)
+ *   release/read-sparrow-<version>-firefox.zip   AMO upload (from a fresh dist-firefox/)
+ *   release/read-sparrow-<version>-source.zip    AMO source upload: every git-tracked file, so a
+ *                                                 reviewer can rebuild the Firefox package exactly
+ *                                                 (see AMO_SOURCE.md inside it)
+ *
+ * Each extension package is a clean production build (real engine, no test hooks, no source
+ * maps) checked against the documented permissions; the Firefox one must also pass
+ * `web-ext lint` with zero errors. `--browser=chrome|firefox` packages just one.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -10,8 +19,19 @@ import { zipSync } from 'fflate';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const DIST = join(ROOT, 'dist');
 const RELEASE = join(ROOT, 'release');
+const ONLY = process.argv.find((arg) => arg.startsWith('--browser='))?.slice('--browser='.length);
+const TARGETS = ONLY === undefined ? ['chrome', 'firefox'] : [ONLY];
+
+/** PERMISSIONS.md justifies exactly these; a new permission must be documented before it ships. */
+const EXPECTED_PERMISSIONS = {
+  chrome: ['activeTab', 'offscreen', 'scripting', 'storage', 'unlimitedStorage'],
+  firefox: ['activeTab', 'scripting', 'storage', 'unlimitedStorage'],
+};
+const EXPECTED_OPTIONAL_HOSTS = ['http://*/*', 'https://*/*'];
+const OUT_DIRS = { chrome: 'dist', firefox: 'dist-firefox' };
+/** Zip entries get a fixed timestamp so a package depends only on the file contents. */
+const MTIME = new Date('2026-01-01T00:00:00Z');
 
 async function listFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -21,54 +41,99 @@ async function listFiles(dir) {
   return nested.flat();
 }
 
-async function main() {
-  // Always package a fresh production build, never a leftover test build.
+async function zip(baseDir, relativeFiles, zipPath) {
+  const entries = {};
+  // Zip entries always use forward slashes, whatever the OS path separator is.
+  for (const file of [...relativeFiles].sort()) {
+    entries[file] = [await readFile(join(baseDir, ...file.split('/'))), { mtime: MTIME }];
+  }
+  await rm(zipPath, { force: true });
+  await writeFile(zipPath, zipSync(entries, { level: 9 }));
+  const size = (await stat(zipPath)).size;
+  console.log(`${zipPath.slice(ROOT.length + 1)}  ${(size / 1024 / 1024).toFixed(1)} MB, ${relativeFiles.length} files`);
+  return size;
+}
+
+function build(browser) {
   // Remove the build switches rather than blanking them: an empty OUT_DIR once resolved to the repo root.
   const env = { ...process.env };
-  for (const key of ['FAKE_ENGINE', 'TEST_HOOK', 'OUT_DIR', 'WASM_VARIANT']) delete env[key];
-  execFileSync(process.execPath, [join(ROOT, 'scripts', 'build.mjs')], { stdio: 'inherit', env });
+  for (const key of ['FAKE_ENGINE', 'TEST_HOOK', 'OUT_DIR', 'WASM_VARIANT', 'BROWSER']) delete env[key];
+  execFileSync(process.execPath, [join(ROOT, 'scripts', 'build.mjs'), `--browser=${browser}`], { stdio: 'inherit', env });
+}
 
-  const manifest = JSON.parse(await readFile(join(DIST, 'manifest.json'), 'utf8'));
-  const files = await listFiles(DIST);
-  // Zip entries always use forward slashes, whatever the OS path separator is.
-  const relative = files.map((file) => file.slice(DIST.length + 1).split(sep).join('/')).sort();
-  // PERMISSIONS.md justifies exactly these; a new permission must be documented before it ships.
-  const EXPECTED_PERMISSIONS = ['activeTab', 'offscreen', 'scripting', 'storage', 'unlimitedStorage'];
+function lintFirefox(dist) {
+  const bin = join(ROOT, 'node_modules', 'web-ext', 'bin', 'web-ext.js');
+  let output;
+  try {
+    output = execFileSync(process.execPath, [bin, 'lint', '--source-dir', dist, '--output', 'json', '--no-config-discovery'], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } catch (error) {
+    // web-ext exits non-zero when there are errors; the JSON report is still on stdout.
+    output = error.stdout;
+  }
+  const report = JSON.parse(output);
+  console.log(`web-ext lint: ${report.summary.errors} errors, ${report.summary.warnings} warnings (see AMO_SOURCE.md for the known third-party ones)`);
+  if (report.summary.errors > 0) {
+    for (const message of report.errors) console.error(`  ${message.code}: ${message.message} ${message.file ?? ''}`);
+    throw new Error('Refusing to package: web-ext lint reported errors');
+  }
+}
+
+async function packageBrowser(browser, version) {
+  build(browser);
+  const dist = join(ROOT, OUT_DIRS[browser]);
+  const manifest = JSON.parse(await readFile(join(dist, 'manifest.json'), 'utf8'));
+  const relative = (await listFiles(dist)).map((file) => file.slice(dist.length + 1).split(sep).join('/'));
+
   const permissions = [...(manifest.permissions ?? [])].sort();
-  if (JSON.stringify(permissions) !== JSON.stringify(EXPECTED_PERMISSIONS)) {
-    throw new Error(`Refusing to package: permissions ${permissions.join(', ')} differ from PERMISSIONS.md`);
+  if (JSON.stringify(permissions) !== JSON.stringify(EXPECTED_PERMISSIONS[browser])) {
+    throw new Error(`Refusing to package ${browser}: permissions ${permissions.join(', ')} differ from PERMISSIONS.md`);
   }
   if ((manifest.host_permissions ?? []).length > 0) {
     throw new Error('Refusing to package: host permissions are not allowed (activeTab only)');
   }
   // The PDF reader asks for one site at a time, on a click; nothing is granted at install.
-  if (JSON.stringify(manifest.optional_host_permissions ?? []) !== JSON.stringify(['http://*/*', 'https://*/*'])) {
+  if (JSON.stringify(manifest.optional_host_permissions ?? []) !== JSON.stringify(EXPECTED_OPTIONAL_HOSTS)) {
     throw new Error('Refusing to package: optional_host_permissions differ from PERMISSIONS.md');
+  }
+  if (browser === 'firefox' && JSON.stringify(manifest.browser_specific_settings?.gecko?.data_collection_permissions) !== '{"required":["none"]}') {
+    throw new Error('Refusing to package firefox: data_collection_permissions must declare no data collection');
   }
   const forbidden = relative.filter((file) => /\.map$|\.DS_Store$/.test(file));
   if (forbidden.length > 0) throw new Error(`Refusing to package: ${forbidden.join(', ')}`);
-  for (const required of ['manifest.json', 'background.js', 'content.js', 'engine-worker.js', 'LICENSE.txt', 'third-party-licenses.html']) {
-    if (!relative.includes(required)) throw new Error(`dist/${required} is missing`);
+  for (const required of ['manifest.json', 'background.js', 'content.js', 'engine-worker.js', 'pdf.js', 'LICENSE.txt', 'third-party-licenses.html']) {
+    if (!relative.includes(required)) throw new Error(`${OUT_DIRS[browser]}/${required} is missing`);
   }
-  const worker = await readFile(join(DIST, 'engine-worker.js'), 'utf8');
+  const worker = await readFile(join(dist, 'engine-worker.js'), 'utf8');
   if (worker.includes('__readAloudTest') || worker.includes('FakeEngine')) {
-    throw new Error('dist/ contains test-only code; FAKE_ENGINE/TEST_HOOK builds must not be packaged');
+    throw new Error('Build contains test-only code; FAKE_ENGINE/TEST_HOOK builds must not be packaged');
   }
+  const background = await readFile(join(dist, 'background.js'), 'utf8');
+  if (background.includes('read-aloud:test-activate')) throw new Error('Build contains the e2e activation hook');
+  if (browser === 'firefox') lintFirefox(dist);
 
+  const size = await zip(dist, relative, join(RELEASE, `read-sparrow-${version}-${browser}.zip`));
+  // AMO rejects packages over 200 MB; the model is downloaded at runtime, so this is far off.
+  if (size > 200 * 1024 * 1024) throw new Error('Package exceeds the 200 MB store limit');
+}
+
+async function packageSource(version) {
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const status = execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim();
+  if (status !== '') console.warn('warning: the working tree has uncommitted changes; the source zip contains the files as they are on disk');
+  await zip(ROOT, tracked, join(RELEASE, `read-sparrow-${version}-source.zip`));
+}
+
+async function main() {
+  const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
   await mkdir(RELEASE, { recursive: true });
-  const slug = manifest.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const zipPath = join(RELEASE, `${slug}-${manifest.version}.zip`);
-  await rm(zipPath, { force: true });
-  // Zipped in Node (no `zip` binary on Windows). Sorted entries and a fixed timestamp make the zip
-  // depend only on the file contents.
-  const mtime = new Date('2026-01-01T00:00:00Z');
-  const entries = {};
-  for (const file of relative) {
-    entries[file] = [await readFile(join(DIST, ...file.split('/'))), { mtime }];
+  for (const browser of TARGETS) {
+    if (!(browser in OUT_DIRS)) throw new Error(`Unknown --browser=${browser}`);
+    await packageBrowser(browser, pkg.version);
   }
-  await writeFile(zipPath, zipSync(entries, { level: 9 }));
-  const size = (await stat(zipPath)).size;
-  console.log(`\n${zipPath.slice(ROOT.length + 1)}  ${(size / 1024 / 1024).toFixed(1)} MB, ${relative.length} files`);
+  if (TARGETS.includes('firefox')) await packageSource(pkg.version);
 }
 
 main().catch((error) => {
