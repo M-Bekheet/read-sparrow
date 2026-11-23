@@ -1,0 +1,43 @@
+name: Bug report
+description: Something doesn't read, sound or look right.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please don't paste private page content; a public URL that shows the problem is ideal.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open https://…
+        2. Click the toolbar icon
+        3. …
+  - type: input
+    id: version
+    attributes:
+      label: Extension version
+      description: Filled in automatically when you use "Report a bug" in the extension's settings.
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Chrome 131
+  - type: input
+    id: backend
+    attributes:
+      label: Engine backend
+      description: WebGPU or WASM (Settings → System check).
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15, Windows 11, ChromeOS…
