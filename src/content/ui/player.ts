@@ -73,6 +73,7 @@ export class Player {
   private readonly playButton: HTMLButtonElement;
   private readonly playIcon: SVGSVGElement;
   private readonly pauseIcon: SVGSVGElement;
+  private readonly busySpinner: HTMLSpanElement;
   private readonly voiceButton: HTMLButtonElement;
   private readonly speedButton: HTMLButtonElement;
   private readonly voiceMenu: HTMLElement;
@@ -144,8 +145,10 @@ export class Player {
     const previous = this.toolbarButton('previous', 'Previous paragraph', createIcon(this.document, 'previous'));
     this.playIcon = createIcon(this.document, 'play');
     this.pauseIcon = createIcon(this.document, 'pause');
-    this.pauseIcon.style.display = 'none';
-    this.playButton = this.toolbarButton('play', 'Play', this.playIcon, this.pauseIcon, this.spinner());
+    this.pauseIcon.setAttribute('hidden', '');
+    this.busySpinner = this.spinner();
+    this.busySpinner.hidden = true;
+    this.playButton = this.toolbarButton('play', 'Play', this.playIcon, this.pauseIcon, this.busySpinner);
     this.playButton.classList.add('play');
     const next = this.toolbarButton('next', 'Next paragraph', createIcon(this.document, 'next'));
 
@@ -392,8 +395,10 @@ export class Player {
     this.playButton.setAttribute('aria-label', view.primaryLabel);
     this.playButton.title = view.primaryLabel;
     this.playButton.classList.toggle('is-busy', view.busy);
-    this.playIcon.style.display = view.playing ? 'none' : 'block';
-    this.pauseIcon.style.display = view.playing ? 'block' : 'none';
+    // One glyph at a time: spinner while loading or buffering, otherwise play or pause.
+    this.busySpinner.hidden = !view.busy;
+    this.playIcon.toggleAttribute('hidden', view.busy || view.playing);
+    this.pauseIcon.toggleAttribute('hidden', view.busy || !view.playing);
 
     this.voiceButton.textContent = view.voiceLabel;
     this.voiceButton.setAttribute('aria-label', view.voiceAriaLabel);

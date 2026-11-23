@@ -109,6 +109,24 @@ describe('Player', () => {
     expect(play?.getAttribute('aria-label')).toBe('Play');
   });
 
+  it('shows exactly one glyph on the primary button in every state', () => {
+    const play = toolbarButtons()[1];
+    const visible = (): string[] =>
+      Array.from(play?.children ?? [])
+        .filter((child) => !child.hasAttribute('hidden'))
+        .map((child) => (child.classList.contains('spinner') ? 'spinner' : 'icon'));
+    for (const [state, expected] of [
+      ['loadingModel', 'spinner'],
+      ['buffering', 'spinner'],
+      ['playing', 'icon'],
+      ['paused', 'icon'],
+      ['idle', 'icon'],
+    ] as const) {
+      player.render(view({ state }));
+      expect(visible(), state).toEqual([expected]);
+    }
+  });
+
   it('sends commands for the toolbar buttons', () => {
     const buttons = toolbarButtons();
     click(page, buttons[0] ?? null);

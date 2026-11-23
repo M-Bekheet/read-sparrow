@@ -25,26 +25,26 @@ export interface PlayerPalette {
 export const PLAYER_PALETTES: Readonly<Record<PlayerTheme, PlayerPalette>> = {
   light: {
     bg: '#ffffff',
-    fg: '#1b1b1f',
-    muted: '#46464f',
-    border: '#d5d5dd',
-    chip: '#f0f0f4',
-    chipHover: '#e6e6ee',
-    accent: '#4338ca',
+    fg: '#15201b',
+    muted: '#4d5a53',
+    border: '#d7dfda',
+    chip: '#f0f5f2',
+    chipHover: '#e2ebe6',
+    accent: '#13704b',
     accentFg: '#ffffff',
     danger: '#a3190f',
     ok: '#146c43',
-    shadow: '0 10px 30px rgba(20, 20, 30, 0.22), 0 2px 6px rgba(20, 20, 30, 0.14)',
+    shadow: '0 10px 30px rgba(16, 32, 26, 0.22), 0 2px 6px rgba(16, 32, 26, 0.14)',
   },
   dark: {
-    bg: '#1d1d23',
-    fg: '#f4f4f7',
-    muted: '#c3c3cd',
-    border: '#3a3a45',
-    chip: '#2a2a33',
-    chipHover: '#34343f',
-    accent: '#c7c2ff',
-    accentFg: '#191926',
+    bg: '#17211d',
+    fg: '#e7efea',
+    muted: '#b4c2bb',
+    border: '#2f3d37',
+    chip: '#1f2c27',
+    chipHover: '#293a33',
+    accent: '#5fdc98',
+    accentFg: '#082116',
     danger: '#ffb4ab',
     ok: '#8fe3b0',
     shadow: '0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4)',
@@ -78,7 +78,8 @@ export const PLAYER_CSS = `
   left: 50%;
   transform: translateX(-50%);
   z-index: 2147483647;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* macOS, Windows, then common Linux desktop fonts; every platform ends on a real sans-serif. */
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
   font-size: 13px;
   line-height: 1.3;
   color-scheme: light;
@@ -172,13 +173,13 @@ input:focus-visible {
 .play:hover { background: var(--accent); filter: brightness(1.08); }
 
 .play .icon { width: 20px; height: 20px; }
-.play .spinner { display: none; }
-.play.is-busy .icon { display: none; }
-.play.is-busy .spinner { display: block; }
+/* Exactly one glyph at a time; the player toggles them with the hidden attribute. */
+.play .spinner { display: block; }
 
 .spinner {
-  width: 17px;
-  height: 17px;
+  flex: none;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   border: 2px solid currentColor;
   border-top-color: transparent;
