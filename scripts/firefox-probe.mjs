@@ -213,6 +213,24 @@ log.push('[probe] bg ' + await evaluate(control, async () => {
   const frame = bg?.document.getElementById('read-sparrow-playback');
   return JSON.stringify({ frame: frame !== null && frame !== undefined, frameIsolated: frame?.contentWindow?.crossOriginIsolated });
 }));
+if (args.includes('--control')) {
+  for (const action of ['modelStatus', 'modelInventory', 'systemInfo']) {
+    log.push(`[probe] control ${action} ` + String(await evaluate(control, async (a) => JSON.stringify(await browser.runtime.sendMessage({ channel: 'read-aloud:control', action: a })), action)).slice(0, 300));
+  }
+}
+if (args.includes('--download')) {
+  await evaluate(control, () => browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'downloadModel', variant: option('variant', 'q8') }).then(() => true));
+  for (let i = 0; i < 400; i += 1) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const status = await evaluate(control, async () => JSON.stringify(await browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'modelStatus' })));
+    if (String(status).includes('"cached":true')) { log.push(`[probe] model cached after ${(i + 1) * 2}s`); break; }
+  }
+}
+if (args.includes('--benchmark')) {
+  const started = Date.now();
+  log.push('[probe] benchmark ' + await evaluate(control, async () => JSON.stringify(await browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'benchmark' }))) + ` (${Date.now() - started} ms)`);
+  log.push('[probe] system ' + await evaluate(control, async () => JSON.stringify(await browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'systemInfo' }))));
+}
 console.log(log.join('\n'));
 await send('session.end').catch(() => {});
 ff.kill();

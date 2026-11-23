@@ -9,10 +9,11 @@
  * The same `offscreen.html` is loaded there in a hidden iframe: it is an extension page with the
  * same APIs and the same `chrome.runtime` messaging, so the controller, the worker and every
  * message path stay identical across browsers. The iframe lives exactly as long as the background
- * page; the controller keeps that page awake while it works (see offscreen/keep-alive.ts).
+ * page; the background keeps itself awake while the iframe exists (see keep-alive.ts).
  */
 
 import type { ContentCommand } from '../shared/messages';
+import { startKeepAlive } from './keep-alive';
 import {
   OFFSCREEN_CHANNEL,
   sendRuntimeMessage,
@@ -21,6 +22,9 @@ import {
 
 const OFFSCREEN_PATH = 'offscreen.html';
 const FRAME_ID = 'read-sparrow-playback';
+
+/** Firefox: stops the background keep-alive started with the playback iframe. */
+let stopKeepAlive: (() => void) | null = null;
 const SEND_ATTEMPTS = 40;
 const SEND_RETRY_MS = 50;
 
@@ -55,6 +59,8 @@ export async function ensureOffscreenDocument(): Promise<void> {
     frame.id = FRAME_ID;
     frame.src = chrome.runtime.getURL(OFFSCREEN_PATH);
     document.body.append(frame);
+    stopKeepAlive?.();
+    stopKeepAlive = startKeepAlive({ ping: () => chrome.runtime.getPlatformInfo() });
   } else {
     try {
       await chrome.offscreen.createDocument({
@@ -73,6 +79,8 @@ export async function ensureOffscreenDocument(): Promise<void> {
 export async function closeOffscreenDocument(): Promise<void> {
   if (__BROWSER__ === 'firefox') {
     playbackFrame()?.remove();
+    stopKeepAlive?.();
+    stopKeepAlive = null;
   } else {
     if (!(await hasOffscreenDocument())) return;
     try {

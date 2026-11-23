@@ -154,7 +154,7 @@ export function mountSystemPanel(root: HTMLElement, options: SystemPanelOptions 
     const rows: Array<[string, string]> = [
       ['WebGPU', adapterLabel(system.gpu)],
       ['Engine uses', `${backendLabel(system)} · ${system.plan.variant === 'fp32' ? 'best-quality model' : 'smaller model'}`],
-      ['CPU threads', system.isolated ? `${system.threads} of ${system.cores} cores` : '1 (cross-origin isolation unavailable)'],
+      ['CPU threads', system.isolated ? `${system.threads} of ${system.cores} cores` : __BROWSER__ === 'firefox' ? '1 (Firefox runs extension WebAssembly on one thread)' : '1 (cross-origin isolation unavailable)'],
     ];
     facts.replaceChildren(...rows.map(([term, value]) => el('div', {}, el('dt', { text: term }), el('dd', { text: value }))));
     help.hidden = system.gpu.available;

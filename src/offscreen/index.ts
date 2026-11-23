@@ -18,7 +18,6 @@ import { PlaybackController } from './controller';
 import { MediaKeys, commandForMediaKey } from './media-keys';
 import { PRODUCT_NAME } from '../shared/brand';
 import { RuntimeSettingsPort } from './settings-bridge';
-import { startKeepAlive } from './keep-alive';
 
 /** TEST_HOOK builds only: observability channel consumed by the e2e content-script hook. */
 const DEBUG_CHANNEL = 'read-aloud:debug';
@@ -67,10 +66,6 @@ const controller = new PlaybackController({
       }
     : {}),
 });
-
-// Firefox: this document is an iframe in the background event page; keep that page awake for as
-// long as the document exists (see keep-alive.ts). Chrome's offscreen document needs no help.
-if (__BROWSER__ === 'firefox') startKeepAlive({ ping: () => chrome.runtime.getPlatformInfo() });
 
 async function handleControl(request: ControlRequest): Promise<ControlResponse> {
   try {

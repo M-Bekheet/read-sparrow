@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { KEEP_ALIVE_INTERVAL_MS, startKeepAlive } from '../src/offscreen/keep-alive';
+import { KEEP_ALIVE_INTERVAL_MS, startKeepAlive } from '../src/background/keep-alive';
 
 describe('Firefox event-page keep-alive', () => {
   it('pings at once and then on an interval shorter than the 30 s idle timeout', () => {

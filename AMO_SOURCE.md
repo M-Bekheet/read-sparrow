@@ -58,4 +58,4 @@ those files from its own package.
   - `UNSAFE_VAR_ASSIGNMENT` (innerHTML) in `content.js`: Mozilla's Readability, which works on a
     detached clone of the page to find the article; nothing from it is inserted into the page.
 - Firefox-specific code paths are selected at build time (`__BROWSER__`), see
-  `src/shared/platform.ts`, `src/background/offscreen.ts` and `src/offscreen/keep-alive.ts`.
+  `src/shared/platform.ts`, `src/background/offscreen.ts` and `src/background/keep-alive.ts`.

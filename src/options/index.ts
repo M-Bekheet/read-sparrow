@@ -266,7 +266,14 @@ async function renderShortcuts(): Promise<void> {
   } catch {
     // Keep the manifest default text.
   }
-  byId('edit-shortcuts')?.addEventListener('click', () => openTab('chrome://extensions/shortcuts'));
+  byId('edit-shortcuts')?.addEventListener('click', () => {
+    if (__BROWSER__ === 'firefox') {
+      // Firefox (137+) refuses extension links to about:addons but opens its shortcut editor here.
+      void (chrome.commands as unknown as { openShortcutSettings(): Promise<void> }).openShortcutSettings();
+    } else {
+      openTab('chrome://extensions/shortcuts');
+    }
+  });
 }
 
 // --- feedback ------------------------------------------------------------------------------------
