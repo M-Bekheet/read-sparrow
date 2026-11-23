@@ -1,13 +1,14 @@
-# Chrome Web Store: privacy practices answers
+# Store privacy answers (Chrome Web Store and AMO)
 
-Paste these into the developer dashboard ("Privacy practices" tab).
+## Chrome Web Store ("Privacy practices" tab)
 
 **Single purpose description**
-Reads the current web page aloud with a neural voice that runs entirely on the user's computer,
-with sentence highlighting and a floating player.
+Reads the current web page or PDF aloud with a neural voice that runs entirely on the user's
+computer, with sentence highlighting and a floating player.
 
 **Permission justifications**: use the paragraphs in `PERMISSIONS.md` (activeTab, scripting,
-offscreen, storage, unlimitedStorage).
+offscreen, storage, unlimitedStorage, and the optional host permissions used only by the PDF
+reader).
 
 **Are you using remote code?** No. All JavaScript and WebAssembly are bundled in the package. The
 extension downloads model weights and voice vectors (data, not code) from huggingface.co after the
@@ -15,9 +16,10 @@ user clicks Download; they are executed by the bundled ONNX Runtime.
 
 **Data usage: what user data do you collect?** None of the listed categories.
 
-Reasoning: page text ("Website content") is processed in memory on the user's device to produce
-speech and is never transmitted, stored or logged. Preferences are stored with chrome.storage and
-synced only by Chrome itself. No data is sent to the developer or any third party.
+Reasoning: page and PDF text ("Website content") is processed in memory on the user's device to
+produce speech and is never transmitted, stored or logged. Preferences are stored with
+chrome.storage and synced only by Chrome itself. No data is sent to the developer or any third
+party.
 
 > Judgment call for the publisher: some reviewers expect "Website content" to be ticked whenever an
 > extension reads page text, even locally. If the review asks, tick it and state "processed locally
@@ -30,3 +32,10 @@ synced only by Chrome itself. No data is sent to the developer or any third part
 
 **Privacy policy URL**: https://m-bekheet.github.io/read-sparrow/privacy.html (publish
 `docs/privacy.html` with GitHub Pages from the `docs/` folder).
+
+## Firefox Add-ons (AMO)
+
+- **Data collection** is declared in the manifest: `browser_specific_settings.gecko.data_collection_permissions = { "required": ["none"] }`. Firefox shows "no data collection" at install.
+- **Source code**: upload `release/read-sparrow-<version>-source.zip` (built by `npm run package`); it contains `AMO_SOURCE.md` with build steps and notes on the known `web-ext lint` warnings.
+- **Privacy policy**: same URL as above.
+- **Reviewer notes** (paste): "Local text-to-speech. All code and WebAssembly are in the package (ONNX Runtime Web, pdf.js, eSpeak NG via phonemizer). After the user clicks Download, the add-on downloads model weights and voice vectors (data) from a pinned huggingface.co revision, verified with SHA-256. The PDF reader asks for a single site's host permission only when the user wants to read a PDF from that site. No data collection. Build: see AMO_SOURCE.md in the source upload. To test: open any article and click the toolbar button; accept the 92 MB download (or 326 MB with WebGPU)."

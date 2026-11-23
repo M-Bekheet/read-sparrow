@@ -26,9 +26,12 @@ jobs:
       - run: npx playwright install --with-deps chromium
       # Builds dist-fake/ first; the extension e2e tests run in headless Chromium.
       - run: npm run e2e
+      # Firefox checks over WebDriver BiDi; the ubuntu-latest image ships Firefox.
+      - run: npm run e2e:firefox
+      # Chrome zip, Firefox zip (gated on web-ext lint) and the AMO source zip.
       - run: npm run package
       - uses: actions/upload-artifact@v4
         with:
-          name: extension-zip
+          name: extension-zips
           path: release/*.zip
           if-no-files-found: error

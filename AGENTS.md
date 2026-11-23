@@ -6,18 +6,25 @@ load-bearing technical decisions. Do not change them without being told to.
 ## Stack
 
 - TypeScript (strict), no framework for UI (plain DOM + Shadow DOM). Node >= 20.
-- Build: `esbuild` via `scripts/build.mjs` → `dist/` (the unpacked extension). `npm run build`.
+- Build: `esbuild` via `scripts/build.mjs` → `dist/` (Chrome) and, with `--browser=firefox`,
+  `dist-firefox/`. One source tree: `static/manifest.json` is the Chrome manifest and
+  `scripts/manifest.mjs` derives the Firefox one. `__BROWSER__` ('chrome' | 'firefox') is a
+  build-time constant (`src/shared/platform.ts`); branch on it with literal `if/else` so the other
+  browser's code is folded away. Code uses `chrome.*` (Firefox MV3 aliases it with promises).
 - Tests: `vitest` (+ `happy-dom` for DOM tests). `npm test`. Typecheck: `npm run typecheck`.
   Lint: `npm run lint` (eslint flat config, typescript-eslint).
 - e2e: Playwright with the unpacked extension (`npm run e2e`), using the fake engine (below).
+  Firefox: `npm run e2e:firefox` (WebDriver BiDi, installed Firefox). Store zips + AMO source zip:
+  `npm run package` (fails on undocumented permissions or `web-ext lint` errors).
 
 ## Contexts (one owner each)
 
 | Context | Entry | Owns | Must not |
 | --- | --- | --- | --- |
-| Service worker | `src/background/index.ts` | action click, `chrome.commands`, inject content script (`activeTab`+`scripting`), create offscreen doc, relay messages, badge | hold state in memory that matters after being killed (use `chrome.storage.session`) |
+| Background (Chrome service worker / Firefox event page) | `src/background/index.ts` | action click, `chrome.commands`, inject content script (`activeTab`+`scripting`), PDF tabs → reader (`pdf.ts`), host the playback document (offscreen doc in Chrome, hidden iframe + keep-alive in Firefox: `offscreen.ts`, `keep-alive.ts`), relay messages, badge | hold state in memory that matters after being killed (use `chrome.storage.session`) |
 | Content script | `src/content/index.ts` (IIFE bundle) | extraction, segment map (sentence → DOM Range), highlight (CSS Custom Highlight API), auto-scroll, dblclick seek, player UI (closed Shadow DOM) | touch audio or the model; mutate page DOM except one host element for the player |
-| Offscreen document | `src/offscreen/index.ts` + `offscreen.html` | THE playback state machine, job queue, look-ahead (2 sentences), Web Audio playback, position clock | read any page DOM |
+| Playback document | `src/offscreen/index.ts` + `offscreen.html` | THE playback state machine, job queue, look-ahead (2 sentences), Web Audio playback, position clock | read any page DOM |
+| PDF reader page | `src/pdf/index.ts` + `pdf.html` | get PDF bytes (handoff token / fetch with per-site optional permission / file picker), pdf.js text extraction, paragraph layout (`layout.ts`), then load `content.js` into itself | render PDF content as HTML (textContent only), load anything remote |
 | TTS worker | `src/engine/worker.ts` (module Worker spawned by offscreen) | load model, phonemize EN/ES, tokenize, synthesize, word timings | know about playback state |
 
 Shared code lives in `src/shared/` (message types, language/voice data, settings, ids). Pure logic
@@ -77,6 +84,24 @@ the chrome-API glue.
   via the build flag `--fake` (`npm run build:fake`) for e2e tests. A separate `--test-hook` build keeps the real engine
   and adds e2e observability (`__TEST_HOOK__`); it is never part of a normal build.
 
+## Firefox and PDF decisions
+
+- Firefox has no offscreen API and no extension service worker: the event page loads
+  `offscreen.html` in an iframe. Firefox suspends an event page after 30 s without API calls *from
+  the background page itself* (iframe calls, audio, workers and ports don't count; measured), so
+  the background pings `runtime.getPlatformInfo` every 20 s while the iframe exists.
+- Firefox extension pages are never cross-origin isolated (bug 1673477): WASM is single-threaded
+  there (RTF ≈ 2.6 on an M-series Mac). Don't promise real-time CPU playback in Firefox.
+- PDFs: neither browser lets content scripts read its PDF viewer. Chrome: a function injected into
+  the PDF tab (activeTab) fetches the PDF same-origin and the bytes are handed to `pdf.html` via
+  IndexedDB (`src/shared/pdf-handoff.ts`, single-use token, pruned after 5 min). Firefox: the reader
+  fetches `src` and asks `permissions.request` for that one origin
+  (`optional_host_permissions: http://*/*, https://*/*`, nothing granted at install).
+- pdf.js: `pdfjs-dist` 6.5.438, the published `.min` builds unmodified (bundle alias + copied
+  worker). Text only: `disableFontFace`, no XFA, no cMap/font/wasm URLs (nothing remote).
+  Chrome minimum is 126 because pdf.js uses `URL.parse`. Firefox minimum 140 (Highlight API).
+- Firefox add-on ID `read-sparrow@m-bekheet.github.io` is permanent once listed on AMO.
+
 ## Languages and voices
 
 Language support is data in `src/shared/languages.ts` (locale, splitter locale, phonemizer, curated
@@ -89,6 +114,7 @@ voices, default voice, hidden voices). Only `en` and `es`. Curated list and defa
   effectiveSpeed), langOverride: 'auto'|'en'|'es', autoScroll, highlight: 'word'|'sentence'|'off',
   highlightColor: '#rrggbb' }`. The highlighter derives fills and a >= 3:1 underline from the color
   per page background (`chooseHighlightPalette`).
+- IndexedDB `read-sparrow-pdf`: transient PDF handoffs (Chrome), deleted when taken.
 - `chrome.storage.local`: `{ backend: 'auto'|'webgpu'|'wasm', modelVariant: 'auto'|'q8'|'fp32',
   gpuFailed, lastDevice, modelDownloaded, playerPosition, idleUnloadMin: 1|5|15|30|0 }`
   (normalized in `src/shared/settings.ts`).
@@ -115,6 +141,8 @@ voices, default voice, hidden voices). Only `en` and `es`. Curated list and defa
 - Keep changes scoped to the task you were given. No unrelated refactors.
 - Commit in small, focused commits that follow `PLAN.md` (one plan item per commit where practical).
   Never commit with failing gates.
-- All gates must pass before you finish: `npm run typecheck && npm run lint && npm test && npm run build`.
+- All gates must pass before you finish: `npm run typecheck && npm run lint && npm test && npm run build`
+  (and `npm run build:firefox` when touching anything browser-specific).
 - Prefer small pure functions with unit tests over clever glue.
-- No telemetry, no analytics, no network calls except model/voice downloads from huggingface.co.
+- No telemetry, no analytics, no network calls except model/voice downloads from huggingface.co
+  and, in the PDF reader, the PDF the user asked to read from its own site.

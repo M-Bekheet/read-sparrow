@@ -10,6 +10,13 @@ First public release.
 
 ### Added
 
+- Firefox support (Firefox 140+ on desktop) from the same code: per-browser manifests generated at
+  build time, the playback document hosted by the Firefox event page, and a keep-alive so Firefox
+  does not suspend a reading session.
+- PDF reading: a click on a PDF opens it in Read Sparrow's PDF reader (text extracted locally with
+  pdf.js), with the same player, highlighting and paragraph navigation. Local PDF files open by
+  file picker or drag and drop. Scanned, protected and invalid PDFs get a clear message.
+- `npm run package` produces the Chrome zip, the Firefox zip and the AMO source zip.
 - Reads web pages aloud with Kokoro-82M running locally (WebGPU with the fp32 model, or
   multi-threaded WebAssembly with the q8 model), in English and Spanish, with 31 voices.
 - Main-content extraction, sentence and word highlighting, auto-scroll that pauses when you scroll,
@@ -24,7 +31,8 @@ First public release.
 - Settings, one page per sidebar link: reading options (highlight style and color, auto-scroll,
   idle unload), voice models, a system check with WebGPU details and a 5-second speed test,
   shortcuts, help and feedback, about.
-- Read Sparrow logo for the toolbar icon and the extension pages.
+- Read Sparrow name and logo for the toolbar icon and the extension pages (Kokoro is the voice
+  engine, credited in Settings).
 - First-run onboarding page.
 - Feedback: a prefilled GitHub issue link (version, browser and backend only) and a contact link; a
   one-time rating prompt after three successful listening sessions.

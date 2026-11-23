@@ -2,15 +2,15 @@
 
 Effective date: 23 November 2026
 
-Read Sparrow is a Chrome extension that reads web pages aloud with a voice model that runs on
-your computer. It is free, open source and has no backend.
+Read Sparrow is a browser extension for Chrome and Firefox that reads web pages and PDFs aloud with
+a voice model that runs on your computer. It is free, open source and has no backend.
 
 ## The short version
 
-- The text of the pages you listen to never leaves your computer.
+- The text of the pages and PDFs you listen to never leaves your computer.
 - There are no analytics, no tracking, no accounts and no ads.
 - The only network requests the extension makes download the voice model and voices from
-  huggingface.co.
+  huggingface.co and, when you use the PDF reader, the PDF you are reading from its own website.
 
 ## What the extension processes
 
@@ -19,9 +19,17 @@ reads the text of that page in that tab, splits it into sentences and turns it i
 computer. The text is held in memory only while reading and is never stored, logged or sent
 anywhere. The extension cannot see pages you have not activated.
 
+**PDFs.** When you click the toolbar icon on a PDF, the PDF opens in the extension's PDF reader,
+which extracts its text on your computer and reads it the same way. In Chrome the PDF is copied out
+of the tab you activated; in Firefox the reader downloads it from the website you are viewing,
+after you allow that one site. PDF files you choose or drop into the reader are read from your
+disk. The PDF and its text are kept in memory only while the reader tab is open (a copy handed
+from the tab to the reader is stored in the extension's local storage for a few seconds and then
+deleted) and are never sent anywhere.
+
 **Preferences.** Your voice choices, speed, highlight style and similar settings are saved with
-`chrome.storage`. If Chrome sync is on, Chrome syncs these preferences across your signed-in
-browsers; the extension developer never receives them. Machine-specific state (backend, model
+the browser's extension storage. If browser sync is on, your browser (Chrome or Firefox) syncs
+these preferences across your signed-in browsers; the extension developer never receives them. Machine-specific state (backend, model
 choice, player position, how many listening sessions finished, for a one-time rating prompt) stays
 on this computer.
 
@@ -31,8 +39,7 @@ settings.
 
 ## Network requests
 
-The extension contacts one host, `huggingface.co` (and the content delivery network it redirects
-to), only to:
+The extension contacts `huggingface.co` (and the content delivery network it redirects to) only to:
 
 1. download the voice model files after you click Download,
 2. download a voice file (about 0.5 MB) the first time you use that voice,
@@ -41,17 +48,23 @@ to), only to:
 These requests contain no page text and no personal data beyond what any web request carries (such
 as your IP address, which Hugging Face receives as the host).
 
+In the PDF reader, the extension also downloads the PDF you asked it to read from the website that
+serves it, exactly as your browser already did to show it, with your browser's normal cookies for
+that site. In Firefox this happens only after you allow that site; you can withdraw the permission
+in the browser's add-on settings at any time.
+
 ## Links you choose to open
 
 The settings page has links to report a bug on GitHub, open a contact form, visit the developer's
-website, buy the developer a coffee, or rate the extension on the Chrome Web Store. They open
+website, buy the developer a coffee, or rate the extension on the Chrome Web Store or Firefox Add-ons. They open
 normal web pages, governed by those sites' own privacy policies. A bug report link pre-fills only
 the extension version, browser version and speech backend; you can edit it before submitting.
 
 ## Data sharing and sale
 
 No data is collected, so none is sold, shared or used for advertising, credit decisions or any
-purpose other than reading pages aloud on your computer.
+purpose other than reading pages and PDFs aloud on your computer. In Firefox's terms, the add-on
+declares that it collects no data (`data_collection_permissions: none`).
 
 ## Changes and contact
 

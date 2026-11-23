@@ -15,7 +15,11 @@ these matters to you.
 
 - **Above 2× on WebAssembly** for fast CPUs, with an automatic cap based on the measured speed.
 - **More languages** as Kokoro and the G2P support them.
-- **Iframes, shadow-DOM content and PDFs.**
+- **Iframes and shadow-DOM content.**
+- **PDF reader:** password-protected PDFs, reading while later pages are still being prepared, OCR
+  for scanned PDFs (only if a local, lightweight option exists).
+- **Firefox on the CPU:** faster than real time needs multi-threaded WASM, which Firefox does not
+  allow in extensions yet (bug 1673477).
 - **A permissive English G2P** to replace eSpeak NG, which would allow a more permissive license
   than the GPL.
 

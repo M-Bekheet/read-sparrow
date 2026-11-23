@@ -52,8 +52,8 @@ export function adapterLabel(gpu: SystemInfo['gpu']): string {
 export const WEBGPU_HELP: readonly string[] = IS_FIREFOX
   ? [
       'Update Firefox to the latest version (Menu → Help → About Firefox).',
-      'WebGPU is not yet turned on in Firefox for every operating system and GPU. about:support lists it under Graphics → WebGPU.',
-      'Reading still works without WebGPU, using WASM on the CPU. It is slower, so the smaller model is recommended.',
+      'Firefox has WebGPU on Windows and on Apple-silicon Macs, not yet on Linux or Intel Macs. about:support lists it under Graphics → WebGPU.',
+      'Without WebGPU, Firefox runs the voice on a single CPU thread, which on most computers is slower than real time: expect pauses between sentences. Chrome can use several threads and is faster there.',
     ]
   : [
       'Update Chrome to the latest version (Settings → About Chrome).',
