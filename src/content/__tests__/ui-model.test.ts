@@ -50,7 +50,7 @@ describe('formatting', () => {
   it('formats speed with one decimal and clamps the range', () => {
     expect(formatSpeed(1)).toBe('1.0x');
     expect(formatSpeed(0.85)).toBe('0.9x');
-    expect(formatSpeed(5)).toBe('2.0x');
+    expect(formatSpeed(5)).toBe('3.0x');
   });
 
   it('formats download sizes in MB', () => {

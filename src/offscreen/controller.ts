@@ -57,6 +57,7 @@ import {
   DEFAULT_SPEED,
   DEFAULT_SYNC_SETTINGS,
   clampSpeed,
+  effectiveSpeed,
   resolveVoice,
   type EngineDevice as SettingsDevice,
   type LangOverride,
@@ -146,8 +147,6 @@ export interface ControllerConfig {
   modelStatusTimeoutMs: number;
   loadTimeoutMs: number;
   synthesisTimeoutMs: number;
-  /** Tell the service worker to close the offscreen document after this much idle time. */
-  idleCloseMs: number;
   /** A paused session stops itself after this long. */
   pausedTimeoutMs: number;
 }
@@ -161,7 +160,6 @@ export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
   modelStatusTimeoutMs: 15_000,
   loadTimeoutMs: 120_000,
   synthesisTimeoutMs: 45_000,
-  idleCloseMs: 5 * 60_000,
   pausedTimeoutMs: 10 * 60_000,
 };
 
@@ -340,6 +338,7 @@ const ONCE_NOTICES: ReadonlySet<NoticeKind> = new Set<NoticeKind>([
   'languageUnsupported',
   'slowDevice',
   'engineReloaded',
+  'speedCapped',
 ]);
 
 function formatMegabytes(bytes: number | undefined): string {
@@ -1333,10 +1332,17 @@ export class PlaybackController {
         text,
         lang,
         voice: this.voiceFor(lang),
-        speed: this.speed,
+        speed: this.synthesisSpeed(),
       },
     });
     this.armSynthesisWatchdog();
+  }
+
+  /** The requested speed, capped at 2× on WASM (it cannot synthesize 3× in real time; D4). */
+  private synthesisSpeed(): number {
+    const speed = effectiveSpeed(this.speed, this.engineDevice);
+    if (speed < this.speed) this.emitNotice('speedCapped');
+    return speed;
   }
 
   /** Coalesces a burst of interruptions into one synthesis request for the final target. */
@@ -1965,13 +1971,15 @@ export class PlaybackController {
     // A download started from the options page keeps the document (and its worker) alive.
     const idle =
       this.controlDownload === null && (state === 'idle' || state === 'finished' || state === 'error');
-    if (idle) {
+    // The user picks the idle unload delay in Settings (0 = keep the model loaded).
+    const idleMinutes = this.local.idleUnloadMin;
+    if (idle && idleMinutes > 0) {
       if (this.idleTimer === null) {
         this.idleTimer = setTimeout(() => {
           this.idleTimer = null;
           this.closeOffscreen?.();
           this.dispose();
-        }, this.config.idleCloseMs);
+        }, idleMinutes * 60_000);
       }
     } else if (this.idleTimer !== null) {
       clearTimeout(this.idleTimer);

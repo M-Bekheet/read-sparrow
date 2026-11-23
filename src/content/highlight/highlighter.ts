@@ -8,6 +8,7 @@
  */
 
 import type { SegmentMapLike } from '../text/types';
+import type { HighlightStyle } from '../../shared/settings';
 import {
   LIGHT_BACKGROUND,
   DARK_BACKGROUND,
@@ -48,6 +49,8 @@ export interface HighlighterOptions {
   prefersDark?: () => boolean;
   /** Test seam; defaults to `CSS.highlights` + `new Highlight()`. */
   highlightApi?: HighlightApi | null;
+  /** Word + sentence (default), sentence only, or nothing painted. */
+  style?: HighlightStyle;
 }
 
 type HighlightCtor = new (...ranges: Range[]) => Highlight;
@@ -100,8 +103,10 @@ export class Highlighter {
   private readonly cssByElement = new WeakMap<Element, string>();
   private fallbackCss: string | null = null;
   private active = false;
+  private style: HighlightStyle = 'word';
 
   constructor(options: HighlighterOptions) {
+    this.style = options.style ?? 'word';
     this.document = options.document;
     this.segmentMap = options.segmentMap;
     this.onSkip = options.onSkip;
@@ -183,13 +188,25 @@ export class Highlighter {
 
   /** Paints a clicked word immediately after a double-click seek (SK-3). */
   showOptimistic(range: Range): void {
-    if (!this.active) return;
+    if (!this.active || this.style !== 'word') return;
     this.sentenceHighlight?.clear();
     if (this.wordHighlight !== null) {
       const target = this.copyInto('word', range);
       this.wordHighlight.clear();
       this.wordHighlight.add(target);
       this.registerWord(WORD_HIGHLIGHT);
+    }
+  }
+
+  /** Applies the Settings highlight style live; the next position repaints with it. */
+  setStyle(style: HighlightStyle): void {
+    if (style === this.style) return;
+    this.style = style;
+    if (style === 'off') {
+      this.sentenceHighlight?.clear();
+      this.wordHighlight?.clear();
+    } else if (style === 'sentence') {
+      this.wordHighlight?.clear();
     }
   }
 
@@ -263,11 +280,11 @@ export class Highlighter {
   private paint(sentenceRange: Range, wordRange: Range | null, estimated: boolean): void {
     if (this.sentenceHighlight !== null) {
       this.sentenceHighlight.clear();
-      this.sentenceHighlight.add(sentenceRange);
+      if (this.style !== 'off') this.sentenceHighlight.add(sentenceRange);
     }
     if (this.wordHighlight !== null) {
       this.wordHighlight.clear();
-      if (wordRange !== null) this.wordHighlight.add(wordRange);
+      if (wordRange !== null && this.style === 'word') this.wordHighlight.add(wordRange);
       this.registerWord(estimated ? WORD_ESTIMATED_HIGHLIGHT : WORD_HIGHLIGHT);
     }
   }

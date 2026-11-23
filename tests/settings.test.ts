@@ -5,6 +5,7 @@ import {
   MAX_SPEED,
   MIN_SPEED,
   clampSpeed,
+  effectiveSpeed,
   isEngineDevice,
   isLangOverride,
   normalizeLocalSettings,
@@ -20,6 +21,7 @@ describe('settings defaults', () => {
       speed: 1,
       langOverride: 'auto',
       autoScroll: true,
+      highlight: 'word',
     });
     expect(DEFAULT_LOCAL_SETTINGS).toEqual({
       backend: 'auto',
@@ -28,6 +30,7 @@ describe('settings defaults', () => {
       lastDevice: null,
       modelDownloaded: false,
       playerPosition: null,
+      idleUnloadMin: 5,
     });
   });
 
@@ -44,12 +47,14 @@ describe('settings defaults', () => {
       speed: 9,
       langOverride: 'fr',
       autoScroll: 'yes',
+      highlight: 'blink',
     });
     expect(normalized).toEqual({
       voiceByLang: { en: 'af_heart', es: 'ef_dora' },
       speed: MAX_SPEED,
       langOverride: 'auto',
       autoScroll: true,
+      highlight: 'word',
     });
 
     expect(normalizeSyncSettings({ voiceByLang: { en: 'bf_emma', es: 'em_santa' } }).voiceByLang).toEqual({
@@ -58,7 +63,20 @@ describe('settings defaults', () => {
     });
   });
 
-  it('clamps speed to the 0.5–2.0 range in 0.1 steps', () => {
+  it('caps the effective speed at 2× on WASM only (D4)', () => {
+    expect(effectiveSpeed(3, 'webgpu')).toBe(3);
+    expect(effectiveSpeed(3, 'wasm')).toBe(2);
+    expect(effectiveSpeed(1.5, 'wasm')).toBe(1.5);
+    expect(effectiveSpeed(9, 'none')).toBe(MAX_SPEED);
+  });
+
+  it('keeps only known idle-unload choices', () => {
+    expect(normalizeLocalSettings({ idleUnloadMin: 0 }).idleUnloadMin).toBe(0);
+    expect(normalizeLocalSettings({ idleUnloadMin: 15 }).idleUnloadMin).toBe(15);
+    expect(normalizeLocalSettings({ idleUnloadMin: 7 }).idleUnloadMin).toBe(5);
+  });
+
+  it('clamps speed to the 0.5–3.0 range in 0.1 steps', () => {
     expect(clampSpeed(1)).toBe(1);
     expect(clampSpeed(0.1)).toBe(MIN_SPEED);
     expect(clampSpeed(3)).toBe(MAX_SPEED);
@@ -76,6 +94,7 @@ describe('settings defaults', () => {
       lastDevice: null,
       modelDownloaded: true,
       playerPosition: null,
+      idleUnloadMin: 5,
     });
     expect(normalizeLocalSettings({ backend: 'cpu', modelVariant: 'fp16' })).toMatchObject({
       backend: 'auto',

@@ -246,7 +246,7 @@ describe('Player', () => {
       expect(slider).not.toBeNull();
       if (slider === null) return;
       expect(slider.min).toBe('0.5');
-      expect(slider.max).toBe('2');
+      expect(slider.max).toBe('3');
       expect(slider.step).toBe('0.1');
 
       for (const speed of ['1.1', '1.2', '1.3', '1.4']) {

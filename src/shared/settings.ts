@@ -22,9 +22,20 @@ export const LANG_OVERRIDES: readonly LangOverride[] = ['auto', 'en', 'es'];
 export type EngineDevice = 'webgpu' | 'wasm';
 
 export const MIN_SPEED = 0.5;
-export const MAX_SPEED = 2;
+/** Highest speed the slider offers. Above `MAX_WASM_SPEED` it needs WebGPU (D4). */
+export const MAX_SPEED = 3;
+/** WASM synthesizes at about real time, so faster requests are capped here on WASM. */
+export const MAX_WASM_SPEED = 2;
 export const SPEED_STEP = 0.1;
 export const DEFAULT_SPEED = 1;
+
+export type HighlightStyle = 'word' | 'sentence' | 'off';
+
+export const HIGHLIGHT_STYLES: readonly HighlightStyle[] = ['word', 'sentence', 'off'];
+
+/** Minutes without playback before the model is unloaded (0 = keep it loaded). */
+export const IDLE_UNLOAD_CHOICES = [1, 5, 15, 30, 0] as const;
+export type IdleUnloadMinutes = (typeof IDLE_UNLOAD_CHOICES)[number];
 
 export interface PlayerPosition {
   x: number;
@@ -36,6 +47,8 @@ export interface SyncSettings {
   speed: number;
   langOverride: LangOverride;
   autoScroll: boolean;
+  /** Word + sentence (default), sentence only, or no highlight. */
+  highlight: HighlightStyle;
 }
 
 export interface LocalSettings {
@@ -49,6 +62,7 @@ export interface LocalSettings {
   lastDevice: EngineDevice | null;
   modelDownloaded: boolean;
   playerPosition: PlayerPosition | null;
+  idleUnloadMin: IdleUnloadMinutes;
 }
 
 export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
@@ -59,6 +73,7 @@ export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
   speed: DEFAULT_SPEED,
   langOverride: 'auto',
   autoScroll: true,
+  highlight: 'word',
 };
 
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
@@ -68,12 +83,27 @@ export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   lastDevice: null,
   modelDownloaded: false,
   playerPosition: null,
+  idleUnloadMin: 5,
 };
 
 export function clampSpeed(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_SPEED;
   const clamped = Math.min(MAX_SPEED, Math.max(MIN_SPEED, value));
   return Math.round(clamped * 10) / 10;
+}
+
+/** The speed the engine can actually produce on a device (WASM tops out at 2×). */
+export function effectiveSpeed(speed: number, device: EngineDevice | 'none' | string): number {
+  const clamped = clampSpeed(speed);
+  return device === 'wasm' ? Math.min(clamped, MAX_WASM_SPEED) : clamped;
+}
+
+export function isHighlightStyle(value: unknown): value is HighlightStyle {
+  return value === 'word' || value === 'sentence' || value === 'off';
+}
+
+function isIdleUnload(value: unknown): value is IdleUnloadMinutes {
+  return (IDLE_UNLOAD_CHOICES as readonly unknown[]).includes(value);
 }
 
 export function isLangOverride(value: unknown): value is LangOverride {
@@ -109,6 +139,7 @@ export function normalizeSyncSettings(raw: unknown): SyncSettings {
     speed: typeof source.speed === 'number' ? clampSpeed(source.speed) : DEFAULT_SPEED,
     langOverride: isLangOverride(source.langOverride) ? source.langOverride : 'auto',
     autoScroll: typeof source.autoScroll === 'boolean' ? source.autoScroll : true,
+    highlight: isHighlightStyle(source.highlight) ? source.highlight : 'word',
   };
 }
 
@@ -127,6 +158,7 @@ export function normalizeLocalSettings(raw: unknown): LocalSettings {
         ? source.modelDownloaded
         : DEFAULT_LOCAL_SETTINGS.modelDownloaded,
     playerPosition: isPlayerPosition(source.playerPosition) ? source.playerPosition : null,
+    idleUnloadMin: isIdleUnload(source.idleUnloadMin) ? source.idleUnloadMin : DEFAULT_LOCAL_SETTINGS.idleUnloadMin,
   };
 }
 
@@ -136,12 +168,7 @@ function hasStorage(area: 'sync' | 'local'): boolean {
 
 export async function getSyncSettings(): Promise<SyncSettings> {
   if (!hasStorage('sync')) return { ...DEFAULT_SYNC_SETTINGS, voiceByLang: { ...DEFAULT_SYNC_SETTINGS.voiceByLang } };
-  const stored = await chrome.storage.sync.get([
-    'voiceByLang',
-    'speed',
-    'langOverride',
-    'autoScroll',
-  ]);
+  const stored = await chrome.storage.sync.get(Object.keys(DEFAULT_SYNC_SETTINGS));
   return normalizeSyncSettings(stored);
 }
 

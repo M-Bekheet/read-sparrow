@@ -121,6 +121,7 @@ const ONCE_NOTICES: ReadonlySet<NoticeKind> = new Set<NoticeKind>([
   'languageUnsupported',
   'slowDevice',
   'engineReloaded',
+  'speedCapped',
 ]);
 
 export function noticeText(kind: NoticeKind, message?: string): string | null {
@@ -133,6 +134,8 @@ export function noticeText(kind: NoticeKind, message?: string): string | null {
       return 'This device may read slower than real time.';
     case 'engineReloaded':
       return 'Voice engine reloaded.';
+    case 'speedCapped':
+      return 'Speeds above 2× need WebGPU; reading at 2×.';
     case 'sessionReplaced':
       return 'Stopped';
     case 'downloadStarted':
@@ -615,6 +618,7 @@ export class Session {
     const previous = this.settings.sync;
     this.settings.sync = { ...next, voiceByLang: { ...next.voiceByLang } };
     if (next.autoScroll !== previous.autoScroll) this.autoScroll?.setEnabled(next.autoScroll);
+    if (next.highlight !== previous.highlight) this.highlighter?.setStyle(next.highlight);
     if (!this.active || !this.sessionStarted) {
       this.render();
       return;
@@ -833,6 +837,7 @@ export class Session {
       root: extraction.root,
       onSkip: (sentenceId) => this.skipSentence(sentenceId),
       prefersDark: () => this.prefersDark(),
+      style: this.settings.sync.highlight,
       ...(this.highlightApi === undefined ? {} : { highlightApi: this.highlightApi }),
     });
     this.highlighter.start();

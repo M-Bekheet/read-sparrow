@@ -12,6 +12,7 @@
 
 import { AutoTokenizer, StyleTextToSpeech2Model, Tensor, env } from '@huggingface/transformers';
 import { getVoice, type Lang } from '../shared/languages';
+import { clampSpeed } from '../shared/settings';
 import { isWebGpuAvailable } from './device';
 import {
   fallbackPlan,
@@ -441,10 +442,6 @@ export function assertVoiceForLang(voiceId: string, lang: Lang): void {
   }
 }
 
-function clampSpeed(speed: number): number {
-  if (!Number.isFinite(speed)) return 1;
-  return Math.min(2, Math.max(0.5, Math.round(speed * 10) / 10));
-}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

@@ -82,6 +82,40 @@ describe('Highlighter', () => {
     expect(api.registry.size).toBe(0);
   });
 
+  it('honours the sentence-only and off styles, live (Settings)', () => {
+    const { document } = loadFixture('news-article.html');
+    const extraction = extract(document, { mode: 'main' });
+    const sentence = extraction.sentences[0];
+    if (sentence === undefined) throw new Error('no sentence');
+    const highlighter = new Highlighter({
+      document,
+      segmentMap: extraction.segmentMap,
+      onSkip: () => {},
+      root: extraction.root,
+      highlightApi: api.api,
+      style: 'sentence',
+    });
+    highlighter.start();
+    const position = { sentenceId: sentence.id, charStart: 0, charEnd: 5, estimated: false };
+    const result = highlighter.setPosition(position);
+    expect(api.registry.get('kokoro-sentence')?.size).toBe(1);
+    expect(api.registry.get(WORD_HIGHLIGHT)?.size).toBe(0);
+
+    highlighter.setStyle('off');
+    expect(api.registry.get('kokoro-sentence')?.size).toBe(0);
+    const offResult = highlighter.setPosition(position);
+    // Nothing painted, but the range still comes back for auto-scroll.
+    expect(offResult.status).toBe('ok');
+    expect(result.status).toBe('ok');
+    expect(api.registry.get('kokoro-sentence')?.size).toBe(0);
+    expect(api.registry.get(WORD_HIGHLIGHT)?.size).toBe(0);
+
+    highlighter.setStyle('word');
+    highlighter.setPosition(position);
+    expect(api.registry.get(WORD_HIGHLIGHT)?.size).toBe(1);
+    highlighter.destroy();
+  });
+
   it('switches to the underline-only highlight name in estimated mode (HL-2)', () => {
     const { document } = loadFixture('news-article.html');
     const extraction = extract(document, { mode: 'main' });

@@ -1,3 +1,5 @@
+import { clampSpeed } from '../shared/settings';
+
 /**
  * Deterministic fake TTS engine used by tests and by the `FAKE_ENGINE=1` build.
  *
@@ -33,7 +35,7 @@ export interface FakeTimingOptions {
 
 /** Word boundaries and durations are pure so they can be unit-tested without audio. */
 export function fakeWordTimings(text: string, options: FakeTimingOptions): WordTiming[] {
-  const speed = Math.min(2, Math.max(0.5, options.speed || 1));
+  const speed = clampSpeed(options.speed || 1);
   const words = splitWords(text);
   const timings: WordTiming[] = [];
   let cursor = LEAD_IN_SECONDS;

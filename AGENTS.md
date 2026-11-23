@@ -85,9 +85,11 @@ voices, default voice, hidden voices). Only `en` and `es`. Curated list and defa
 
 ## Storage
 
-- `chrome.storage.sync`: `{ voiceByLang: {en, es}, speed, langOverride: 'auto'|'en'|'es', autoScroll }`.
+- `chrome.storage.sync`: `{ voiceByLang: {en, es}, speed (0.5–3; WASM capped at 2 via
+  effectiveSpeed), langOverride: 'auto'|'en'|'es', autoScroll, highlight: 'word'|'sentence'|'off' }`.
 - `chrome.storage.local`: `{ backend: 'auto'|'webgpu'|'wasm', modelVariant: 'auto'|'q8'|'fp32',
-  gpuFailed, lastDevice, modelDownloaded, playerPosition }` (normalized in `src/shared/settings.ts`).
+  gpuFailed, lastDevice, modelDownloaded, playerPosition, idleUnloadMin: 1|5|15|30|0 }`
+  (normalized in `src/shared/settings.ts`).
 - Model binaries: Cache API (Transformers.js cache + voices cache).
 
 ## Rules for implementers

@@ -58,7 +58,7 @@ export interface PlayerOptions {
 
 const TOOLBAR_HEIGHT = 44;
 const SPEED_DEBOUNCE_MS = 250;
-const TICK_VALUES = [0.75, 1, 1.25, 1.5, 2] as const;
+const TICK_VALUES = [1, 1.5, 2, 2.5, 3] as const;
 
 export class Player {
   private readonly document: Document;

@@ -100,7 +100,9 @@ export type NoticeKind =
   | 'languageUnsupported'
   | 'sessionReplaced'
   | 'slowDevice'
-  | 'engineReloaded';
+  | 'engineReloaded'
+  /** Speeds above 2× need WebGPU; WASM reads at 2×. */
+  | 'speedCapped';
 
 // ---------------------------------------------------------------------------------------------
 // content → offscreen (commands)

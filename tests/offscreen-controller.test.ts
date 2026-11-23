@@ -284,6 +284,7 @@ async function createHarness(
       speed: 1,
       langOverride: 'auto' as const,
       autoScroll: true,
+      highlight: 'word' as const,
       ...options.sync,
     },
     engine: options.engine ?? ('wasm' as 'webgpu' | 'wasm'),
@@ -406,6 +407,19 @@ describe('controller: start and look-ahead', () => {
     expect(h.lastState()).toBe('playing');
     expect(h.ctx.sources.length).toBeGreaterThan(0);
     expect(h.controller.snapshot().index).toBe(0);
+  });
+
+  it('caps 3× at 2× on WASM with a one-time notice, but not on WebGPU (D4)', async () => {
+    const h = await createHarness({ sync: { speed: 3 } });
+    await h.start();
+    expect(synthesizeRequests(h.engine())[0]?.request?.speed).toBe(2);
+    expect(h.notices().filter((kind) => kind === 'speedCapped')).toHaveLength(1);
+
+    const gpu = await createHarness({ sync: { speed: 3 }, engine: 'webgpu' });
+    gpu.engine().device = 'webgpu';
+    await gpu.start();
+    expect(synthesizeRequests(gpu.engine())[0]?.request?.speed).toBe(3);
+    expect(gpu.notices()).not.toContain('speedCapped');
   });
 
   it('requests the current sentence plus two look-ahead sentences (PB-4)', async () => {
