@@ -163,6 +163,10 @@ async function checkManifest() {
   const manifest = JSON.parse(await readFile(path, 'utf8'));
 
   if (manifest.manifest_version !== 3) throw new Error('manifest.json must be Manifest V3');
+  const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
+  if (manifest.version !== pkg.version) {
+    throw new Error(`manifest.json version ${manifest.version} must match package.json version ${pkg.version}`);
+  }
   if (manifest.background?.type !== 'module') {
     throw new Error('manifest.json background.service_worker must have "type": "module"');
   }

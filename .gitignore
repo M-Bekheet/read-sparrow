@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 test-results/
 playwright-report/
@@ -6,3 +6,4 @@ coverage/
 .DS_Store
 dist-fake
 dist-test
+release/
