@@ -12,7 +12,6 @@
  */
 
 import { FakeEngine } from './fake';
-import { isWebGpuAvailable } from './device';
 import { GpuFailure } from './errors';
 import {
   isWorkerRequest,
@@ -26,10 +25,9 @@ import {
   clearModel,
   isModelCached,
   modelBytes,
-  modelVariantForDevice,
   type ModelVariant,
 } from './download';
-import { KokoroEngine } from './kokoro';
+import { KokoroEngine, resolveModelPlan } from './kokoro';
 import type { EngineDevice, EngineError, EngineProgress, TtsEngine } from './types';
 import type {
   EngineCancelRequest,
@@ -114,7 +112,7 @@ function createEngine(): TtsEngine {
 }
 
 function loadKey(options: EngineLoadRequest['opts']): string {
-  return [__FAKE_ENGINE__ ? 'fake' : 'kokoro', options.device, options.wasmPaths ?? ''].join('|');
+  return [__FAKE_ENGINE__ ? 'fake' : 'kokoro', options.device, options.variant ?? 'auto', options.wasmPaths ?? ''].join('|');
 }
 
 /** A message is stale when its session ended or a newer generation superseded it. */
@@ -171,6 +169,7 @@ async function handleLoad(request: EngineLoadRequest): Promise<void> {
       ...(request.opts.downloadVariant === undefined
         ? {}
         : { downloadVariant: request.opts.downloadVariant }),
+      ...(request.opts.variant === undefined ? {} : { variant: request.opts.variant }),
       signal: abort.signal,
       onProgress: (progress) => postProgress(scope, progress),
     });
@@ -267,14 +266,14 @@ async function handleModelStatus(request: Extract<WorkerRequest, { type: 'modelS
     return;
   }
   try {
-    const resolved: 'webgpu' | 'wasm' =
-      request.device === 'auto' ? ((await isWebGpuAvailable()) ? 'webgpu' : 'wasm') : request.device;
-    const variant: ModelVariant = modelVariantForDevice(resolved);
+    const plan = await resolveModelPlan(request.device, request.variant ?? 'auto');
+    const variant: ModelVariant = plan.variant;
     const cached = await isModelCached(variant);
     const event: ModelStatusEvent = {
       type: 'modelStatus',
       ...scope,
       variant,
+      device: plan.device,
       cached,
       bytes: modelBytes(variant),
     };

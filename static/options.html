@@ -17,14 +17,18 @@
       <section class="panel" aria-labelledby="engine-heading">
         <h2 id="engine-heading">Voice engine</h2>
         <fieldset class="choices">
-          <legend class="visually-hidden">Model variant</legend>
+          <legend class="visually-hidden">Backend</legend>
           <label class="choice">
-            <input type="radio" name="engine" value="webgpu" />
-            <span><strong>WebGPU</strong> — fastest, larger fp32 model</span>
+            <input type="radio" name="backend" value="auto" />
+            <span><strong>Auto</strong> — WebGPU when available, otherwise WASM</span>
           </label>
           <label class="choice">
-            <input type="radio" name="engine" value="wasm" />
-            <span><strong>WASM</strong> — works everywhere, smaller q8 model</span>
+            <input type="radio" name="backend" value="webgpu" />
+            <span><strong>Force WebGPU</strong> — troubleshooting</span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="backend" value="wasm" />
+            <span><strong>Force WASM</strong> — works everywhere, slower</span>
           </label>
         </fieldset>
         <p class="hint" id="engine-note">

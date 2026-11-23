@@ -5,7 +5,7 @@ import {
   MAX_SPEED,
   MIN_SPEED,
   clampSpeed,
-  isEnginePreference,
+  isEngineDevice,
   isLangOverride,
   normalizeLocalSettings,
   normalizeSyncSettings,
@@ -22,7 +22,10 @@ describe('settings defaults', () => {
       autoScroll: true,
     });
     expect(DEFAULT_LOCAL_SETTINGS).toEqual({
-      engine: 'webgpu',
+      backend: 'auto',
+      modelVariant: 'auto',
+      gpuFailed: false,
+      lastDevice: null,
       modelDownloaded: false,
       playerPosition: null,
     });
@@ -66,12 +69,22 @@ describe('settings defaults', () => {
   });
 
   it('normalizes local settings and player position', () => {
-    expect(normalizeLocalSettings({ engine: 'wasm', modelDownloaded: true })).toEqual({
-      engine: 'wasm',
+    expect(normalizeLocalSettings({ backend: 'wasm', modelVariant: 'fp32', modelDownloaded: true })).toEqual({
+      backend: 'wasm',
+      modelVariant: 'fp32',
+      gpuFailed: false,
+      lastDevice: null,
       modelDownloaded: true,
       playerPosition: null,
     });
-    expect(normalizeLocalSettings({ engine: 'cpu' }).engine).toBe('webgpu');
+    expect(normalizeLocalSettings({ backend: 'cpu', modelVariant: 'fp16' })).toMatchObject({
+      backend: 'auto',
+      modelVariant: 'auto',
+    });
+    expect(normalizeLocalSettings({ gpuFailed: 'yes', lastDevice: 'npu' })).toMatchObject({
+      gpuFailed: false,
+      lastDevice: null,
+    });
     expect(normalizeLocalSettings({ playerPosition: { x: 12, y: 8 } }).playerPosition).toEqual({ x: 12, y: 8 });
     expect(normalizeLocalSettings({ playerPosition: { x: 'left', y: 8 } }).playerPosition).toBeNull();
     expect(normalizeLocalSettings({ playerPosition: { x: Number.NaN, y: 0 } }).playerPosition).toBeNull();
@@ -81,9 +94,9 @@ describe('settings defaults', () => {
     expect(isLangOverride('auto')).toBe(true);
     expect(isLangOverride('es')).toBe(true);
     expect(isLangOverride('fr')).toBe(false);
-    expect(isEnginePreference('webgpu')).toBe(true);
-    expect(isEnginePreference('wasm')).toBe(true);
-    expect(isEnginePreference('gpu')).toBe(false);
+    expect(isEngineDevice('webgpu')).toBe(true);
+    expect(isEngineDevice('wasm')).toBe(true);
+    expect(isEngineDevice('gpu')).toBe(false);
   });
 });
 

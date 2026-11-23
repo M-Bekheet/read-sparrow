@@ -896,7 +896,7 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       await spanish.page.close();
 
       // --- Phase 4: English forced to WASM/q8 ---------------------------------------------------
-      await harness.worker.evaluate(async () => chrome.storage.local.set({ engine: 'wasm' }));
+      await harness.worker.evaluate(async () => chrome.storage.local.set({ backend: 'wasm' }));
       const wasm = await openArticle(harness, 'article.html', 'en-wasm');
       const wasmStart = await startReading(wasm.page, {
         label: 'en wasm',

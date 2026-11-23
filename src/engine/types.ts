@@ -54,6 +54,8 @@ export interface LoadOptions {
   wasmPaths?: string;
   /** Called while the model downloads or initializes. */
   onProgress?: (progress: EngineProgress) => void;
+  /** "Smaller / faster" (q8) vs "Best quality" (fp32); `auto` follows the device. */
+  variant?: 'auto' | 'q8' | 'fp32';
   /** The only variant that may be downloaded during this load (see `WorkerLoadOptions`). */
   downloadVariant?: 'fp32' | 'q8' | 'q4';
   /** Aborts an in-flight download; staged chunks are kept for a later resume. */

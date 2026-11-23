@@ -13,6 +13,14 @@
 import { AutoTokenizer, StyleTextToSpeech2Model, Tensor, env } from '@huggingface/transformers';
 import { getVoice, type Lang } from '../shared/languages';
 import { isWebGpuAvailable } from './device';
+import {
+  fallbackPlan,
+  needsGpuProbe,
+  planModel,
+  type DeviceOption,
+  type ModelPlan,
+  type VariantPreference,
+} from '../shared/model-plan';
 import { GpuFailure } from './errors';
 import { phonemizeText } from './g2p';
 import {
@@ -158,12 +166,12 @@ export class KokoroEngine implements TtsEngine {
       }
     }
 
-    const requested = options.device;
-    const gpuAvailable = requested !== 'wasm' && (await isWebGpuAvailable());
+    const variantPref = options.variant ?? 'auto';
+    const plan = await resolveModelPlan(options.device, variantPref);
     let lastGpuError: unknown;
-    if (gpuAvailable) {
+    if (plan.device === 'webgpu') {
       try {
-        await this.loadModel('webgpu');
+        await this.loadModel('webgpu', plan.variant);
         return;
       } catch (error) {
         await this.releaseModel();
@@ -176,8 +184,10 @@ export class KokoroEngine implements TtsEngine {
         lastGpuError = error;
       }
     }
+    const wasmVariant =
+      plan.device === 'wasm' ? plan.variant : fallbackPlan(variantPref, modelVariantForDevice('wasm')).variant;
     try {
-      await this.loadModel('wasm');
+      await this.loadModel('wasm', wasmVariant);
     } catch (error) {
       await this.releaseModel();
       this.deviceName = 'none';
@@ -204,8 +214,7 @@ export class KokoroEngine implements TtsEngine {
     return engineError('load-failed', messageOf(error));
   }
 
-  private async loadModel(device: 'webgpu' | 'wasm'): Promise<void> {
-    const variant = modelVariantForDevice(device);
+  private async loadModel(device: 'webgpu' | 'wasm', variant: ModelVariant): Promise<void> {
     await this.prepareFiles(variant);
     this.report({ loaded: 1, total: 3, file: 'tokenizer', phase: 'load' });
     // Loading the tokenizer through transformers.js validates tokenizer.json/tokenizer_config.json
@@ -447,6 +456,18 @@ function hasCode(error: unknown): error is Error & { code: EngineErrorCode } {
     typeof (error as Error & { code?: unknown }).code === 'string' &&
     (error as Error & { code?: string }).code !== undefined
   );
+}
+
+/**
+ * Resolves the backend and model file for a device option and variant preference. Probes the GPU
+ * only when the answer depends on it.
+ */
+export async function resolveModelPlan(
+  device: DeviceOption,
+  variant: VariantPreference,
+): Promise<ModelPlan> {
+  const gpuAvailable = needsGpuProbe(device, variant) && (await isWebGpuAvailable());
+  return planModel({ device, variant, gpuAvailable, wasmDefault: modelVariantForDevice('wasm') });
 }
 
 /** Removes the model and voices from the cache (options page). */

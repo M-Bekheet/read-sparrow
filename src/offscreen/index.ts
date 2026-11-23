@@ -49,7 +49,7 @@ async function handleControl(request: ControlRequest): Promise<ControlResponse> 
   try {
     switch (request.action) {
       case 'modelStatus': {
-        const status = await controller.modelStatus(request.device);
+        const status = await controller.modelStatus();
         return { ok: true, ...status };
       }
       case 'clearModel':

@@ -13,11 +13,10 @@ import {
   clampSpeed,
   getLocalSettings,
   getSyncSettings,
-  isEnginePreference,
   setLocalSettings,
   setSyncSettings,
-  type EnginePreference,
 } from '../shared/settings';
+import { isBackendPreference, type BackendPreference } from '../shared/model-plan';
 import {
   CONTROL_CHANNEL,
   isControlFailure,
@@ -44,8 +43,12 @@ function formatMegabytes(bytes: number): string {
   return `about ${rounded} MB`;
 }
 
-function engineLabel(engine: EnginePreference): string {
-  return engine === 'webgpu' ? 'WebGPU (fp32)' : 'WASM (q8)';
+function engineLabel(device: 'webgpu' | 'wasm'): string {
+  return device === 'webgpu' ? 'WebGPU' : 'WASM';
+}
+
+function backendLabel(backend: BackendPreference): string {
+  return backend === 'auto' ? 'Auto' : backend === 'webgpu' ? 'WebGPU' : 'WASM';
 }
 
 function announce(text: string, kind: 'info' | 'error' = 'info'): void {
@@ -82,12 +85,12 @@ async function requestControl(
 
 async function refreshStatus(): Promise<void> {
   const local = await getLocalSettings();
-  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="engine"]')) {
-    input.checked = input.value === local.engine;
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="backend"]')) {
+    input.checked = input.value === local.backend;
   }
 
   setText('model', local.modelDownloaded ? 'Downloaded on this device' : 'Checking…');
-  const response = await requestControl({ action: 'modelStatus', device: local.engine });
+  const response = await requestControl({ action: 'modelStatus' });
   if (isModelStatusResult(response)) {
     setText('model-size', `${formatMegabytes(response.bytes)} (${response.variant})`);
     setText(
@@ -127,12 +130,14 @@ function setBusy(busy: boolean): void {
 }
 
 function wire(): void {
-  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="engine"]')) {
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="backend"]')) {
     input.addEventListener('change', () => {
-      if (!input.checked || !isEnginePreference(input.value)) return;
+      if (!input.checked || !isBackendPreference(input.value)) return;
+      const backend = input.value;
       void (async () => {
-        await setLocalSettings({ engine: input.value as EnginePreference });
-        announce(`Engine set to ${engineLabel(input.value as EnginePreference)}.`);
+        // An explicit choice also forgets a remembered GPU failure, so "Auto" retries WebGPU.
+        await setLocalSettings({ backend, gpuFailed: false });
+        announce(`Backend set to ${backendLabel(backend)}.`);
         await refreshStatus();
       })();
     });
@@ -171,7 +176,7 @@ function wire(): void {
           langOverride: DEFAULT_SYNC_SETTINGS.langOverride,
           autoScroll: DEFAULT_SYNC_SETTINGS.autoScroll,
         }),
-        setLocalSettings({ engine: 'webgpu', playerPosition: null }),
+        setLocalSettings({ backend: 'auto', modelVariant: 'auto', gpuFailed: false, playerPosition: null }),
       ]);
       setBusy(false);
       announce('Preferences reset. The downloaded model was kept.');

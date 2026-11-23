@@ -8,8 +8,8 @@
  * small request/response surface cannot accidentally accept a playback message.
  */
 
-import type { ModelVariant } from '../engine/download';
-import type { EnginePreference } from './settings';
+import type { ModelVariant } from './model-plan';
+import type { LocalSettings } from './settings';
 
 /** Service worker → content script: the toolbar icon / shortcut was pressed. */
 export const ACTION_CHANNEL = 'read-aloud:action';
@@ -30,15 +30,84 @@ export interface ActionResponse {
  */
 export const CONTROL_CHANNEL = 'read-aloud:control';
 
-export type ControlAction = 'modelStatus' | 'clearModel' | 'closeOffscreen';
+export const CONTROL_ACTIONS = [
+  'modelStatus',
+  'clearModel',
+  'closeOffscreen',
+  'modelInventory',
+  'downloadModel',
+  'cancelDownload',
+  'deleteVariant',
+] as const;
+
+export type ControlAction = (typeof CONTROL_ACTIONS)[number];
 
 export interface ControlRequest {
   channel: typeof CONTROL_CHANNEL;
   action: ControlAction;
   /** Set by the service worker when it forwards an options-page request to the offscreen doc. */
   relayed?: boolean;
-  /** For `modelStatus`: the device preference stored in `chrome.storage.local`. */
-  device?: EnginePreference;
+  /** For `downloadModel` / `deleteVariant`. */
+  variant?: ModelVariant;
+}
+
+/** One model variant as the options page shows it. */
+export interface VariantInventory {
+  variant: ModelVariant;
+  /** Download size from the pinned revision. */
+  bytes: number;
+  cached: boolean;
+  /** Bytes actually stored in the Cache API for this variant's files (0 when absent). */
+  onDisk: number;
+}
+
+export interface ModelInventory {
+  variants: VariantInventory[];
+  /** Voice ids present in the cache. */
+  voices: string[];
+  /** Bytes of cached voice files. */
+  voiceBytes: number;
+  /** Pinned model revision (short hash shown in the UI). */
+  revision: string;
+}
+
+export interface ModelInventoryResult {
+  ok: true;
+  inventory: ModelInventory;
+}
+
+/**
+ * Offscreen → every extension page: progress of a download started from the options page or
+ * onboarding (`downloadModel`). Broadcast because the page that started it may have been closed and
+ * reopened; whoever is listening renders it.
+ */
+export const MODEL_DOWNLOAD_CHANNEL = 'read-aloud:model-download';
+
+export type ModelDownloadPhase = 'downloading' | 'done' | 'cancelled' | 'error';
+
+export interface ModelDownloadEvent {
+  channel: typeof MODEL_DOWNLOAD_CHANNEL;
+  variant: ModelVariant;
+  phase: ModelDownloadPhase;
+  loaded: number;
+  total: number;
+  bytesPerSecond?: number;
+  error?: { code: string; message: string; neededBytes?: number };
+}
+
+export function isModelDownloadEvent(value: unknown): value is ModelDownloadEvent {
+  return (
+    isRecord(value) &&
+    value.channel === MODEL_DOWNLOAD_CHANNEL &&
+    isVariant(value.variant) &&
+    (value.phase === 'downloading' || value.phase === 'done' || value.phase === 'cancelled' || value.phase === 'error') &&
+    typeof value.loaded === 'number' &&
+    typeof value.total === 'number'
+  );
+}
+
+function isVariant(value: unknown): value is ModelVariant {
+  return value === 'fp32' || value === 'q8' || value === 'q4';
 }
 
 export interface ModelStatusResult {
@@ -60,7 +129,7 @@ export interface ControlSuccess {
   ok: true;
 }
 
-export type ControlResponse = ModelStatusResult | ControlSuccess | ControlFailure;
+export type ControlResponse = ModelStatusResult | ModelInventoryResult | ControlSuccess | ControlFailure;
 
 /** Offscreen → service worker: settings live behind this channel (offscreen has no chrome.storage). */
 export const SETTINGS_CHANNEL = 'read-aloud:settings';
@@ -70,8 +139,8 @@ export type SettingsRequest =
   | {
       channel: typeof SETTINGS_CHANNEL;
       op: 'save';
-      engine?: EnginePreference;
-      modelDownloaded?: boolean;
+      /** Merged into `chrome.storage.local` and normalized by the service worker. */
+      local: Partial<LocalSettings>;
     };
 
 export interface SettingsSnapshot {
@@ -103,10 +172,8 @@ export function isActionResponse(value: unknown): value is ActionResponse {
 
 export function isControlRequest(value: unknown): value is ControlRequest {
   if (!isRecord(value) || value.channel !== CONTROL_CHANNEL) return false;
-  if (value.action !== 'modelStatus' && value.action !== 'clearModel' && value.action !== 'closeOffscreen') {
-    return false;
-  }
-  if (value.device !== undefined && value.device !== 'webgpu' && value.device !== 'wasm') return false;
+  if (!(CONTROL_ACTIONS as readonly unknown[]).includes(value.action)) return false;
+  if (value.variant !== undefined && !isVariant(value.variant)) return false;
   return value.relayed === undefined || typeof value.relayed === 'boolean';
 }
 
@@ -118,6 +185,16 @@ export function isModelStatusResult(value: unknown): value is ModelStatusResult 
     (value.variant === 'fp32' || value.variant === 'q8' || value.variant === 'q4') &&
     typeof value.cached === 'boolean' &&
     typeof value.bytes === 'number'
+  );
+}
+
+export function isModelInventoryResult(value: unknown): value is ModelInventoryResult {
+  return (
+    isRecord(value) &&
+    value.ok === true &&
+    isRecord(value.inventory) &&
+    Array.isArray(value.inventory.variants) &&
+    Array.isArray(value.inventory.voices)
   );
 }
 
@@ -135,8 +212,5 @@ export function isControlResponse(value: unknown): value is ControlResponse {
 export function isSettingsRequest(value: unknown): value is SettingsRequest {
   if (!isRecord(value) || value.channel !== SETTINGS_CHANNEL) return false;
   if (value.op === 'get') return true;
-  if (value.op !== 'save') return false;
-  const engineOk = value.engine === undefined || value.engine === 'webgpu' || value.engine === 'wasm';
-  const downloadedOk = value.modelDownloaded === undefined || typeof value.modelDownloaded === 'boolean';
-  return engineOk && downloadedOk;
+  return value.op === 'save' && isRecord(value.local);
 }

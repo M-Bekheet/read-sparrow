@@ -7,12 +7,19 @@
  */
 
 import { isLang, normalizeVoiceForLang, type Lang } from './languages';
+import {
+  isBackendPreference,
+  isVariantPreference,
+  type BackendPreference,
+  type VariantPreference,
+} from './model-plan';
 
 export type LangOverride = 'auto' | Lang;
 
 export const LANG_OVERRIDES: readonly LangOverride[] = ['auto', 'en', 'es'];
 
-export type EnginePreference = 'webgpu' | 'wasm';
+/** A device the engine actually ran on. */
+export type EngineDevice = 'webgpu' | 'wasm';
 
 export const MIN_SPEED = 0.5;
 export const MAX_SPEED = 2;
@@ -32,7 +39,14 @@ export interface SyncSettings {
 }
 
 export interface LocalSettings {
-  engine: EnginePreference;
+  /** Forced backend (troubleshooting); `auto` prefers WebGPU. */
+  backend: BackendPreference;
+  /** "Smaller / faster" (q8) vs "Best quality" (fp32); `auto` follows the backend. */
+  modelVariant: VariantPreference;
+  /** WebGPU failed at runtime (ER-5); `auto` uses WASM until the user retries WebGPU. */
+  gpuFailed: boolean;
+  /** Device the engine last loaded on (diagnostics). */
+  lastDevice: EngineDevice | null;
   modelDownloaded: boolean;
   playerPosition: PlayerPosition | null;
 }
@@ -48,7 +62,10 @@ export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
 };
 
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
-  engine: 'webgpu',
+  backend: 'auto',
+  modelVariant: 'auto',
+  gpuFailed: false,
+  lastDevice: null,
   modelDownloaded: false,
   playerPosition: null,
 };
@@ -63,7 +80,7 @@ export function isLangOverride(value: unknown): value is LangOverride {
   return value === 'auto' || isLang(value);
 }
 
-export function isEnginePreference(value: unknown): value is EnginePreference {
+export function isEngineDevice(value: unknown): value is EngineDevice {
   return value === 'webgpu' || value === 'wasm';
 }
 
@@ -99,7 +116,12 @@ export function normalizeSyncSettings(raw: unknown): SyncSettings {
 export function normalizeLocalSettings(raw: unknown): LocalSettings {
   const source = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
   return {
-    engine: isEnginePreference(source.engine) ? source.engine : DEFAULT_LOCAL_SETTINGS.engine,
+    backend: isBackendPreference(source.backend) ? source.backend : DEFAULT_LOCAL_SETTINGS.backend,
+    modelVariant: isVariantPreference(source.modelVariant)
+      ? source.modelVariant
+      : DEFAULT_LOCAL_SETTINGS.modelVariant,
+    gpuFailed: typeof source.gpuFailed === 'boolean' ? source.gpuFailed : false,
+    lastDevice: isEngineDevice(source.lastDevice) ? source.lastDevice : null,
     modelDownloaded:
       typeof source.modelDownloaded === 'boolean'
         ? source.modelDownloaded
@@ -131,7 +153,7 @@ export async function setSyncSettings(patch: Partial<SyncSettings>): Promise<Syn
 
 export async function getLocalSettings(): Promise<LocalSettings> {
   if (!hasStorage('local')) return { ...DEFAULT_LOCAL_SETTINGS };
-  const stored = await chrome.storage.local.get(['engine', 'modelDownloaded', 'playerPosition']);
+  const stored = await chrome.storage.local.get(Object.keys(DEFAULT_LOCAL_SETTINGS));
   return normalizeLocalSettings(stored);
 }
 

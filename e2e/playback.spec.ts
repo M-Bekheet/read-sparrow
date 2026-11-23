@@ -312,9 +312,9 @@ test('options page shows download status, persists preferences, resets and clear
     await expect(page.locator('#status')).toContainText('Preferences reset');
     await expect(page.locator('#autoscroll')).toBeChecked();
 
-    await page.locator('input[name="engine"][value="wasm"]').check();
+    await page.locator('input[name="backend"][value="wasm"]').check();
     await expect
-      .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.local.get('engine')).engine))
+      .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.local.get('backend')).backend))
       .toBe('wasm');
 
     await page.locator('#clear-model').click();

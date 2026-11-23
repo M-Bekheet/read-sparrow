@@ -46,7 +46,14 @@ the chrome-API glue.
   40 frames/s, already scaled by speed; index 0 is the start pad token).
 - Voices: `https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/<id>.bin`
   (Float32 array, 510×256), cached with the Cache API.
-- Device/dtype: WebGPU → `fp32`; no WebGPU or GPU failure → WASM `q8` (`model_quantized.onnx`).
+- Device/dtype: decided by the pure `planModel` in `src/shared/model-plan.ts` from the backend
+  preference (`auto`/`webgpu`/`wasm`, plus a remembered runtime GPU failure) and the variant
+  preference (`auto`/`q8`/`fp32`). `auto`: WebGPU → `fp32`, WASM → `q8` (`model_quantized.onnx`).
+  `q8` always runs on WASM; `fp32` uses WebGPU when available. A GPU failure falls back to WASM.
+- Consent: no model file is downloaded without the user's click. A worker `load` carries the one
+  `downloadVariant` the user agreed to; any other uncached variant fails with `download-required`
+  and the controller asks again with the real size. Downloads are abortable (`abortLoad`) and
+  resume from the IndexedDB-staged chunks.
 - Cross-origin isolation: the manifest sets COOP `same-origin` + COEP `require-corp` so the offscreen
   document and the engine worker get `SharedArrayBuffer`; ORT's WASM pool uses
   `min(4, hardwareConcurrency - 1)` threads when isolated, 1 otherwise. A `WASM_VARIANT=q4` build can
@@ -79,7 +86,8 @@ voices, default voice, hidden voices). Only `en` and `es`. Curated list and defa
 ## Storage
 
 - `chrome.storage.sync`: `{ voiceByLang: {en, es}, speed, langOverride: 'auto'|'en'|'es', autoScroll }`.
-- `chrome.storage.local`: `{ engine: 'webgpu'|'wasm', modelDownloaded, playerPosition }`.
+- `chrome.storage.local`: `{ backend: 'auto'|'webgpu'|'wasm', modelVariant: 'auto'|'q8'|'fp32',
+  gpuFailed, lastDevice, modelDownloaded, playerPosition }` (normalized in `src/shared/settings.ts`).
 - Model binaries: Cache API (Transformers.js cache + voices cache).
 
 ## Rules for implementers

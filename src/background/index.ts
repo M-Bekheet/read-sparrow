@@ -280,10 +280,8 @@ async function handleSettings(request: SettingsRequest): Promise<SettingsRespons
       const [sync, local] = await Promise.all([getSyncSettings(), getLocalSettings()]);
       return { channel: SETTINGS_CHANNEL, ok: true, sync, local };
     }
-    const patch: { engine?: 'webgpu' | 'wasm'; modelDownloaded?: boolean } = {};
-    if (request.engine !== undefined) patch.engine = request.engine;
-    if (request.modelDownloaded !== undefined) patch.modelDownloaded = request.modelDownloaded;
-    const local = await setLocalSettings(patch);
+    // setLocalSettings merges and normalizes, so a malformed field can never be stored.
+    const local = await setLocalSettings(request.local);
     return { channel: SETTINGS_CHANNEL, ok: true, sync: await getSyncSettings(), local };
   } catch (error) {
     return {
@@ -305,7 +303,7 @@ async function handleControl(request: ControlRequest): Promise<ControlResponse> 
     const response = await sendToOffscreen({
       channel: CONTROL_CHANNEL,
       action: request.action,
-      ...(request.device === undefined ? {} : { device: request.device }),
+      ...(request.variant === undefined ? {} : { variant: request.variant }),
       relayed: true,
     });
     if (isControlResponse(response)) return response;

@@ -8,7 +8,7 @@
  * message round trip for something it already read.
  */
 
-import type { EnginePreference, LocalSettings, SyncSettings } from '../shared/settings';
+import type { LocalSettings, SyncSettings } from '../shared/settings';
 import {
   DEFAULT_LOCAL_SETTINGS,
   DEFAULT_SYNC_SETTINGS,
@@ -58,31 +58,27 @@ export class RuntimeSettingsPort implements SettingsPort {
   private snapshot: SettingsSnapshot | null = null;
   private readonly listeners = new Set<(snapshot: SettingsSnapshot) => void>();
 
-  async load(): Promise<{ sync: SyncSettings; engine: EnginePreference }> {
+  async load(): Promise<SettingsSnapshot> {
     try {
       const snapshot = await request({ channel: SETTINGS_CHANNEL, op: 'get' });
       this.snapshot = snapshot;
-      return { sync: snapshot.sync, engine: snapshot.local.engine };
+      return snapshot;
     } catch {
       const fallback = defaultSettingsSnapshot();
       this.snapshot = fallback;
-      return { sync: fallback.sync, engine: fallback.local.engine };
+      return fallback;
     }
   }
 
-  async save(patch: { engine?: EnginePreference; modelDownloaded?: boolean }): Promise<void> {
+  async save(patch: Partial<LocalSettings>): Promise<void> {
     if (this.snapshot !== null) {
       this.snapshot = {
         ...this.snapshot,
-        local: {
-          ...this.snapshot.local,
-          ...(patch.engine === undefined ? {} : { engine: patch.engine }),
-          ...(patch.modelDownloaded === undefined ? {} : { modelDownloaded: patch.modelDownloaded }),
-        },
+        local: normalizeLocalSettings({ ...this.snapshot.local, ...patch }),
       };
     }
     try {
-      await request({ channel: SETTINGS_CHANNEL, op: 'save', ...patch });
+      await request({ channel: SETTINGS_CHANNEL, op: 'save', local: patch });
     } catch {
       // Persisting the device is a convenience; playback must not fail because storage is busy.
     }

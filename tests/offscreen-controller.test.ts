@@ -20,6 +20,7 @@ import {
   type SettingsPort,
 } from '../src/offscreen/controller';
 import { DEFAULT_CONTROLLER_CONFIG } from '../src/offscreen/controller';
+import { DEFAULT_LOCAL_SETTINGS, type LocalSettings } from '../src/shared/settings';
 
 const SESSION = 'ra_controller_test';
 
@@ -247,7 +248,7 @@ interface Harness {
   engine(): FakeEnginePort;
   ctx: FakeAudioContext;
   events: OffscreenEvent[];
-  saved: Array<{ engine?: string; modelDownloaded?: boolean }>;
+  saved: Array<Partial<LocalSettings>>;
   states(): PlaybackState[];
   stateMessages(): StateMessage[];
   lastState(): PlaybackState | undefined;
@@ -290,7 +291,10 @@ async function createHarness(
   const settings: SettingsPort = {
     load: async () => ({
       sync: { ...settingsState.sync, voiceByLang: { ...settingsState.sync.voiceByLang } },
-      engine: settingsState.engine,
+      local: {
+        ...DEFAULT_LOCAL_SETTINGS,
+        backend: settingsState.engine === 'wasm' ? ('wasm' as const) : ('auto' as const),
+      },
     }),
     save: async (patch) => {
       saved.push(patch);
@@ -856,7 +860,7 @@ describe('controller: errors and recovery', () => {
     expect(loads[0]?.opts?.device).toBe('auto');
     expect(loads[1]?.opts?.device).toBe('wasm');
     expect(h.notices()).toContain('slowerMode');
-    expect(h.saved.some((patch) => patch.engine === 'wasm')).toBe(true);
+    expect(h.saved.some((patch) => patch.gpuFailed === true)).toBe(true);
     expect(h.lastState()).toBe('playing');
     expect(h.controller.snapshot().device).toBe('wasm');
   });
@@ -960,7 +964,7 @@ describe('controller: errors and recovery', () => {
       },
       createAudioContext: () => h.ctx,
       settings: {
-        load: async () => ({ sync: h.settings.sync, engine: 'wasm' }),
+        load: async () => ({ sync: h.settings.sync, local: { ...DEFAULT_LOCAL_SETTINGS, backend: 'wasm' } }),
         save: async () => {},
       },
       now: () => wall,

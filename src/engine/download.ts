@@ -31,7 +31,9 @@ export const TRANSFORMERS_CACHE = 'transformers-cache';
 export const VOICE_FILE_BYTES = 522240;
 export const DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024;
 
-export type ModelVariant = 'fp32' | 'q8' | 'q4';
+import type { ModelVariant } from '../shared/model-plan';
+
+export type { ModelVariant };
 
 /** All variants, for cleanup (and diagnostics). */
 export const MODEL_VARIANTS: readonly ModelVariant[] = ['fp32', 'q8', 'q4'];

@@ -33,12 +33,15 @@ export interface ModelStatusRequest extends Scope {
   type: 'modelStatus';
   /** `auto` resolves WebGPU availability the same way `load` does. */
   device: 'auto' | 'webgpu' | 'wasm';
+  variant?: 'auto' | 'q8' | 'fp32';
 }
 
 export interface ModelStatusEvent extends Scope {
   type: 'modelStatus';
   /** Variant the answer refers to (`fp32` for WebGPU, `q8` for WASM). */
   variant: ModelVariant;
+  /** Device that variant would run on. */
+  device?: 'webgpu' | 'wasm';
   cached: boolean;
   /** Bytes needed when not cached (92 MB for q8, 326 MB for fp32). */
   bytes: number;
@@ -96,7 +99,10 @@ export function isWorkerRequest(value: unknown): value is WorkerRequest {
   if (typeof value.sessionId !== 'string' || typeof value.generationId !== 'number') return false;
   switch (value.type) {
     case 'modelStatus':
-      return value.device === 'auto' || value.device === 'webgpu' || value.device === 'wasm';
+      return (
+        (value.device === 'auto' || value.device === 'webgpu' || value.device === 'wasm') &&
+        (value.variant === undefined || value.variant === 'auto' || value.variant === 'q8' || value.variant === 'fp32')
+      );
     case 'clearModel':
     case 'abortLoad':
       return true;

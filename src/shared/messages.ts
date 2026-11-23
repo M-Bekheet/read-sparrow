@@ -292,6 +292,8 @@ export interface WorkerLoadOptions {
    * the load fail with `download-required` instead of downloading without consent.
    */
   downloadVariant?: 'fp32' | 'q8' | 'q4';
+  /** "Smaller / faster" vs "Best quality"; `auto` (default) follows the device. */
+  variant?: 'auto' | 'q8' | 'fp32';
 }
 
 export interface EngineLoadRequest extends Scope {
@@ -522,7 +524,11 @@ export function isEngineWorkerRequest(value: unknown): value is EngineWorkerRequ
         (value.opts.downloadVariant === undefined ||
           value.opts.downloadVariant === 'fp32' ||
           value.opts.downloadVariant === 'q8' ||
-          value.opts.downloadVariant === 'q4')
+          value.opts.downloadVariant === 'q4') &&
+        (value.opts.variant === undefined ||
+          value.opts.variant === 'auto' ||
+          value.opts.variant === 'q8' ||
+          value.opts.variant === 'fp32')
       );
     case 'synthesize':
       return isString(value.jobId) && isSynthesizeRequest(value.request);

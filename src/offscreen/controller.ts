@@ -40,14 +40,17 @@ import {
   type Lang,
 } from '../shared/languages';
 import {
+  DEFAULT_LOCAL_SETTINGS,
   DEFAULT_SPEED,
   DEFAULT_SYNC_SETTINGS,
   clampSpeed,
   resolveVoice,
-  type EnginePreference,
+  type EngineDevice as SettingsDevice,
   type LangOverride,
+  type LocalSettings,
   type SyncSettings,
 } from '../shared/settings';
+import { deviceOption, type DeviceOption } from '../shared/model-plan';
 import {
   BLOCK_GAP_SECONDS,
   areValidWordTimings,
@@ -107,13 +110,13 @@ export interface AudioContextLike {
 
 export interface ControllerSettings {
   sync: SyncSettings;
-  engine: EnginePreference;
+  local: LocalSettings;
 }
 
 /** Settings access (offscreen has no `chrome.storage`; the real port talks to the service worker). */
 export interface SettingsPort {
   load(): Promise<ControllerSettings>;
-  save(patch: { engine?: EnginePreference; modelDownloaded?: boolean }): Promise<void> | void;
+  save(patch: Partial<LocalSettings>): Promise<void> | void;
 }
 
 export interface ControllerConfig {
@@ -185,7 +188,7 @@ export interface SynthesisStats {
 
 const IN_MEMORY_SETTINGS: SettingsPort = {
   async load() {
-    return { sync: cloneDefaultSync(), engine: 'webgpu' };
+    return { sync: cloneDefaultSync(), local: { ...DEFAULT_LOCAL_SETTINGS } };
   },
   save() {},
 };
@@ -288,7 +291,7 @@ export interface ControllerSnapshot {
   buffered: number[];
   requested: number[];
   autoplay: boolean;
-  device: EnginePreference;
+  device: DeviceOption;
   downloadSizeBytes?: number;
 }
 
@@ -339,8 +342,9 @@ export class PlaybackController {
   private engineReady = false;
   private engineDevice: string = 'none';
   private engineDtype: 'fp32' | 'q8' | 'q4' | undefined;
-  private devicePref: EnginePreference = 'webgpu';
-  private lastSavedEngine: EnginePreference | null = null;
+  /** Machine-local engine settings (backend, variant, learned GPU failure). */
+  private local: LocalSettings = { ...DEFAULT_LOCAL_SETTINGS };
+  private lastSavedDevice: SettingsDevice | null = null;
   private pendingStatus: {
     promise: Promise<ModelStatusEvent>;
     resolve: (event: ModelStatusEvent) => void;
@@ -435,7 +439,7 @@ export class PlaybackController {
       buffered: [...this.buffered.keys()],
       requested: [...this.requested],
       autoplay: this.machine.autoplay,
-      device: this.devicePref,
+      device: this.engineDeviceOption(),
       ...(this.machine.downloadSizeBytes === undefined
         ? {}
         : { downloadSizeBytes: this.machine.downloadSizeBytes }),
@@ -556,11 +560,11 @@ export class PlaybackController {
     try {
       loaded = await this.settings.load();
     } catch {
-      loaded = { sync: cloneDefaultSync(), engine: 'webgpu' };
+      loaded = { sync: cloneDefaultSync(), local: { ...DEFAULT_LOCAL_SETTINGS } };
     }
     if (this.disposed || token !== this.sessionToken || this.scope === null) return;
     this.applySettings(loaded.sync);
-    this.devicePref = loaded.engine;
+    this.local = loaded.local;
     this.ensureEngine();
 
     const epoch = this.engineEpoch;
@@ -604,6 +608,7 @@ export class PlaybackController {
       generationId: scope.generationId,
       opts: {
         device: this.engineDeviceOption(),
+        variant: this.local.modelVariant,
         wasmPaths: this.wasmPaths(),
         ...(this.consentedVariant === null ? {} : { downloadVariant: this.consentedVariant }),
       },
@@ -612,9 +617,8 @@ export class PlaybackController {
     this.armLoadTimer();
   }
 
-  /** `webgpu` preference resolves availability like `auto`; `wasm` forces the WASM build. */
-  private engineDeviceOption(): 'auto' | 'wasm' {
-    return this.devicePref === 'wasm' ? 'wasm' : 'auto';
+  private engineDeviceOption(): DeviceOption {
+    return deviceOption(this.local.backend, this.local.gpuFailed);
   }
 
   private ensureEngine(): void {
@@ -741,23 +745,33 @@ export class PlaybackController {
       sessionId: scope.sessionId,
       generationId: scope.generationId,
       device: this.engineDeviceOption(),
+      variant: this.local.modelVariant,
     });
     return promise;
   }
 
   /** Options page: engine/model variant and download status (UI-5). */
-  async modelStatus(preferred?: EnginePreference): Promise<{
+  async modelStatus(): Promise<{
     device: 'webgpu' | 'wasm';
     variant: ModelVariant;
     cached: boolean;
     bytes: number;
   }> {
-    if (preferred === 'webgpu' || preferred === 'wasm') this.devicePref = preferred;
+    // The options page may have just changed the backend or variant; never answer from a stale copy.
+    if (this.scope === null) await this.reloadLocalSettings();
     const status = await this.queryModelStatus();
     // No session was started just for an options-page query: let the idle timer close the document.
     this.syncLifecycleTimers();
-    const device: 'webgpu' | 'wasm' = status.variant === 'fp32' ? 'webgpu' : 'wasm';
+    const device: 'webgpu' | 'wasm' = status.device ?? (status.variant === 'fp32' ? 'webgpu' : 'wasm');
     return { device, variant: status.variant, cached: status.cached, bytes: status.bytes };
+  }
+
+  private async reloadLocalSettings(): Promise<void> {
+    try {
+      this.local = (await this.settings.load()).local;
+    } catch {
+      // Keep the last known settings.
+    }
   }
 
   /** Options page: release the model + voices and reset download state. */
@@ -858,11 +872,11 @@ export class PlaybackController {
     this.requestLookAhead();
   }
 
-  private async persistDevice(device: EnginePreference): Promise<void> {
-    if (this.lastSavedEngine === device) return;
-    this.lastSavedEngine = device;
+  private async persistDevice(device: SettingsDevice): Promise<void> {
+    if (this.lastSavedDevice === device) return;
+    this.lastSavedDevice = device;
     try {
-      await this.settings.save({ engine: device, modelDownloaded: true });
+      await this.settings.save({ lastDevice: device, modelDownloaded: true });
     } catch {
       // Remembering the device must never break playback.
     }
@@ -1012,19 +1026,23 @@ export class PlaybackController {
   /** ER-5: reload on WASM once, continue from the current sentence, one-time notice. */
   private fallbackToWasm(): void {
     if (this.scope === null) return;
-    if (this.devicePref === 'wasm') {
+    const option = this.engineDeviceOption();
+    if (option === 'wasm' || this.gpuFallbackUsed) {
       this.fail('engine', 'The voice engine failed. Press play to try again.');
       return;
     }
-    if (this.gpuFallbackUsed) {
-      this.fail('engine', 'The voice engine failed. Press play to try again.');
+    if (option === 'webgpu') {
+      // WebGPU was forced in settings (troubleshooting): report it instead of silently overriding.
+      this.fail('engine', 'WebGPU failed. Set the backend to Auto in Settings to use WASM instead.');
       return;
     }
     this.gpuFallbackUsed = true;
-    this.lastSavedEngine = null;
-    this.devicePref = 'wasm';
+    this.lastSavedDevice = null;
+    // Remembered so later sessions start on WASM instead of failing on the GPU again; the options
+    // page's "Try WebGPU again" clears it.
+    this.local = { ...this.local, gpuFailed: true };
     this.emitNotice('slowerMode');
-    void this.settings.save({ engine: 'wasm' });
+    void this.settings.save({ gpuFailed: true });
     this.reloadEngine();
   }
 
