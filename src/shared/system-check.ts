@@ -3,6 +3,7 @@
  * wording for every hardware situation is unit-tested.
  */
 
+import { IS_FIREFOX } from './platform';
 import type { SystemInfo } from './control';
 
 /** "Generates 1 minute of speech in 17 s" (RTF = compute seconds per second of audio). */
@@ -48,9 +49,15 @@ export function adapterLabel(gpu: SystemInfo['gpu']): string {
 }
 
 /** Help shown when WebGPU is missing: what to try, and that WASM still works. */
-export const WEBGPU_HELP: readonly string[] = [
-  'Update Chrome to the latest version (Settings → About Chrome).',
-  'Turn on "Use graphics acceleration when available" in Settings → System, then restart Chrome.',
-  'Open chrome://gpu and check that WebGPU says "Hardware accelerated". If your GPU is blocklisted, WebGPU stays off.',
-  'Reading still works without WebGPU, using WASM on the CPU. It is slower, so the smaller model is recommended.',
-];
+export const WEBGPU_HELP: readonly string[] = IS_FIREFOX
+  ? [
+      'Update Firefox to the latest version (Menu → Help → About Firefox).',
+      'WebGPU is not yet turned on in Firefox for every operating system and GPU. about:support lists it under Graphics → WebGPU.',
+      'Reading still works without WebGPU, using WASM on the CPU. It is slower, so the smaller model is recommended.',
+    ]
+  : [
+      'Update Chrome to the latest version (Settings → About Chrome).',
+      'Turn on "Use graphics acceleration when available" in Settings → System, then restart Chrome.',
+      'Open chrome://gpu and check that WebGPU says "Hardware accelerated". If your GPU is blocklisted, WebGPU stays off.',
+      'Reading still works without WebGPU, using WASM on the CPU. It is slower, so the smaller model is recommended.',
+    ];

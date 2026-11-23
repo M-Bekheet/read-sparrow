@@ -5,6 +5,7 @@
  */
 
 import { CONTACT_URL, REPO_URL } from './brand';
+import { storeReviewUrl } from './platform';
 
 export interface Diagnostics {
   version: string;
@@ -42,7 +43,7 @@ interface UaBrand {
   version: string;
 }
 
-/** "Chrome 131" from User-Agent Client Hints, falling back to the UA string. */
+/** "Chrome 131" / "Firefox 140" from User-Agent Client Hints, falling back to the UA string. */
 export function browserVersion(nav: { userAgent?: string; userAgentData?: { brands?: UaBrand[] } }): string {
   const brands = nav.userAgentData?.brands ?? [];
   const preferred =
@@ -50,6 +51,8 @@ export function browserVersion(nav: { userAgent?: string; userAgentData?: { bran
     brands.find((entry) => entry.brand === 'Microsoft Edge') ??
     brands.find((entry) => entry.brand === 'Chromium');
   if (preferred !== undefined) return `${preferred.brand.replace('Google ', '')} ${preferred.version}`;
+  const firefox = nav.userAgent?.match(/Firefox\/(\d+)/)?.[1];
+  if (firefox !== undefined) return `Firefox ${firefox}`;
   const edge = nav.userAgent?.match(/Edg\/(\d+)/)?.[1];
   if (edge !== undefined) return `Edge ${edge}`;
   const chrome = nav.userAgent?.match(/Chrome\/(\d+)/)?.[1];
@@ -71,5 +74,5 @@ export function shouldShowRatingPrompt(state: { successfulSessions: number; rati
 }
 
 export function storeUrl(extensionId: string): string {
-  return `https://chromewebstore.google.com/detail/${extensionId}/reviews`;
+  return storeReviewUrl(extensionId);
 }

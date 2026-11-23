@@ -4,6 +4,5 @@ test-results/
 playwright-report/
 coverage/
 .DS_Store
-dist-fake
-dist-test
+dist-*
 release/

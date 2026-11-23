@@ -4,10 +4,9 @@
  * recovers if the tab has navigated somewhere readable since the popup was set.
  */
 
-import { classifyPageUrl } from '../shared/restricted';
+import { classifyPageUrl, restrictedMessage } from '../shared/restricted';
 import { clearRestrictedReason, getRestrictedReason } from '../shared/session-store';
 
-const DEFAULT_MESSAGE = "Chrome doesn't allow extensions to read this page.";
 
 function setText(id: string, text: string): void {
   const element = document.getElementById(id);
@@ -38,7 +37,7 @@ async function main(): Promise<void> {
   }
 
   const stored = tabId === undefined ? null : await getRestrictedReason(tabId);
-  setText('reason', stored ?? access.message ?? DEFAULT_MESSAGE);
+  setText('reason', stored ?? access.message ?? restrictedMessage());
   showHint('Open a normal web page, then click the icon to read it aloud.');
 
   if (tabId !== undefined) {
@@ -60,5 +59,5 @@ for (const [id, hash] of [['open-settings', ''], ['open-feedback', '#feedback']]
 }
 
 void main().catch(() => {
-  setText('reason', DEFAULT_MESSAGE);
+  setText('reason', restrictedMessage());
 });

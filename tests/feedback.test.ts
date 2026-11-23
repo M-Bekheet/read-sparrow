@@ -29,6 +29,7 @@ describe('feedback links', () => {
   it('reads the browser version from client hints or the UA string', () => {
     expect(browserVersion({ userAgentData: { brands: [{ brand: 'Not.A/Brand', version: '99' }, { brand: 'Google Chrome', version: '131' }] } })).toBe('Chrome 131');
     expect(browserVersion({ userAgent: 'Mozilla/5.0 ... Chrome/130.0.0.0 Safari/537.36 Edg/130.0' })).toBe('Edge 130');
+    expect(browserVersion({ userAgent: 'Mozilla/5.0 (Macintosh; rv:140.0) Gecko/20100101 Firefox/140.0' })).toBe('Firefox 140');
     expect(browserVersion({ userAgent: 'Mozilla/5.0 Chrome/129.0.1 Safari' })).toBe('Chrome 129');
     expect(browserVersion({})).toBe('unknown');
   });

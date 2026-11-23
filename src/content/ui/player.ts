@@ -25,6 +25,7 @@ import {
   type PlayerView,
 } from './model';
 import { PLAYER_CSS } from './styles';
+import { STORE_NAME } from '../../shared/platform';
 
 export type PlayerAction =
   | { type: 'togglePlay' }
@@ -255,7 +256,7 @@ export class Player {
     const ratingArea = this.element('div', 'area');
     ratingArea.dataset['area'] = 'rating';
     ratingArea.append(
-      this.text('span', 'Enjoying it? A rating on the Chrome Web Store helps others find it.'),
+      this.text('span', `Enjoying it? A rating on ${STORE_NAME} helps others find it.`),
       this.actionButton('rate', 'Rate it', 'primary'),
       this.actionButton('dismissRating', 'No thanks'),
     );

@@ -6,6 +6,12 @@
  *   npm run build:fake     same bundle with the deterministic fake engine (--fake --out=dist-fake)
  *   npm run build:real     real engine plus the e2e observability hook (--test-hook --out=dist-test)
  *   npm run watch          rebuild on change
+ *   npm run build:firefox  the Firefox build (--browser=firefox --out=dist-firefox)
+ *
+ * One source tree, one manifest template (static/manifest.json, written for Chrome). For Firefox
+ * the manifest is derived at build time (`firefoxManifest`): an event-page background instead of
+ * the service worker, no `offscreen` permission and no Chrome-only keys, plus the Gecko settings.
+ * `__BROWSER__` is folded at compile time so each bundle contains only its browser's branches.
  *
  * `__FAKE_ENGINE__` and `__TEST_HOOK__` are compile-time booleans; the engine worker picks
  * FakeEngine or KokoroEngine from the first and the unused branch is eliminated. The test hook
@@ -14,7 +20,8 @@
 
 import * as esbuild from 'esbuild';
 import { writeLicenseFiles, writeMarkdown } from './licenses.mjs';
-import { copyFile, cp, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { firefoxManifest } from './manifest.mjs';
+import { copyFile, cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +31,10 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // every shell, Windows cmd included. The env variables still work for local use.
 const flag = (name) => process.argv.includes(`--${name}`);
 const OUT_ARG = process.argv.find((arg) => arg.startsWith('--out='))?.slice('--out='.length);
-const OUT_NAME = OUT_ARG ?? process.env.OUT_DIR ?? 'dist';
+const BROWSER_ARG = process.argv.find((arg) => arg.startsWith('--browser='))?.slice('--browser='.length);
+const BROWSER = BROWSER_ARG ?? process.env.BROWSER ?? 'chrome';
+if (BROWSER !== 'chrome' && BROWSER !== 'firefox') throw new Error(`Unknown --browser=${BROWSER} (chrome or firefox)`);
+const OUT_NAME = OUT_ARG ?? process.env.OUT_DIR ?? (BROWSER === 'firefox' ? 'dist-firefox' : 'dist');
 const DIST = join(ROOT, OUT_NAME);
 // Refuse anything but a dist* folder directly inside the repo: this build
 // deletes DIST recursively, and an empty or wrong OUT_DIR once resolved to ROOT.
@@ -52,12 +62,13 @@ const ORT_FILES = ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.js
 
 const SHARED = {
   bundle: true,
-  target: 'chrome124',
+  target: BROWSER === 'firefox' ? 'firefox140' : 'chrome124',
   platform: 'browser',
   define: {
     __FAKE_ENGINE__: FAKE_ENGINE ? 'true' : 'false',
     __TEST_HOOK__: TEST_HOOK ? 'true' : 'false',
     __WASM_VARIANT__: JSON.stringify(WASM_VARIANT),
+    __BROWSER__: JSON.stringify(BROWSER),
   },
   // Fold the `__FAKE_ENGINE__` / `__TEST_HOOK__` branches so a normal build contains no test-only
   // code (e.g. the content script's e2e hook) and the fake build contains no Kokoro references.
@@ -213,8 +224,15 @@ async function checkManifest() {
   }
 }
 
+async function writeManifest() {
+  if (BROWSER !== 'firefox') return;
+  const chrome = JSON.parse(await readFile(join(STATIC, 'manifest.json'), 'utf8'));
+  await writeFile(join(DIST, 'manifest.json'), `${JSON.stringify(firefoxManifest(chrome), null, 2)}\n`);
+}
+
 async function copyStatic() {
   await cp(STATIC, DIST, { recursive: true });
+  await writeManifest();
   // GPL-3.0: the license text travels with every copy of the extension.
   await copyFile(join(ROOT, 'LICENSE'), join(DIST, 'LICENSE.txt'));
 }
@@ -288,7 +306,8 @@ async function summarize() {
 }
 
 async function main() {
-  const mode = FAKE_ENGINE ? 'FAKE engine' : TEST_HOOK ? 'Kokoro engine + test hook' : 'Kokoro engine';
+  const engine = FAKE_ENGINE ? 'FAKE engine' : TEST_HOOK ? 'Kokoro engine + test hook' : 'Kokoro engine';
+  const mode = `${BROWSER}, ${engine}`;
   console.log(`WASM model: ${WASM_VARIANT}`);
   console.log(`${WATCH ? 'Watching' : 'Building'} Read Sparrow (${mode})${WATCH ? '' : ` → ${DIST}`}`);
 

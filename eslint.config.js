@@ -46,6 +46,8 @@ export default tseslint.config(
         URL: 'readonly',
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
+        structuredClone: 'readonly',
+        WebSocket: 'readonly',
       },
     },
   },

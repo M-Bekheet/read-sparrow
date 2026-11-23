@@ -16,7 +16,7 @@
  *     options-page model status / clear-model relay.
  */
 
-import { classifyPageUrl } from '../shared/restricted';
+import { classifyPageUrl, restrictedMessage } from '../shared/restricted';
 import type { ContentCommand, OffscreenEvent, PlaybackState } from '../shared/messages';
 import { isContentCommand } from '../shared/messages';
 import {
@@ -58,8 +58,6 @@ import {
 } from './offscreen';
 
 const RESTRICTED_POPUP = 'popup.html';
-/** ER-1 wording, verbatim. */
-const RESTRICTED_MESSAGE = "Chrome doesn't allow extensions to read this page.";
 
 const BADGE_TEXT: Record<PlaybackState, string> = {
   idle: '',
@@ -138,7 +136,7 @@ async function activateTab(tab: chrome.tabs.Tab): Promise<void> {
 
   const access = classifyPageUrl(tab.url);
   if (access.restricted) {
-    await markRestricted(tabId, RESTRICTED_MESSAGE);
+    await markRestricted(tabId, access.message ?? restrictedMessage());
     await openRestrictedPopup(tab);
     return;
   }
@@ -153,7 +151,7 @@ async function activateTab(tab: chrome.tabs.Tab): Promise<void> {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
   } catch {
     // activeTab can still be refused (e.g. file:// without file access); explain it.
-    await markRestricted(tabId, RESTRICTED_MESSAGE);
+    await markRestricted(tabId, restrictedMessage());
     await openRestrictedPopup(tab);
   }
 }

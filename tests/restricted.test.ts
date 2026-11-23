@@ -48,6 +48,19 @@ describe('restricted pages', () => {
     }
   });
 
+  it('applies Firefox rules in the Firefox build', () => {
+    for (const url of ['about:addons', 'moz-extension://abc/options.html', 'resource://pdf.js/web/viewer.html', 'view-source:https://example.com']) {
+      expect(classifyPageUrl(url, 'firefox').reason, url).toBe('browser-page');
+    }
+    expect(classifyPageUrl('https://addons.mozilla.org/en-US/firefox/', 'firefox').reason).toBe('web-store');
+    expect(classifyPageUrl('https://support.mozilla.org/kb/', 'firefox').reason).toBe('web-store');
+    expect(classifyPageUrl('about:blank', 'firefox').message).toContain('Firefox');
+    // Chrome's store is an ordinary page in Firefox, and the other way round.
+    expect(isRestrictedPage('https://chromewebstore.google.com/detail/abc', 'firefox')).toBe(false);
+    expect(isRestrictedPage('https://addons.mozilla.org/en-US/firefox/', 'chrome')).toBe(false);
+    expect(classifyPageUrl('chrome://settings', 'chrome').message).toContain('Chrome');
+  });
+
   it('treats missing and malformed URLs as unreadable', () => {
     expect(isRestrictedPage(undefined)).toBe(true);
     expect(isRestrictedPage(null)).toBe(true);

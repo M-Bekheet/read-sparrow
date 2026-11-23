@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "license": "GPL-3.0-or-later",
-  "description": "Read Sparrow — private, local neural text-to-speech for web pages and PDFs (English and Spanish)",
+  "description": "Read Sparrow \u2014 private, local neural text-to-speech for web pages and PDFs (English and Spanish)",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -12,9 +12,13 @@
     "build": "node scripts/build.mjs",
     "build:fake": "node scripts/build.mjs --fake --out=dist-fake",
     "build:real": "node scripts/build.mjs --test-hook --out=dist-test",
+    "build:firefox": "node scripts/build.mjs --browser=firefox",
+    "build:firefox:fake": "node scripts/build.mjs --browser=firefox --fake --out=dist-firefox-fake",
+    "build:firefox:real": "node scripts/build.mjs --browser=firefox --test-hook --out=dist-firefox-test",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
+    "lint:firefox": "npm run build:firefox && web-ext lint --source-dir dist-firefox",
     "test": "vitest run",
     "e2e": "npm run build:fake && playwright test",
     "icons": "node scripts/icons.mjs",
