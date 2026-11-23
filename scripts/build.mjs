@@ -20,6 +20,11 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, process.env.OUT_DIR ?? 'dist');
+// Refuse anything but a dist* folder directly inside the repo: this build
+// deletes DIST recursively, and an empty or wrong OUT_DIR once resolved to ROOT.
+if (!/^dist[\w-]*$/.test(process.env.OUT_DIR ?? 'dist') || dirname(DIST) !== ROOT) {
+  throw new Error(`Refusing to build into ${DIST}: OUT_DIR must be a dist* folder name inside the repo`);
+}
 const STATIC = join(ROOT, 'static');
 
 const WATCH = process.argv.includes('--watch');
