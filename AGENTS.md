@@ -55,7 +55,9 @@ the chrome-API glue.
   at the extension URL (passed into the worker). `env.allowLocalModels = false`. Nothing remote
   is ever loaded as code (MV3). CSP `extension_pages`: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`.
 - English phonemization: port kokoro-js's normalize+phonemize pipeline (en-us for `a*` voices, en
-  for `b*` voices) using the `phonemizer` package (English-only build, Apache-2.0).
+  for `b*` voices) using the `phonemizer` package. The package's own code is Apache-2.0, but it
+  bundles **eSpeak NG compiled to WASM (GPL-3.0-or-later)**, which ends up in `engine-worker.js`.
+  That is why the repository is licensed GPL-3.0-or-later (see `LICENSE`).
 - Spanish phonemization: the `phonemizer` package has NO Spanish. We ship our own rule-based
   Spanish G2P in `src/engine/g2p-es.ts` (no GPL code) that emits eSpeak-NG `es` style IPA using
   only symbols in the Kokoro tokenizer vocab.
@@ -83,7 +85,8 @@ voices, default voice, hidden voices). Only `en` and `es`. Curated list and defa
 ## Rules for implementers
 
 - Keep changes scoped to the task you were given. No unrelated refactors.
-- Do not `git add` / `git commit`. The orchestrator commits.
+- Commit in small, focused commits that follow `PLAN.md` (one plan item per commit where practical).
+  Never commit with failing gates.
 - All gates must pass before you finish: `npm run typecheck && npm run lint && npm test && npm run build`.
 - Prefer small pure functions with unit tests over clever glue.
 - No telemetry, no analytics, no network calls except model/voice downloads from huggingface.co.
