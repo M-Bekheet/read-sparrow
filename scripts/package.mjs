@@ -30,6 +30,15 @@ async function main() {
   const manifest = JSON.parse(await readFile(join(DIST, 'manifest.json'), 'utf8'));
   const files = await listFiles(DIST);
   const relative = files.map((file) => file.slice(DIST.length + 1));
+  // PERMISSIONS.md justifies exactly these; a new permission must be documented before it ships.
+  const EXPECTED_PERMISSIONS = ['activeTab', 'offscreen', 'scripting', 'storage', 'unlimitedStorage'];
+  const permissions = [...(manifest.permissions ?? [])].sort();
+  if (JSON.stringify(permissions) !== JSON.stringify(EXPECTED_PERMISSIONS)) {
+    throw new Error(`Refusing to package: permissions ${permissions.join(', ')} differ from PERMISSIONS.md`);
+  }
+  if ((manifest.host_permissions ?? []).length > 0 || (manifest.optional_host_permissions ?? []).length > 0) {
+    throw new Error('Refusing to package: host permissions are not allowed (activeTab only)');
+  }
   const forbidden = relative.filter((file) => /\.map$|\.DS_Store$/.test(file));
   if (forbidden.length > 0) throw new Error(`Refusing to package: ${forbidden.join(', ')}`);
   for (const required of ['manifest.json', 'background.js', 'content.js', 'engine-worker.js', 'LICENSE.txt', 'third-party-licenses.html']) {
