@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Privacy policy · Kokoro Read Aloud</title>
+<style>
+  :root { color-scheme: light dark; --paper: #f5f7f5; --ink: #18201c; --soft: #4f5a54; --accent: #2f6f5e; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #121614; --ink: #e9eeeb; --soft: #a3aea8; --accent: #7fc9b2; } }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  main { max-width: 68ch; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 32px 0 8px; }
+  a { color: var(--accent); }
+  code { font-size: 0.9em; }
+  p, li { color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+<h1>Privacy policy</h1>
+<p>Effective date: 23 November 2026</p>
+<p>Kokoro Read Aloud is a Chrome extension that reads web pages aloud with a voice model that runs on your computer. It is free, open source and has no backend.</p>
+<h2>The short version</h2>
+<ul><li>The text of the pages you listen to never leaves your computer.</li><li>There are no analytics, no tracking, no accounts and no ads.</li><li>The only network requests the extension makes download the voice model and voices from huggingface.co.</li></ul>
+<h2>What the extension processes</h2>
+<p><strong>Page text.</strong> When you click the toolbar icon (or press the shortcut) on a page, the extension reads the text of that page in that tab, splits it into sentences and turns it into speech on your computer. The text is held in memory only while reading and is never stored, logged or sent anywhere. The extension cannot see pages you have not activated.</p>
+<p><strong>Preferences.</strong> Your voice choices, speed, highlight style and similar settings are saved with <code>chrome.storage</code>. If Chrome sync is on, Chrome syncs these preferences across your signed-in browsers; the extension developer never receives them. Machine-specific state (backend, model choice, player position, how many listening sessions finished, for a one-time rating prompt) stays on this computer.</p>
+<p><strong>The voice model.</strong> The model (92 MB or 326 MB) and the voices you use are downloaded once and kept in your browser's storage on this computer. You can delete them at any time in the extension's settings.</p>
+<h2>Network requests</h2>
+<p>The extension contacts one host, <code>huggingface.co</code> (and the content delivery network it redirects to), only to:</p>
+<ol><li>download the voice model files after you click Download,</li><li>download a voice file (about 0.5 MB) the first time you use that voice,</li><li>read the file list of the pinned model revision to verify downloads.</li></ol>
+<p>These requests contain no page text and no personal data beyond what any web request carries (such as your IP address, which Hugging Face receives as the host).</p>
+<h2>Links you choose to open</h2>
+<p>The settings page has links to report a bug on GitHub, open a contact form, visit the developer's website, buy the developer a coffee, or rate the extension on the Chrome Web Store. They open normal web pages, governed by those sites' own privacy policies. A bug report link pre-fills only the extension version, browser version and speech backend; you can edit it before submitting.</p>
+<h2>Data sharing and sale</h2>
+<p>No data is collected, so none is sold, shared or used for advertising, credit decisions or any purpose other than reading pages aloud on your computer.</p>
+<h2>Changes and contact</h2>
+<p>Changes to this policy are published in the source repository: <a href="https://github.com/M-Bekheet/read-sparrow">https://github.com/M-Bekheet/read-sparrow</a></p>
+<p>Questions: open an issue on GitHub or use the contact form at <a href="https://bekheet.vercel.app/contact">https://bekheet.vercel.app/contact</a>.</p>
+</main>
+</body>
+</html>

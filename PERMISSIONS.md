@@ -1,0 +1,73 @@
+# Permissions
+
+Every permission, manifest key and CSP entry, with the reason it is needed. The text under each
+heading can be pasted into the Chrome Web Store "Privacy practices" form.
+
+**Single purpose:** read the current web page aloud with a voice model that runs on the user's
+computer.
+
+## Permissions
+
+### `activeTab`
+Lets the extension read the page the user is looking at, only after they click the toolbar icon or
+press the keyboard shortcut. It extracts the article text from that one tab to read it aloud. The
+extension has no access to any other tab and no access to a page until the user activates it.
+
+### `scripting`
+Used together with `activeTab` to inject the reading script (text extraction, sentence highlight
+and the floating player) into the tab the user activated. Nothing is injected into pages the user
+did not activate.
+
+### `offscreen`
+The voice model runs in a Web Worker inside an offscreen document, which also plays the audio.
+Manifest V3 service workers cannot play audio, cannot use WebGPU reliably and are stopped when idle,
+which would unload a model of up to 326 MB in the middle of reading. The document is closed after a
+user-configurable idle time to free memory.
+
+### `storage`
+Stores preferences (voice per language, speed, highlight style, auto-scroll; synced through the
+user's Chrome profile if Chrome sync is on) and local state (selected backend and model, player
+position, whether the model is downloaded). No page content is stored.
+
+### `unlimitedStorage`
+The voice model is 92 MB (smaller model) or 326 MB (best-quality model) and is kept in the
+browser's Cache Storage so reading works offline, with resumable download chunks staged in
+IndexedDB. Without this permission the default storage quota can refuse or evict the model,
+forcing large re-downloads.
+
+## Other manifest keys
+
+- **`commands`**: the keyboard shortcut (Alt+Shift+R by default) to start or pause reading. Users
+  can change it at chrome://extensions/shortcuts.
+- **`cross_origin_embedder_policy: require-corp`** and **`cross_origin_opener_policy: same-origin`**:
+  make the extension's own pages cross-origin isolated, which enables `SharedArrayBuffer` so the
+  speech engine (ONNX Runtime WebAssembly) can use several CPU threads. Without them the CPU path
+  is several times slower than real time.
+- **No host permissions.** The model download from huggingface.co is a normal CORS request from the
+  extension's own pages; it does not need access to any website.
+
+## Content Security Policy
+
+```
+script-src 'self' 'wasm-unsafe-eval'; object-src 'self'
+```
+
+`wasm-unsafe-eval` is required to compile the bundled WebAssembly modules: ONNX Runtime (runs the
+voice model) and eSpeak NG (English pronunciation). There is no `unsafe-eval`, no inline script and
+no remote script source.
+
+## Remote code
+
+**No remote code is used.** All JavaScript and WebAssembly ship inside the extension package,
+including ONNX Runtime (`ort/`). The build fails if a bundle references a code CDN.
+
+The only downloads are **data**, from `https://huggingface.co` (the pinned revision
+`dd4401a9add81ac692d20e240d22ec9dda82cc29` of `onnx-community/Kokoro-82M-v1.0-ONNX-timestamped`):
+
+- the ONNX model file (a computation graph with weights, executed by the bundled ONNX Runtime),
+- the tokenizer and config JSON files,
+- voice style vectors (`voices/*.bin`, arrays of floats), one per voice the user selects,
+- one metadata request to the Hugging Face API for that revision's file list, used to verify each
+  download's SHA-256.
+
+Nothing downloads before the user clicks Download.

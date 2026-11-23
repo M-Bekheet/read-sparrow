@@ -2,6 +2,7 @@
   "name": "kokoro-read-aloud",
   "version": "0.1.0",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "description": "Kokoro Read Aloud — local neural text-to-speech for Chrome (English and Spanish)",
   "type": "module",
   "engines": {
@@ -16,7 +17,9 @@
     "lint": "eslint .",
     "test": "vitest run",
     "e2e": "npm run build:fake && playwright test",
-    "icons": "node scripts/icons.mjs"
+    "icons": "node scripts/icons.mjs",
+    "licenses": "node scripts/build.mjs --licenses-md",
+    "docs": "node scripts/privacy-page.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "3.8.1",

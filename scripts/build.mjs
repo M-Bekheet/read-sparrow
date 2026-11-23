@@ -13,6 +13,7 @@
  */
 
 import * as esbuild from 'esbuild';
+import { writeLicenseFiles, writeMarkdown } from './licenses.mjs';
 import { copyFile, cp, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -28,6 +29,7 @@ if (!/^dist[\w-]*$/.test(process.env.OUT_DIR ?? 'dist') || dirname(DIST) !== ROO
 const STATIC = join(ROOT, 'static');
 
 const WATCH = process.argv.includes('--watch');
+const LICENSES_MD = process.argv.includes('--licenses-md');
 const FAKE_ENGINE = process.env.FAKE_ENGINE === '1' || process.env.FAKE_ENGINE === 'true';
 const TEST_HOOK = process.env.TEST_HOOK === '1' || process.env.TEST_HOOK === 'true';
 /** WASM model variant; q8 is the product default, q4 is measurable but not enabled by default. */
@@ -204,6 +206,8 @@ async function checkManifest() {
 
 async function copyStatic() {
   await cp(STATIC, DIST, { recursive: true });
+  // GPL-3.0: the license text travels with every copy of the extension.
+  await copyFile(join(ROOT, 'LICENSE'), join(DIST, 'LICENSE.txt'));
 }
 
 async function copyOrt() {
@@ -255,6 +259,7 @@ function buildOptions(entry, outfile, format) {
     // manifest entry, and the worker URL is fixed.
     splitting: false,
     sourcemap: WATCH ? 'inline' : false,
+    metafile: !WATCH,
     plugins: [stripRemoteDefaultsPlugin(), copyAssetsPlugin()],
   };
 }
@@ -293,11 +298,22 @@ async function main() {
     return;
   }
 
-  await Promise.all(
+  const results = await Promise.all(
     BUILDS.map(({ entry, outfile, format }) => esbuild.build(buildOptions(entry, outfile, format))),
   );
   await copyStatic();
   await copyOrt();
+  // License notices for exactly the npm packages that ended up in the bundles.
+  const packages = new Set();
+  for (const result of results) {
+    for (const input of Object.keys(result.metafile?.inputs ?? {})) {
+      const match = input.match(/node_modules\/((?:@[^/]+\/)?[^/]+)\//);
+      if (match) packages.add(match[1]);
+    }
+  }
+  const manifest = JSON.parse(await readFile(join(STATIC, 'manifest.json'), 'utf8'));
+  await writeLicenseFiles(ROOT, DIST, packages, manifest.name);
+  if (LICENSES_MD) await writeMarkdown(ROOT, packages);
   await assertNoRemoteCodeHosts();
   await summarize();
 }
