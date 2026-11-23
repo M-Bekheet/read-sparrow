@@ -16,6 +16,8 @@ First public release.
   double-click to seek, read selection only.
 - Floating player in a closed Shadow DOM: play/pause, previous/next paragraph, voice, speed up to
   3× (2× on WebAssembly), keyboard control, draggable, light and dark.
+- Hardware media keys (play/pause, previous/next) control reading while a session is active,
+  through the Media Session API, so other players keep the keys the rest of the time.
 - Model download manager: explicit consent before any download, choice of the 92 MB or 326 MB
   model, progress with rate and time left, cancel and resume, delete per model, low-space and
   offline messages.

@@ -18,7 +18,8 @@ never leaves your device.
 - **Reads the article, not the menus.** Finds the main content of the page; select text first to
   read only that.
 - **A small floating player.** Play/pause, previous/next paragraph, voice, speed (up to 3×), and
-  keyboard control (Space, ←/→, Esc). Drag it anywhere; it follows your light or dark theme.
+  keyboard control (Space, ←/→, Esc). Your keyboard's media keys work while reading. Drag it
+  anywhere; it follows your light or dark theme.
 - **You choose the download.** Nothing is downloaded until you agree. A 92 MB model runs on any
   modern computer; a higher-quality 326 MB model runs on WebGPU. Manage, cancel or delete models in
   Settings.

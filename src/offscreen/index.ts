@@ -15,12 +15,29 @@ import {
   type ControlResponse,
 } from '../shared/control';
 import { PlaybackController } from './controller';
+import { MediaKeys, commandForMediaKey } from './media-keys';
+import { PRODUCT_NAME } from '../shared/brand';
 import { RuntimeSettingsPort } from './settings-bridge';
 
 /** TEST_HOOK builds only: observability channel consumed by the e2e content-script hook. */
 const DEBUG_CHANNEL = 'read-aloud:debug';
 
+// Created before the controller so the first state event can reach it; it only reads the
+// controller from inside media-key handlers, which run later.
+const mediaKeys = new MediaKeys({
+  document,
+  mediaSession: navigator.mediaSession,
+  title: PRODUCT_NAME,
+  onCommand: (key) => {
+    const scope = controller.getScope();
+    if (scope === null) return;
+    const command = commandForMediaKey(key, controller.getState(), scope);
+    if (command !== null) controller.handleCommand(command);
+  },
+});
+
 function emit(event: OffscreenEvent): void {
+  if (event.type === 'state') mediaKeys.update(event.state);
   void sendRuntimeMessage({ channel: CONTENT_CHANNEL, event }).catch(() => {
     // The service worker may be restarting; the controller state is authoritative and will emit
     // the next state/position again, so a dropped event is not fatal.
