@@ -74,7 +74,7 @@ the chrome-API glue.
 - Engine interface (`src/engine/types.ts`): `load(opts)`, `synthesize({text, lang, voice, speed})
   → {audio: Float32Array, sampleRate, words?: {start,end,charStart,charEnd}[]}`, `cancel()`.
   A **fake engine** (`src/engine/fake.ts`, tone/silence with deterministic timings) is selectable
-  via build flag `FAKE_ENGINE=1` for e2e tests. A separate `TEST_HOOK=1` build keeps the real engine
+  via the build flag `--fake` (`npm run build:fake`) for e2e tests. A separate `--test-hook` build keeps the real engine
   and adds e2e observability (`__TEST_HOOK__`); it is never part of a normal build.
 
 ## Languages and voices

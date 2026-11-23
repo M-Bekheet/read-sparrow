@@ -10,7 +10,7 @@
  * Requires the TEST_HOOK build so the spec can observe playback state, word positions and
  * synthesis stats without page text:
  *
- *   npm run build:real          # TEST_HOOK=1 node scripts/build.mjs
+ *   npm run build:real          # node scripts/build.mjs --test-hook --out=dist-test
  *   REAL_ENGINE=1 npx playwright test e2e/real-engine.spec.ts --headed
  *
  * The build is still the production bundle plus an observability hook: the production build has

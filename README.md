@@ -62,7 +62,7 @@ npm install
 npm run build        # dist/: the extension with the local Kokoro engine (WebGPU/WASM)
 npm run build:fake   # dist-fake/: deterministic fake engine for tests (plays tones, not speech)
 npm run build:real   # dist-test/: real engine plus the e2e observability hook
-npm run watch        # rebuild on change (add FAKE_ENGINE=1 for the fake engine)
+npm run watch        # rebuild on change (`npm run watch -- --fake` for the fake engine)
 npm run package      # release/kokoro-read-aloud-<version>.zip for the Chrome Web Store
 npm run licenses     # regenerate THIRD_PARTY_LICENSES.md
 npm run docs         # regenerate docs/privacy.html from PRIVACY.md

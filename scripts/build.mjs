@@ -3,8 +3,8 @@
  * Builds the unpacked extension into `dist/`.
  *
  *   npm run build          production bundle (real Kokoro engine)
- *   npm run build:fake     same bundle with the deterministic fake engine (FAKE_ENGINE=1)
- *   npm run build:real     real engine plus the e2e observability hook (TEST_HOOK=1)
+ *   npm run build:fake     same bundle with the deterministic fake engine (--fake --out=dist-fake)
+ *   npm run build:real     real engine plus the e2e observability hook (--test-hook --out=dist-test)
  *   npm run watch          rebuild on change
  *
  * `__FAKE_ENGINE__` and `__TEST_HOOK__` are compile-time booleans; the engine worker picks
@@ -20,18 +20,23 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const DIST = join(ROOT, process.env.OUT_DIR ?? 'dist');
+// Build switches come as flags (`--fake`, `--test-hook`, `--out=dist-x`) so the npm scripts work in
+// every shell, Windows cmd included. The env variables still work for local use.
+const flag = (name) => process.argv.includes(`--${name}`);
+const OUT_ARG = process.argv.find((arg) => arg.startsWith('--out='))?.slice('--out='.length);
+const OUT_NAME = OUT_ARG ?? process.env.OUT_DIR ?? 'dist';
+const DIST = join(ROOT, OUT_NAME);
 // Refuse anything but a dist* folder directly inside the repo: this build
 // deletes DIST recursively, and an empty or wrong OUT_DIR once resolved to ROOT.
-if (!/^dist[\w-]*$/.test(process.env.OUT_DIR ?? 'dist') || dirname(DIST) !== ROOT) {
+if (!/^dist[\w-]*$/.test(OUT_NAME) || dirname(DIST) !== ROOT) {
   throw new Error(`Refusing to build into ${DIST}: OUT_DIR must be a dist* folder name inside the repo`);
 }
 const STATIC = join(ROOT, 'static');
 
 const WATCH = process.argv.includes('--watch');
 const LICENSES_MD = process.argv.includes('--licenses-md');
-const FAKE_ENGINE = process.env.FAKE_ENGINE === '1' || process.env.FAKE_ENGINE === 'true';
-const TEST_HOOK = process.env.TEST_HOOK === '1' || process.env.TEST_HOOK === 'true';
+const FAKE_ENGINE = flag('fake') || process.env.FAKE_ENGINE === '1' || process.env.FAKE_ENGINE === 'true';
+const TEST_HOOK = flag('test-hook') || process.env.TEST_HOOK === '1' || process.env.TEST_HOOK === 'true';
 /** WASM model variant; q8 is the product default, q4 is measurable but not enabled by default. */
 const WASM_VARIANT = process.env.WASM_VARIANT === 'q4' ? 'q4' : 'q8';
 

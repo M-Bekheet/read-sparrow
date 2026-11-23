@@ -10,8 +10,8 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "build:fake": "FAKE_ENGINE=1 OUT_DIR=dist-fake node scripts/build.mjs",
-    "build:real": "TEST_HOOK=1 OUT_DIR=dist-test node scripts/build.mjs",
+    "build:fake": "node scripts/build.mjs --fake --out=dist-fake",
+    "build:real": "node scripts/build.mjs --test-hook --out=dist-test",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
@@ -33,9 +33,10 @@
     "@types/chrome": "0.3.7",
     "@types/node": "26.6.6",
     "esbuild": "0.28.2",
-    "sharp": "0.34.5",
     "eslint": "10.15.0",
+    "fflate": "0.8.2",
     "happy-dom": "21.0.4",
+    "sharp": "0.34.5",
     "typescript": "5.9.3",
     "typescript-eslint": "8.73.0",
     "vitest": "5.1.1"
