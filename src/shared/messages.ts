@@ -174,6 +174,8 @@ export interface SkipSentenceMessage extends Scope {
 /** The user accepted the one-time model download in the player (first-run consent). */
 export interface ConsentDownloadMessage extends Scope {
   type: 'consentDownload';
+  /** The smaller alternative the prompt offered, when the user picked it instead. */
+  variant?: 'q8' | 'fp32';
 }
 
 /** The user declined the one-time model download; the controller leaves the consent state. */
@@ -231,6 +233,11 @@ export interface StateMessage extends Scope {
    * labels ("Download voice model (92 MB, one time)?"). Optional: the UI degrades gracefully.
    */
   downloadSizeBytes?: number;
+  /**
+   * The smaller model the consent prompt can offer instead (q8 when the prompt is for the 326 MB
+   * WebGPU model): "Smaller download (92 MB), runs on the CPU".
+   */
+  downloadAlternative?: { variant: 'q8'; bytes: number };
 }
 
 export interface PositionMessage extends Scope {
@@ -452,6 +459,10 @@ export function isContentCommand(value: unknown): value is ContentCommand {
     case 'skipSentence':
       return hasVariant(value, 'skipSentence') && isString(value.sentenceId);
     case 'consentDownload':
+      return (
+        hasVariant(value, value.type) &&
+        (value.variant === undefined || value.variant === 'q8' || value.variant === 'fp32')
+      );
     case 'declineDownload':
     case 'cancelDownload':
       return hasVariant(value, value.type);
@@ -467,7 +478,11 @@ export function isOffscreenEvent(value: unknown): value is OffscreenEvent {
       return (
         isPlaybackState(value.state) &&
         (value.error === undefined || isPlaybackError(value.error)) &&
-        (value.downloadSizeBytes === undefined || isNumber(value.downloadSizeBytes))
+        (value.downloadSizeBytes === undefined || isNumber(value.downloadSizeBytes)) &&
+        (value.downloadAlternative === undefined ||
+          (isRecord(value.downloadAlternative) &&
+            value.downloadAlternative.variant === 'q8' &&
+            isNumber(value.downloadAlternative.bytes)))
       );
     case 'position':
       return (

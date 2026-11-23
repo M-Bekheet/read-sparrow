@@ -551,6 +551,38 @@ describe('controller: model consent', () => {
     expect(progress[0]).not.toHaveProperty('bytesPerSecond');
   });
 
+  it('offers the smaller q8 model when the prompt is for fp32, and remembers the choice', async () => {
+    const h = await createHarness({ cached: false });
+    const port = h.engine();
+    // Make the status probe answer for the WebGPU model.
+    const original = port.post.bind(port);
+    port.post = (message: unknown) => {
+      const request = message as PostedRequest;
+      if (request.type === 'modelStatus') {
+        port.send({ type: 'modelStatus', sessionId: request.sessionId, generationId: request.generationId, variant: 'fp32', device: 'webgpu', cached: false, bytes: 325_532_171 });
+        port.posted.push(request);
+        return;
+      }
+      original(message);
+    };
+    await h.start();
+    const consent = h.stateMessages().at(-1);
+    expect(consent?.state).toBe('downloadConsent');
+    expect(consent?.downloadAlternative).toEqual({ variant: 'q8', bytes: 92_361_055 });
+
+    h.command({ type: 'consentDownload', variant: 'q8' });
+    await h.flush();
+    const load = port.posted.filter((message) => message.type === 'load').at(-1) as { opts?: { downloadVariant?: string; variant?: string } };
+    expect(load.opts).toMatchObject({ downloadVariant: 'q8', variant: 'q8' });
+    expect(h.saved.some((patch) => patch.modelVariant === 'q8')).toBe(true);
+  });
+
+  it('offers no alternative when the prompt is already for q8', async () => {
+    const h = await createHarness({ cached: false });
+    await h.start();
+    expect(h.stateMessages().at(-1)?.downloadAlternative).toBeUndefined();
+  });
+
   it('returns to idle with a message on declineDownload', async () => {
     const h = await createHarness({ cached: false });
     await h.start();

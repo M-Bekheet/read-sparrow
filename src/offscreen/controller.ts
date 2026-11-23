@@ -17,7 +17,7 @@
  */
 
 import type { EngineError, SynthesisResult, WordTiming } from '../engine/types';
-import { KOKORO_REVISION, type ModelVariant } from '../engine/download';
+import { KOKORO_REVISION, modelBytes, type ModelVariant } from '../engine/download';
 import {
   isDownloadedEvent,
   isInventoryEvent,
@@ -545,6 +545,12 @@ export class PlaybackController {
         break;
       case 'consentDownload':
         if (this.machine.state !== 'downloadConsent') return;
+        if (command.variant !== undefined && command.variant !== this.pendingVariant) {
+          // The user picked the smaller model: remember it so later sessions use it too.
+          this.local = { ...this.local, modelVariant: command.variant };
+          void this.settings.save({ modelVariant: command.variant });
+          this.pendingVariant = command.variant;
+        }
         this.consentedVariant = this.pendingVariant;
         this.downloadRate.reset();
         this.transition({ type: 'consent' });
@@ -1868,6 +1874,9 @@ export class PlaybackController {
     }
     if (this.machine.state === 'downloadConsent' && this.machine.downloadSizeBytes !== undefined) {
       message.downloadSizeBytes = this.machine.downloadSizeBytes;
+      if (this.pendingVariant === 'fp32') {
+        message.downloadAlternative = { variant: 'q8', bytes: modelBytes('q8') };
+      }
     }
     this.emitEvent(message);
   }

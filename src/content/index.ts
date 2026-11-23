@@ -59,6 +59,8 @@ interface ReadAloudTestApi {
   stop(): void;
   /** Accepts the one-time model download (the player's Download button). */
   consent(): void;
+  /** Cancels a running model download (the player's Cancel button in the progress row). */
+  cancelDownload(): void;
 }
 
 /** Test-only mirror of the offscreen document's debug stats (never contains page text). */
@@ -201,6 +203,7 @@ const installTestHook: () => void = __FAKE_ENGINE__ || __TEST_HOOK__
         resume: () => session?.resumeReading(),
         stop: () => session?.stopReading(),
         consent: () => session?.consentToDownload(),
+        cancelDownload: () => session?.cancelDownload(),
       };
     }
   : () => {};

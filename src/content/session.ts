@@ -191,6 +191,7 @@ export class Session {
   private consentAnswered = false;
   private download: { loaded: number; total: number; bytesPerSecond?: number } | null = null;
   private downloadSizeBytes: number | undefined;
+  private downloadAlternative: { variant: 'q8'; bytes: number } | undefined;
   private error: PlaybackError | null = null;
   private notice: string | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -410,6 +411,7 @@ export class Session {
     if (message.downloadSizeBytes !== undefined && message.downloadSizeBytes > 0) {
       this.downloadSizeBytes = message.downloadSizeBytes;
     }
+    if (message.state === 'downloadConsent') this.downloadAlternative = message.downloadAlternative;
 
     switch (message.state) {
       case 'finished':
@@ -568,6 +570,13 @@ export class Session {
         this.send({ type: 'consentDownload' });
         this.render();
         break;
+      case 'consentSmaller':
+        this.consent = false;
+        this.consentAnswered = true;
+        if (this.downloadAlternative !== undefined) this.downloadSizeBytes = this.downloadAlternative.bytes;
+        this.send({ type: 'consentDownload', variant: 'q8' });
+        this.render();
+        break;
       case 'decline':
         this.consent = false;
         this.consentAnswered = true;
@@ -682,6 +691,11 @@ export class Session {
    */
   consentToDownload(): void {
     if (this.active) this.handlePlayerAction({ type: 'consent' });
+  }
+
+  /** The player's Cancel during the model download (test hook and keyboard path). */
+  cancelDownload(): void {
+    if (this.active) this.handlePlayerAction({ type: 'cancelDownload' });
   }
 
   private updateSpeed(speed: number): void {
@@ -960,6 +974,7 @@ export class Session {
       state: this.state,
       showConsent: this.consent,
       downloadSizeBytes: this.downloadSizeBytes,
+      downloadAlternativeBytes: this.downloadAlternative?.bytes,
       download: this.download,
       notice: this.notice,
       error: this.error,

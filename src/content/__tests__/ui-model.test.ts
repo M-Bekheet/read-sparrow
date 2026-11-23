@@ -37,6 +37,15 @@ function color(value: string): { r: number; g: number; b: number } {
   return parsed;
 }
 
+describe('consent alternative', () => {
+  it('labels the smaller model only when one is offered', () => {
+    expect(buildPlayerView({ ...baseInput, showConsent: true }).consentAlternativeLabel).toBeNull();
+    expect(
+      buildPlayerView({ ...baseInput, showConsent: true, downloadAlternativeBytes: 92 * 1024 * 1024 }).consentAlternativeLabel,
+    ).toBe('Smaller (92 MB)');
+  });
+});
+
 describe('formatting', () => {
   it('formats speed with one decimal and clamps the range', () => {
     expect(formatSpeed(1)).toBe('1.0x');

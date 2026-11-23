@@ -38,6 +38,7 @@ export type PlayerAction =
   | { type: 'setLangOverride'; langOverride: LangOverride }
   | { type: 'stop' }
   | { type: 'consent' }
+  | { type: 'consentSmaller' }
   | { type: 'decline' }
   | { type: 'cancelDownload' }
   | { type: 'retry' }
@@ -81,6 +82,7 @@ export class Player {
   private readonly status: HTMLElement;
   private readonly consentText: HTMLElement;
   private readonly consentArea: HTMLElement;
+  private readonly consentSmaller: HTMLButtonElement;
   private readonly downloadArea: HTMLElement;
   private readonly progressFill: HTMLElement;
   private readonly progressTrack: HTMLElement;
@@ -174,9 +176,12 @@ export class Player {
     this.consentText = this.element('span');
     const consentArea = this.element('div', 'area strong');
     consentArea.dataset['area'] = 'consent';
+    this.consentSmaller = this.actionButton('consentSmaller', 'Smaller');
+    this.consentSmaller.title = 'Smaller download that runs on the CPU (slower, slightly lower quality)';
     consentArea.append(
       this.consentText,
       this.actionButton('consent', 'Download', 'primary'),
+      this.consentSmaller,
       this.actionButton('decline', 'Cancel'),
     );
     this.consentArea = consentArea;
@@ -382,6 +387,8 @@ export class Player {
     this.speedButton.title = `Speed: ${view.speedLabel}`;
 
     this.consentText.textContent = view.consentText;
+    this.consentSmaller.hidden = view.consentAlternativeLabel === null;
+    if (view.consentAlternativeLabel !== null) this.consentSmaller.textContent = view.consentAlternativeLabel;
     this.consentArea.hidden = !view.showConsent;
 
     this.downloadArea.hidden = view.downloadText === null;
@@ -649,6 +656,10 @@ export class Player {
       case 'consent':
         this.closeMenus();
         this.onAction({ type: 'consent' });
+        break;
+      case 'consentSmaller':
+        this.closeMenus();
+        this.onAction({ type: 'consentSmaller' });
         break;
       case 'decline':
         this.closeMenus();

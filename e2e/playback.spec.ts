@@ -291,6 +291,35 @@ test('closing the tab during playback does not throw and the controller keeps wo
   }
 });
 
+test('first-run consent: download, cancel mid-way, resume to playback (B2/B3)', async () => {
+  const harness = await launch();
+  try {
+    // Simulate a fresh install: clear the (fake) model through the options control path.
+    const options = await harness.context.newPage();
+    await options.goto(`chrome-extension://${harness.extensionId}/options.html`);
+    await options.locator('#clear-model').click();
+    await expect(options.locator('#status')).toContainText('cleared', { timeout: 20_000 });
+
+    const page = await prepareArticle(harness, 'article.html', 'consent');
+    const tabId = await tabIdFor(harness, page);
+    await serviceWorkerToggle(harness, tabId);
+    await waitForState(page, 'downloadConsent');
+    expect((await snapshot(page))?.consent).toBe(true);
+
+    await page.evaluate(() => window.__readAloudTest?.consent());
+    await expect
+      .poll(() => page.evaluate(() => window.__readAloudTest?.events().filter((event) => event.type === 'downloadProgress').length ?? 0))
+      .toBeGreaterThan(0);
+    await page.evaluate(() => window.__readAloudTest?.cancelDownload());
+    await waitForState(page, 'downloadConsent');
+
+    await page.evaluate(() => window.__readAloudTest?.consent());
+    await waitForState(page, 'playing');
+  } finally {
+    await shutdown(harness);
+  }
+});
+
 test('options page shows download status, persists preferences, resets and clears the model (UI-5)', async () => {
   const harness = await launch();
   try {
