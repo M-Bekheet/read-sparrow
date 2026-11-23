@@ -13,7 +13,7 @@
  */
 
 import * as esbuild from 'esbuild';
-import { copyFile, cp, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +59,62 @@ const SHARED = {
   // Keep license comments (Apache-2.0 attribution) in the bundled output.
   legalComments: 'eof',
 };
+
+/**
+ * Code CDNs. MV3 forbids remotely hosted code, and the Chrome Web Store review scans bundles for
+ * these hosts. Nothing here is ever fetched (all JS and WASM ship in the package), but a URL left
+ * in a library default is exactly what a reviewer flags, so the build strips the known one and then
+ * refuses to produce a bundle containing any of these hosts.
+ */
+const FORBIDDEN_CODE_HOSTS = [
+  'cdn.jsdelivr.net',
+  'unpkg.com',
+  'cdnjs.cloudflare.com',
+  'esm.sh',
+  'cdn.skypack.dev',
+  'ajax.googleapis.com',
+];
+
+/**
+ * Transformers.js sets `env.backends.onnx.wasm.wasmPaths` to a jsDelivr URL by default. The engine
+ * always overrides it with the extension's own `dist/ort/` URL before loading, so the default is
+ * dead; replace it with an empty string so the bundle carries no CDN URL at all.
+ */
+function stripRemoteDefaultsPlugin() {
+  return {
+    name: 'strip-remote-defaults',
+    setup(build) {
+      build.onLoad({ filter: /@huggingface[\\/]transformers[\\/]dist[\\/].*\.js$/ }, async (args) => {
+        const source = await readFile(args.path, 'utf8');
+        const pattern = /`https:\/\/cdn\.jsdelivr\.net\/npm\/@huggingface\/transformers@\$\{[^}]+\}\/dist\/`/g;
+        return { contents: source.replace(pattern, "''"), loader: 'js' };
+      });
+    },
+  };
+}
+
+async function listFiles(dir) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files = await Promise.all(
+    entries.map((entry) => {
+      const path = join(dir, entry.name);
+      return entry.isDirectory() ? listFiles(path) : [path];
+    }),
+  );
+  return files.flat();
+}
+
+async function assertNoRemoteCodeHosts() {
+  const files = (await listFiles(DIST)).filter((file) => /\.(m?js|html)$/.test(file));
+  for (const file of files) {
+    const text = await readFile(file, 'utf8');
+    for (const host of FORBIDDEN_CODE_HOSTS) {
+      if (text.includes(host)) {
+        throw new Error(`${file.slice(DIST.length + 1)} contains a code CDN host (${host}); MV3 bundles must not reference remote code`);
+      }
+    }
+  }
+}
 
 const BUILDS = [
   {
@@ -194,7 +250,7 @@ function buildOptions(entry, outfile, format) {
     // manifest entry, and the worker URL is fixed.
     splitting: false,
     sourcemap: WATCH ? 'inline' : false,
-    plugins: [copyAssetsPlugin()],
+    plugins: [stripRemoteDefaultsPlugin(), copyAssetsPlugin()],
   };
 }
 
@@ -237,6 +293,7 @@ async function main() {
   );
   await copyStatic();
   await copyOrt();
+  await assertNoRemoteCodeHosts();
   await summarize();
 }
 
