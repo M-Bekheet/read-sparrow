@@ -534,7 +534,7 @@ describe('Session player areas and settings', () => {
     const page = loadFixture('news-article.html');
     const harness = createHarness(page);
     harness.emit(
-      stateCommand('downloadConsent', { downloadSizeBytes: 92 * 1024 * 1024 }),
+      stateCommand('downloadConsent', { downloadSizeBytes: 92 * 1_000_000 }),
     );
     const consent = harness.shadow().querySelector('[data-area="consent"]');
     expect(isVisible(consent)).toBe(true);
@@ -555,8 +555,8 @@ describe('Session player areas and settings', () => {
       sessionId: start.sessionId,
       generationId: 0,
       type: 'downloadProgress',
-      loaded: 10 * 1024 * 1024,
-      total: 92 * 1024 * 1024,
+      loaded: 10 * 1_000_000,
+      total: 92 * 1_000_000,
     });
     const progress = harness.shadow().querySelector('[data-area="download"]');
     expect(isVisible(progress)).toBe(true);

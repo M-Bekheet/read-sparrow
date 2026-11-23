@@ -37,7 +37,7 @@ describe('RateMeter', () => {
 });
 
 describe('download progress labels', () => {
-  const MB = 1024 * 1024;
+  const MB = 1_000_000;
   it('adds rate and time left once known', () => {
     expect(downloadRateText(10 * MB, 92 * MB, 2 * MB)).toBe('\u2007\u20072.0 MB/s · \u20070:41 left');
     expect(downloadProgressText(10 * MB, 92 * MB, 2 * MB)).toContain('10 of 92 MB · ');

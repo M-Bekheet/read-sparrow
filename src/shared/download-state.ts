@@ -126,7 +126,7 @@ export interface DownloadView {
 }
 
 function megabytes(bytes: number): string {
-  const value = Math.max(0, bytes) / (1024 * 1024);
+  const value = Math.max(0, bytes) / 1_000_000;
   return `${value >= 99.5 ? Math.round(value) : Math.round(value * 10) / 10} MB`;
 }
 

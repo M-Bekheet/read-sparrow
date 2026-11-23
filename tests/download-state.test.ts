@@ -9,7 +9,7 @@ import {
   type DownloadState,
 } from '../src/shared/download-state';
 
-const MB = 1024 * 1024;
+const MB = 1_000_000;
 
 function run(events: DownloadEvent[], from: DownloadState = INITIAL_DOWNLOAD_STATE): DownloadState {
   return events.reduce(reduceDownload, from);

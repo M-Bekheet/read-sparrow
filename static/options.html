@@ -3,80 +3,167 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Kokoro Read Aloud — Options</title>
+    <title>Kokoro Read Aloud settings</title>
     <link rel="stylesheet" href="ui.css" />
   </head>
-  <body class="options">
-    <main class="page">
-      <h1>Kokoro Read Aloud</h1>
-      <p class="lede">
-        Local neural text-to-speech for English and Spanish. Page text never leaves this device; the
-        only download is the voice model.
-      </p>
+  <body class="settings">
+    <a class="skip-link" href="#main">Skip to settings</a>
+    <header class="masthead">
+      <img class="mark" src="icons/icon-48.png" alt="" width="32" height="32" />
+      <div>
+        <h1 data-role="product-name">Kokoro Read Aloud</h1>
+        <p class="tagline">Reads pages aloud with a voice model that runs on this computer. Page text never leaves it.</p>
+      </div>
+    </header>
 
-      <section class="panel" aria-labelledby="engine-heading">
-        <h2 id="engine-heading">Voice engine</h2>
-        <fieldset class="choices">
-          <legend class="visually-hidden">Backend</legend>
-          <label class="choice">
-            <input type="radio" name="backend" value="auto" />
-            <span><strong>Auto</strong> — WebGPU when available, otherwise WASM</span>
-          </label>
-          <label class="choice">
-            <input type="radio" name="backend" value="webgpu" />
-            <span><strong>Force WebGPU</strong> — troubleshooting</span>
-          </label>
-          <label class="choice">
-            <input type="radio" name="backend" value="wasm" />
-            <span><strong>Force WASM</strong> — works everywhere, slower</span>
-          </label>
-        </fieldset>
-        <p class="hint" id="engine-note">
-          WebGPU falls back to WASM automatically when the GPU or the browser does not support it.
-        </p>
-        <dl class="status-list">
-          <div>
-            <dt>Download status</dt>
-            <dd id="model">Checking…</dd>
-          </div>
-          <div>
-            <dt>Download size</dt>
-            <dd id="model-size">—</dd>
-          </div>
-        </dl>
-      </section>
+    <div class="layout">
+      <nav class="toc" aria-label="Settings sections">
+        <a href="#reading">Reading</a>
+        <a href="#models">Voice model</a>
+        <a href="#system">System check</a>
+        <a href="#shortcuts">Shortcuts</a>
+        <a href="#feedback">Feedback and support</a>
+        <a href="#about">About and privacy</a>
+      </nav>
 
-      <section class="panel" aria-labelledby="reading-heading">
-        <h2 id="reading-heading">Reading</h2>
-        <label class="choice">
-          <input type="checkbox" id="autoscroll" />
-          <span>Scroll the page to keep the sentence being read in view</span>
-        </label>
-        <dl class="status-list">
-          <div>
-            <dt>Voices</dt>
-            <dd id="voices">Loading…</dd>
-          </div>
-          <div>
-            <dt>Speed</dt>
-            <dd id="speed">Loading…</dd>
-          </div>
-        </dl>
-      </section>
+      <main id="main" class="sections" tabindex="-1">
+        <section id="reading" class="section" aria-labelledby="reading-heading">
+          <h2 id="reading-heading">Reading</h2>
+          <p class="section-intro">Changes apply right away, also to a page that is being read.</p>
 
-      <section class="panel" aria-labelledby="data-heading">
-        <h2 id="data-heading">Downloaded data</h2>
-        <p class="hint">
-          The voice model is cached on this device only. Clearing it frees the space; the next
-          reading session offers the download again. Preferences sync with your Chrome profile.
-        </p>
-        <div class="actions">
-          <button id="clear-model" type="button">Clear downloaded model</button>
-          <button id="reset" type="button" class="secondary">Reset preferences</button>
-        </div>
-        <p id="status" class="status" role="status" aria-live="polite"></p>
-      </section>
-    </main>
+          <div class="field">
+            <label class="field-label" for="lang">Language</label>
+            <select id="lang">
+              <option value="auto">Detect from the page</option>
+              <option value="en">Always English</option>
+              <option value="es">Always Spanish</option>
+            </select>
+          </div>
+
+          <div class="field-pair">
+            <div class="field">
+              <label class="field-label" for="voice-en">English voice</label>
+              <select id="voice-en" data-lang="en"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="voice-es">Spanish voice</label>
+              <select id="voice-es" data-lang="es"></select>
+            </div>
+          </div>
+          <p class="hint" id="voices">Loading voices…</p>
+
+          <div class="field">
+            <label class="field-label" for="speed">Speed <output id="speed-value" for="speed">1.0×</output></label>
+            <input id="speed" type="range" min="0.5" max="3" step="0.1" aria-describedby="speed-hint" />
+            <p class="hint" id="speed-hint">Above 2× needs WebGPU; on WASM reading stays at 2×.</p>
+          </div>
+
+          <fieldset class="choices inline">
+            <legend class="field-label">Highlight while reading</legend>
+            <label class="choice"><input type="radio" name="highlight" value="word" /><span class="choice-title">Word and sentence</span></label>
+            <label class="choice"><input type="radio" name="highlight" value="sentence" /><span class="choice-title">Sentence only</span></label>
+            <label class="choice"><input type="radio" name="highlight" value="off" /><span class="choice-title">No highlight</span></label>
+          </fieldset>
+
+          <label class="toggle">
+            <input type="checkbox" id="autoscroll" />
+            <span>Scroll to keep the sentence being read in view. Scrolling yourself pauses it.</span>
+          </label>
+
+          <div class="field">
+            <span class="field-label">Player position</span>
+            <div class="row-actions">
+              <button type="button" class="button quiet" id="reset-position">Move the player back to the top</button>
+            </div>
+            <p class="hint">Drag the player by its edge to move it; it remembers where you leave it.</p>
+          </div>
+        </section>
+
+        <section id="models" class="section" aria-labelledby="models-heading">
+          <h2 id="models-heading">Voice model</h2>
+          <p class="section-intro">
+            Kokoro-82M runs on this computer, so it is downloaded once from Hugging Face and kept
+            on disk. After that, reading works offline.
+          </p>
+          <div id="models-panel"></div>
+        </section>
+
+        <section id="system" class="section" aria-labelledby="system-heading">
+          <h2 id="system-heading">System check</h2>
+          <p class="section-intro">What this computer can do, and how fast the voice is generated.</p>
+          <div id="system-panel"></div>
+          <div class="field">
+            <label class="field-label" for="idle">Free memory when idle</label>
+            <select id="idle" aria-describedby="idle-hint">
+              <option value="1">After 1 minute</option>
+              <option value="5">After 5 minutes</option>
+              <option value="15">After 15 minutes</option>
+              <option value="30">After 30 minutes</option>
+              <option value="0">Never</option>
+            </select>
+            <p class="hint" id="idle-hint">Unloads the model from memory when nothing is playing. It reloads from disk in a few seconds.</p>
+          </div>
+        </section>
+
+        <section id="shortcuts" class="section" aria-labelledby="shortcuts-heading">
+          <h2 id="shortcuts-heading">Shortcuts</h2>
+          <dl class="facts">
+            <div><dt>Start or pause reading</dt><dd id="shortcut-toggle">Alt+Shift+R</dd></div>
+            <div><dt>Play or pause (player focused)</dt><dd>Space or K</dd></div>
+            <div><dt>Previous or next paragraph</dt><dd>← or →</dd></div>
+            <div><dt>Stop</dt><dd>Esc</dd></div>
+            <div><dt>Jump to a word</dt><dd>Double-click it while reading</dd></div>
+          </dl>
+          <div class="row-actions">
+            <button type="button" class="button quiet" id="edit-shortcuts">Change keyboard shortcut</button>
+          </div>
+        </section>
+
+        <section id="feedback" class="section" aria-labelledby="feedback-heading">
+          <h2 id="feedback-heading">Feedback and support</h2>
+          <p class="section-intro">
+            Bug reports include only the extension version, browser version and engine backend.
+            Never page content.
+          </p>
+          <div class="row-actions">
+            <button type="button" class="button" id="report-bug">Report a bug</button>
+            <button type="button" class="button quiet" id="request-feature">Request a feature</button>
+          </div>
+          <div class="field contact">
+            <label class="field-label" for="contact-reason">Get in touch</label>
+            <div class="row-actions">
+              <select id="contact-reason"></select>
+              <button type="button" class="button quiet" id="contact">Open contact form</button>
+            </div>
+          </div>
+          <p class="links">
+            <a id="work-with-me" href="https://bekheet.vercel.app" target="_blank" rel="noopener">Work with me</a>
+            <a id="coffee" href="https://buymeacoffee.com/read-sparrow" target="_blank" rel="noopener">Buy me a coffee</a>
+          </p>
+        </section>
+
+        <section id="about" class="section" aria-labelledby="about-heading">
+          <h2 id="about-heading">About and privacy</h2>
+          <dl class="facts">
+            <div><dt>Version</dt><dd id="version">—</dd></div>
+            <div><dt>Privacy</dt><dd>No analytics, no accounts. The only network requests download the model and voices from huggingface.co.</dd></div>
+            <div><dt>Voice model</dt><dd>Kokoro-82M by hexgrad, Apache License 2.0.</dd></div>
+            <div><dt>License</dt><dd>GPL-3.0-or-later (includes eSpeak NG for English pronunciation).</dd></div>
+          </dl>
+          <p class="links">
+            <a id="privacy-link" href="https://m-bekheet.github.io/read-sparrow/privacy.html" target="_blank" rel="noopener">Privacy policy</a>
+            <a id="source-link" href="https://github.com/M-Bekheet/read-sparrow" target="_blank" rel="noopener">Source code</a>
+            <a href="third-party-licenses.html" target="_blank">Third-party licenses</a>
+          </p>
+          <div class="row-actions danger-zone">
+            <button type="button" class="button quiet" id="reset">Reset preferences</button>
+            <button type="button" class="button quiet danger" id="clear-model">Delete all downloaded data</button>
+          </div>
+        </section>
+
+        <p id="status" class="toast" role="status" aria-live="polite"></p>
+      </main>
+    </div>
     <script type="module" src="options.js"></script>
   </body>
 </html>

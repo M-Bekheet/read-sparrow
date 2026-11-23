@@ -1,193 +1,271 @@
 /**
- * Options page (UI-5): engine/model variant and download status, the auto-scroll toggle, clearing
- * the downloaded model and resetting preferences.
+ * Options page: reading preferences (applied live through chrome.storage.onChanged), the voice
+ * model manager, the system check, shortcuts, feedback links and about/privacy.
  *
- * Model status and clearing go through a control request to the service worker, which creates the
- * offscreen document if needed and relays to the worker that owns the Cache API. Storage is read
- * directly — options pages are trusted extension pages and have `chrome.storage`.
+ * Model and system requests go through the control channel to the service worker, which relays
+ * them to the offscreen document that owns the engine worker. Preferences are written straight
+ * to chrome.storage (options pages have it).
  */
 
-import { getVoice, getLanguage } from '../shared/languages';
+import { selectableVoices, curatedVoices, type Lang } from '../shared/languages';
+import { COFFEE_URL, PORTFOLIO_URL, PRIVACY_URL, PRODUCT_NAME, REPO_URL } from '../shared/brand';
+import {
+  CONTACT_REASONS,
+  browserVersion,
+  contactUrl,
+  issueUrl,
+  type ContactReason,
+} from '../shared/feedback';
 import {
   DEFAULT_SYNC_SETTINGS,
   clampSpeed,
   getLocalSettings,
   getSyncSettings,
+  isHighlightStyle,
+  isLangOverride,
   setLocalSettings,
   setSyncSettings,
+  type IdleUnloadMinutes,
 } from '../shared/settings';
-import { isBackendPreference, type BackendPreference } from '../shared/model-plan';
-import {
-  CONTROL_CHANNEL,
-  isControlFailure,
-  isModelStatusResult,
-  type ControlResponse,
-} from '../shared/control';
-import { sendRuntimeMessage } from '../shared/messaging';
+import { backendLabel } from '../shared/system-check';
+import { requestControl } from '../ui/control-client';
+import { el, openTab } from '../ui/dom';
+import { mountModelsPanel } from '../ui/models-panel';
+import { mountSystemPanel } from '../ui/system-panel';
 
-const CONTROL_TIMEOUT_MS = 20_000;
-
-function element<T extends HTMLElement = HTMLElement>(id: string): T | null {
+function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
 }
 
-function setText(id: string, text: string): void {
-  const target = element<HTMLElement>(id);
-  if (target !== null) target.textContent = text;
-}
-
-function formatMegabytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '—';
-  const megabytes = bytes / (1024 * 1024);
-  const rounded = megabytes >= 99.5 ? Math.round(megabytes) : Math.round(megabytes * 10) / 10;
-  return `about ${rounded} MB`;
-}
-
-function engineLabel(device: 'webgpu' | 'wasm'): string {
-  return device === 'webgpu' ? 'WebGPU' : 'WASM';
-}
-
-function backendLabel(backend: BackendPreference): string {
-  return backend === 'auto' ? 'Auto' : backend === 'webgpu' ? 'WebGPU' : 'WASM';
-}
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 function announce(text: string, kind: 'info' | 'error' = 'info'): void {
-  const status = element<HTMLElement>('status');
+  const status = byId('status');
   if (status === null) return;
   status.textContent = text;
   status.dataset['kind'] = kind;
+  status.dataset['visible'] = 'true';
+  if (toastTimer !== null) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    status.dataset['visible'] = 'false';
+  }, kind === 'error' ? 8_000 : 4_000);
 }
 
-async function requestControl(
-  request: Record<string, unknown>,
-  timeoutMs = CONTROL_TIMEOUT_MS,
-): Promise<ControlResponse> {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  try {
-    const response = await Promise.race([
-      sendRuntimeMessage({ channel: CONTROL_CHANNEL, ...request }),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('The voice engine did not answer in time.')), timeoutMs);
-      }),
-    ]);
-    if (isModelStatusResult(response)) return response;
-    if (isControlFailure(response)) return response;
-    if (typeof response === 'object' && response !== null && (response as { ok?: unknown }).ok === true) {
-      return { ok: true };
-    }
-    return { ok: false, error: 'Unexpected answer from the voice engine.' };
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  } finally {
-    if (timer !== null) clearTimeout(timer);
+// --- reading ---------------------------------------------------------------------------------
+
+function fillVoiceSelect(select: HTMLSelectElement, lang: Lang): void {
+  const curated = new Set(curatedVoices(lang).map((voice) => voice.id));
+  const main = el('optgroup', { label: 'Recommended' });
+  const more = el('optgroup', { label: 'More voices' });
+  for (const voice of selectableVoices(lang)) {
+    const accent = voice.accent === 'GB' ? 'British' : voice.accent === 'US' ? 'American' : 'Spain';
+    const option = el('option', { value: voice.id, text: `${voice.label} (${voice.gender}, ${accent})` });
+    (curated.has(voice.id) ? main : more).append(option);
   }
+  select.replaceChildren(main, ...(more.children.length > 0 ? [more] : []));
 }
 
-async function refreshStatus(): Promise<void> {
-  const local = await getLocalSettings();
-  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="backend"]')) {
-    input.checked = input.value === local.backend;
+async function renderReading(): Promise<void> {
+  const [sync, local] = await Promise.all([getSyncSettings(), getLocalSettings()]);
+  const lang = byId<HTMLSelectElement>('lang');
+  if (lang !== null) lang.value = sync.langOverride;
+  for (const code of ['en', 'es'] as const) {
+    const select = byId<HTMLSelectElement>(`voice-${code}`);
+    if (select !== null) select.value = sync.voiceByLang[code];
   }
-
-  setText('model', local.modelDownloaded ? 'Downloaded on this device' : 'Checking…');
-  const response = await requestControl({ action: 'modelStatus' });
-  if (isModelStatusResult(response)) {
-    setText('model-size', `${formatMegabytes(response.bytes)} (${response.variant})`);
-    setText(
-      'model',
-      response.cached ? `Downloaded on this device · ${engineLabel(response.device)}` : 'Not downloaded yet',
-    );
-    if (response.cached !== local.modelDownloaded) {
-      await setLocalSettings({ modelDownloaded: response.cached });
-    }
-  } else if (isControlFailure(response)) {
-    setText('model', 'Voice engine unavailable');
-    setText('model-size', '—');
-    announce(response.error, 'error');
+  const voiceLabel = (code: Lang): string =>
+    selectableVoices(code).find((voice) => voice.id === sync.voiceByLang[code])?.label ?? sync.voiceByLang[code];
+  const voices = byId('voices');
+  if (voices !== null) {
+    voices.textContent = `Reading English with ${voiceLabel('en')} and Spanish with ${voiceLabel('es')}. You can also switch voices in the player.`;
   }
-}
-
-async function refreshPreferences(): Promise<void> {
-  const [sync] = await Promise.all([getSyncSettings(), refreshStatus()]);
-  const autoscroll = element<HTMLInputElement>('autoscroll');
+  const speed = byId<HTMLInputElement>('speed');
+  if (speed !== null) speed.value = String(clampSpeed(sync.speed));
+  renderSpeedValue(sync.speed);
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="highlight"]')) {
+    input.checked = input.value === sync.highlight;
+  }
+  const autoscroll = byId<HTMLInputElement>('autoscroll');
   if (autoscroll !== null) autoscroll.checked = sync.autoScroll;
-
-  const voiceLabel = (id: string): string => getVoice(id)?.label ?? id;
-  setText(
-    'voices',
-    `${getLanguage('en').label}: ${voiceLabel(sync.voiceByLang.en)} · ${getLanguage('es').label}: ${voiceLabel(sync.voiceByLang.es)}`,
-  );
-  setText('speed', `${clampSpeed(sync.speed).toFixed(1)}x`);
+  const idle = byId<HTMLSelectElement>('idle');
+  if (idle !== null) idle.value = String(local.idleUnloadMin);
 }
 
-function setBusy(busy: boolean): void {
-  for (const id of ['clear-model', 'reset']) {
-    const button = element<HTMLButtonElement>(id);
-    if (button !== null) button.disabled = busy;
-  }
-  const page = document.getElementById('status');
-  if (page !== null) page.setAttribute('aria-busy', busy ? 'true' : 'false');
+function renderSpeedValue(value: number): void {
+  const output = byId('speed-value');
+  if (output !== null) output.textContent = `${clampSpeed(value).toFixed(1)}×`;
 }
 
-function wire(): void {
-  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="backend"]')) {
-    input.addEventListener('change', () => {
-      if (!input.checked || !isBackendPreference(input.value)) return;
-      const backend = input.value;
+function wireReading(): void {
+  for (const code of ['en', 'es'] as const) {
+    const select = byId<HTMLSelectElement>(`voice-${code}`);
+    if (select === null) continue;
+    fillVoiceSelect(select, code);
+    select.addEventListener('change', () => {
       void (async () => {
-        // An explicit choice also forgets a remembered GPU failure, so "Auto" retries WebGPU.
-        await setLocalSettings({ backend, gpuFailed: false });
-        announce(`Backend set to ${backendLabel(backend)}.`);
-        await refreshStatus();
+        const sync = await getSyncSettings();
+        await setSyncSettings({ voiceByLang: { ...sync.voiceByLang, [code]: select.value } });
+        await renderReading();
+        announce('Voice saved.');
       })();
     });
   }
-
-  element<HTMLInputElement>('autoscroll')?.addEventListener('change', (event) => {
-    const checked = (event.target as HTMLInputElement).checked;
-    void setSyncSettings({ autoScroll: checked }).then(() => {
-      announce(checked ? 'Auto-scroll on.' : 'Auto-scroll off.');
-    });
+  byId<HTMLSelectElement>('lang')?.addEventListener('change', (event) => {
+    const value = (event.target as HTMLSelectElement).value;
+    if (isLangOverride(value)) void setSyncSettings({ langOverride: value }).then(() => announce('Language saved.'));
   });
+  const speed = byId<HTMLInputElement>('speed');
+  speed?.addEventListener('input', () => renderSpeedValue(Number(speed.value)));
+  speed?.addEventListener('change', () => {
+    void setSyncSettings({ speed: clampSpeed(Number(speed.value)) }).then(() => announce('Speed saved.'));
+  });
+  for (const input of document.querySelectorAll<HTMLInputElement>('input[name="highlight"]')) {
+    input.addEventListener('change', () => {
+      if (input.checked && isHighlightStyle(input.value)) {
+        void setSyncSettings({ highlight: input.value }).then(() => announce('Highlight saved.'));
+      }
+    });
+  }
+  byId<HTMLInputElement>('autoscroll')?.addEventListener('change', (event) => {
+    const checked = (event.target as HTMLInputElement).checked;
+    void setSyncSettings({ autoScroll: checked }).then(() => announce(checked ? 'Auto-scroll on.' : 'Auto-scroll off.'));
+  });
+  byId('reset-position')?.addEventListener('click', () => {
+    void setLocalSettings({ playerPosition: null }).then(() => announce('The player will open at the top of the page.'));
+  });
+  byId<HTMLSelectElement>('idle')?.addEventListener('change', (event) => {
+    const minutes = Number((event.target as HTMLSelectElement).value) as IdleUnloadMinutes;
+    void setLocalSettings({ idleUnloadMin: minutes }).then(() =>
+      announce(minutes === 0 ? 'The model stays loaded.' : `The model unloads after ${minutes} min without playback.`),
+    );
+  });
+}
 
-  element<HTMLButtonElement>('clear-model')?.addEventListener('click', () => {
+// --- shortcuts -----------------------------------------------------------------------------------
+
+async function renderShortcuts(): Promise<void> {
+  try {
+    const commands = await chrome.commands.getAll();
+    const toggle = commands.find((command) => command.name === 'toggle-reading');
+    const target = byId('shortcut-toggle');
+    if (target !== null) target.textContent = toggle?.shortcut ? toggle.shortcut : 'Not set';
+  } catch {
+    // Keep the manifest default text.
+  }
+  byId('edit-shortcuts')?.addEventListener('click', () => openTab('chrome://extensions/shortcuts'));
+}
+
+// --- feedback ------------------------------------------------------------------------------------
+
+async function diagnostics(): Promise<{ version: string; browser: string; backend: string }> {
+  const version = chrome.runtime.getManifest().version;
+  const browser = browserVersion(navigator as Navigator & { userAgentData?: { brands?: { brand: string; version: string }[] } });
+  const response = await requestControl('systemInfo');
+  const backend =
+    response.ok && 'system' in response
+      ? `${backendLabel(response.system)}, ${response.system.plan.variant}`
+      : 'unknown';
+  return { version, browser, backend };
+}
+
+function wireFeedback(): void {
+  const reason = byId<HTMLSelectElement>('contact-reason');
+  if (reason !== null) {
+    reason.replaceChildren(...CONTACT_REASONS.map((entry) => el('option', { value: entry.value, text: entry.label })));
+  }
+  byId('report-bug')?.addEventListener('click', () => {
+    void diagnostics().then((info) => openTab(issueUrl(info, 'bug')));
+  });
+  byId('request-feature')?.addEventListener('click', () => {
+    void diagnostics().then((info) => openTab(issueUrl(info, 'feature')));
+  });
+  byId('contact')?.addEventListener('click', () => {
+    openTab(contactUrl((reason?.value ?? 'feedback') as ContactReason));
+  });
+  // Keep the hrefs in sync with the single source of truth for links.
+  byId<HTMLAnchorElement>('work-with-me')?.setAttribute('href', PORTFOLIO_URL);
+  byId<HTMLAnchorElement>('coffee')?.setAttribute('href', COFFEE_URL);
+  byId<HTMLAnchorElement>('privacy-link')?.setAttribute('href', PRIVACY_URL);
+  byId<HTMLAnchorElement>('source-link')?.setAttribute('href', REPO_URL);
+}
+
+// --- about / data --------------------------------------------------------------------------------
+
+function wireData(refreshModels: () => Promise<void>): void {
+  const version = byId('version');
+  if (version !== null) version.textContent = chrome.runtime.getManifest().version;
+  for (const node of document.querySelectorAll('[data-role="product-name"]')) node.textContent = PRODUCT_NAME;
+
+  let confirmClear = false;
+  const clear = byId<HTMLButtonElement>('clear-model');
+  clear?.addEventListener('click', () => {
     void (async () => {
-      setBusy(true);
-      announce('Clearing the downloaded model…');
-      const response = await requestControl({ action: 'clearModel' }, 60_000);
-      setBusy(false);
-      if (isControlFailure(response)) {
+      if (!confirmClear) {
+        confirmClear = true;
+        clear.textContent = 'Click again to delete the model and voices';
+        setTimeout(() => {
+          confirmClear = false;
+          clear.textContent = 'Delete all downloaded data';
+        }, 4_000);
+        return;
+      }
+      confirmClear = false;
+      clear.textContent = 'Delete all downloaded data';
+      clear.disabled = true;
+      announce('Deleting the downloaded model…');
+      const response = await requestControl('clearModel', { timeoutMs: 60_000 });
+      clear.disabled = false;
+      if (!response.ok) {
         announce(response.error, 'error');
         return;
       }
       await setLocalSettings({ modelDownloaded: false });
-      announce('Downloaded model cleared. It downloads again the next time you start reading.');
-      await refreshStatus();
+      announce('Downloaded model cleared. It downloads again when you next start reading.');
+      await refreshModels();
     })();
   });
 
-  element<HTMLButtonElement>('reset')?.addEventListener('click', () => {
+  byId('reset')?.addEventListener('click', () => {
     void (async () => {
-      setBusy(true);
       await Promise.all([
-        setSyncSettings({
-          voiceByLang: { ...DEFAULT_SYNC_SETTINGS.voiceByLang },
-          speed: DEFAULT_SYNC_SETTINGS.speed,
-          langOverride: DEFAULT_SYNC_SETTINGS.langOverride,
-          autoScroll: DEFAULT_SYNC_SETTINGS.autoScroll,
-        }),
-        setLocalSettings({ backend: 'auto', modelVariant: 'auto', gpuFailed: false, playerPosition: null }),
+        setSyncSettings({ ...DEFAULT_SYNC_SETTINGS, voiceByLang: { ...DEFAULT_SYNC_SETTINGS.voiceByLang } }),
+        setLocalSettings({ backend: 'auto', modelVariant: 'auto', gpuFailed: false, playerPosition: null, idleUnloadMin: 5 }),
       ]);
-      setBusy(false);
       announce('Preferences reset. The downloaded model was kept.');
-      await refreshPreferences();
+      await renderReading();
+      await refreshModels();
     })();
   });
 }
 
 function main(): void {
-  wire();
-  void refreshPreferences();
+  wireReading();
+  wireFeedback();
+  void renderReading();
+  void renderShortcuts();
+
+  const systemRoot = byId('system-panel');
+  const modelsRoot = byId('models-panel');
+  const system = systemRoot === null ? null : mountSystemPanel(systemRoot, { advanced: true, announce, onPlanChange: () => void refreshModels() });
+  const models =
+    modelsRoot === null
+      ? null
+      : mountModelsPanel(modelsRoot, {
+          announce,
+          recommended: async () => (await system?.refresh())?.plan.device ?? null,
+        });
+
+  async function refreshModels(): Promise<void> {
+    await models?.refresh();
+  }
+
+  wireData(refreshModels);
+  void refreshModels();
+
+  // Another tab (or the player) changed a preference: show it.
+  chrome.storage.onChanged.addListener((_changes, area) => {
+    if (area === 'sync') void renderReading();
+  });
 }
 
 main();

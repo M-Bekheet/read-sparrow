@@ -68,7 +68,7 @@ export function formatSpeed(speed: number): string {
 }
 
 export function formatMegabytes(bytes: number): string {
-  const megabytes = Math.max(0, bytes) / (1024 * 1024);
+  const megabytes = Math.max(0, bytes) / 1_000_000;
   const rounded = megabytes >= 99.5 ? Math.round(megabytes) : Math.round(megabytes * 10) / 10;
   return `${rounded} MB`;
 }
@@ -83,7 +83,7 @@ export function consentPrompt(sizeBytes?: number): string {
 /** "4.1 MB/s · 0:12 left", padded with FIGURE SPACEs so its width only changes when it appears. */
 export function downloadRateText(loaded: number, total: number, bytesPerSecond?: number): string {
   if (bytesPerSecond === undefined || !Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '';
-  const mbps = Math.min(999.9, bytesPerSecond / (1024 * 1024));
+  const mbps = Math.min(999.9, bytesPerSecond / 1_000_000);
   const rate = mbps.toFixed(1).padStart(5, '\u2007');
   const left = secondsRemaining(loaded, total, bytesPerSecond);
   if (left === undefined) return `${rate} MB/s`;
@@ -97,7 +97,7 @@ export function downloadProgressText(loaded: number, total: number, bytesPerSeco
   // Whole megabytes, with the loaded count padded to the total's digit count using FIGURE SPACE
   // (U+2007, same advance as a digit under tabular-nums), so the text width never changes while the
   // download runs. A width change would re-center the whole player and make it flicker.
-  const toMb = (bytes: number): number => Math.round(Math.max(0, bytes) / (1024 * 1024));
+  const toMb = (bytes: number): number => Math.round(Math.max(0, bytes) / 1_000_000);
   const totalMb = String(toMb(total));
   const loadedMb = String(Math.min(toMb(loaded), Number(totalMb))).padStart(totalMb.length, '\u2007');
   const rate = downloadRateText(loaded, total, bytesPerSecond);

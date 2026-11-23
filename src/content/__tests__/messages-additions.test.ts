@@ -26,7 +26,7 @@ describe('state message download size', () => {
         ...scope,
         type: 'state',
         state: 'downloadConsent',
-        downloadSizeBytes: 92 * 1024 * 1024,
+        downloadSizeBytes: 92 * 1_000_000,
       }),
     ).toBe(true);
     expect(isOffscreenEvent({ ...scope, type: 'state', state: 'loadingModel' })).toBe(true);

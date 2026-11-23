@@ -1010,7 +1010,7 @@ describe('controller: errors and recovery', () => {
     const error = h.stateMessages().at(-1)?.error;
     expect(h.lastState()).toBe('error');
     expect(error?.code).toBe('storage');
-    expect(error?.message).toContain('92 MB');
+    expect(error?.message).toContain('96 MB');
   });
 
   it('recovers from a worker crash once, then reports an error (ER-8)', async () => {

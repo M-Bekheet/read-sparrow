@@ -127,8 +127,8 @@ describe('Player', () => {
       view({
         state: 'downloadConsent',
         showConsent: true,
-        downloadSizeBytes: 92 * 1024 * 1024,
-        download: { loaded: 12 * 1024 * 1024, total: 92 * 1024 * 1024 },
+        downloadSizeBytes: 92 * 1_000_000,
+        download: { loaded: 12 * 1_000_000, total: 92 * 1_000_000 },
         notice: 'Slower mode',
         error: { code: 'network', message: 'Network lost' },
         finished: true,

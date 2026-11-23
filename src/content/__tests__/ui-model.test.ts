@@ -41,7 +41,7 @@ describe('consent alternative', () => {
   it('labels the smaller model only when one is offered', () => {
     expect(buildPlayerView({ ...baseInput, showConsent: true }).consentAlternativeLabel).toBeNull();
     expect(
-      buildPlayerView({ ...baseInput, showConsent: true, downloadAlternativeBytes: 92 * 1024 * 1024 }).consentAlternativeLabel,
+      buildPlayerView({ ...baseInput, showConsent: true, downloadAlternativeBytes: 92 * 1_000_000 }).consentAlternativeLabel,
     ).toBe('Smaller (92 MB)');
   });
 });
@@ -54,22 +54,22 @@ describe('formatting', () => {
   });
 
   it('formats download sizes in MB', () => {
-    expect(formatMegabytes(92 * 1024 * 1024)).toBe('92 MB');
-    expect(formatMegabytes(3.4 * 1024 * 1024)).toBe('3.4 MB');
+    expect(formatMegabytes(92 * 1_000_000)).toBe('92 MB');
+    expect(formatMegabytes(3.4 * 1_000_000)).toBe('3.4 MB');
     expect(formatMegabytes(0)).toBe('0 MB');
   });
 
   it('builds the consent prompt and progress text with the size', () => {
-    expect(consentPrompt(326 * 1024 * 1024)).toBe('Download voice model (326 MB, one time)?');
+    expect(consentPrompt(326 * 1_000_000)).toBe('Download voice model (326 MB, one time)?');
     expect(consentPrompt(undefined)).toBe('Download voice model (one time)?');
-    expect(downloadProgressText(12 * 1024 * 1024, 92 * 1024 * 1024)).toBe(
+    expect(downloadProgressText(12 * 1_000_000, 92 * 1_000_000)).toBe(
       'Downloading voice model, 12 of 92 MB',
     );
     // Same width at every point of the download (no player flicker).
-    const total = 326 * 1024 * 1024;
-    const widths = [0, 5, 50, 150, 326].map((mb) => downloadProgressText(mb * 1024 * 1024, total).length);
+    const total = 326 * 1_000_000;
+    const widths = [0, 5, 50, 150, 326].map((mb) => downloadProgressText(mb * 1_000_000, total).length);
     expect(new Set(widths).size).toBe(1);
-    expect(downloadProgressText(5 * 1024 * 1024, total)).toBe('Downloading voice model, \u2007\u20075 of 326 MB');
+    expect(downloadProgressText(5 * 1_000_000, total)).toBe('Downloading voice model, \u2007\u20075 of 326 MB');
     expect(downloadProgressText(0, 0)).toBe('Downloading voice model…');
   });
 
@@ -115,8 +115,8 @@ describe('buildPlayerView', () => {
       ...baseInput,
       state: 'downloadConsent',
       showConsent: true,
-      downloadSizeBytes: 92 * 1024 * 1024,
-      download: { loaded: 46 * 1024 * 1024, total: 92 * 1024 * 1024 },
+      downloadSizeBytes: 92 * 1_000_000,
+      download: { loaded: 46 * 1_000_000, total: 92 * 1_000_000 },
       autoScrollPaused: true,
       notice: 'Slower mode',
       speed: 1.3,

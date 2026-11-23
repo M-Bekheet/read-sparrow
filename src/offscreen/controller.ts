@@ -349,7 +349,7 @@ const ONCE_NOTICES: ReadonlySet<NoticeKind> = new Set<NoticeKind>([
 
 function formatMegabytes(bytes: number | undefined): string {
   if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) return '';
-  const megabytes = Math.ceil(bytes / (1024 * 1024));
+  const megabytes = Math.ceil(bytes / 1_000_000);
   return `${megabytes} MB`;
 }
 

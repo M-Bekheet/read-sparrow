@@ -298,6 +298,7 @@ test('first-run consent: download, cancel mid-way, resume to playback (B2/B3)', 
     const options = await harness.context.newPage();
     await options.goto(`chrome-extension://${harness.extensionId}/options.html`);
     await options.locator('#clear-model').click();
+    await options.locator('#clear-model').click(); // two-step confirmation
     await expect(options.locator('#status')).toContainText('cleared', { timeout: 20_000 });
 
     const page = await prepareArticle(harness, 'article.html', 'consent');
@@ -320,6 +321,32 @@ test('first-run consent: download, cancel mid-way, resume to playback (B2/B3)', 
   }
 });
 
+test('options models panel: download with progress, delete, system check benchmark', async () => {
+  const harness = await launch();
+  try {
+    const page = await harness.context.newPage();
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.goto(`chrome-extension://${harness.extensionId}/options.html`);
+    const fp32Row = page.locator('.variant-row').nth(1);
+    await expect(fp32Row).toContainText('Not downloaded', { timeout: 20_000 });
+
+    await page.locator('[data-variant-action="download-fp32"]').click();
+    await expect(page.locator('.download-status')).toContainText('Downloading', { timeout: 10_000 });
+    await expect(fp32Row).toContainText('Installed', { timeout: 20_000 });
+
+    await page.locator('[data-variant-action="delete-fp32"]').click();
+    await page.locator('[data-variant-action="delete-fp32"]').click();
+    await expect(fp32Row).toContainText('Not downloaded', { timeout: 20_000 });
+
+    await page.locator('[data-role="benchmark"]').click();
+    await expect(page.locator('.benchmark-figure')).toContainText('Generates 1 minute of speech', { timeout: 30_000 });
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await shutdown(harness);
+  }
+});
+
 test('options page shows download status, persists preferences, resets and clears the model (UI-5)', async () => {
   const harness = await launch();
   try {
@@ -328,7 +355,7 @@ test('options page shows download status, persists preferences, resets and clear
     page.on('pageerror', (error) => pageErrors.push(error.message));
     await page.goto(`chrome-extension://${harness.extensionId}/options.html`);
 
-    await expect(page.locator('#model')).toContainText('Downloaded', { timeout: 20_000 });
+    await expect(page.locator('.variant-row').first()).toContainText('Installed', { timeout: 20_000 });
     await expect(page.locator('#voices')).toContainText('Heart');
     await expect(page.locator('#autoscroll')).toBeChecked();
 
@@ -347,8 +374,9 @@ test('options page shows download status, persists preferences, resets and clear
       .toBe('wasm');
 
     await page.locator('#clear-model').click();
+    await page.locator('#clear-model').click(); // two-step confirmation
     await expect(page.locator('#status')).toContainText('cleared', { timeout: 20_000 });
-    await expect(page.locator('#model')).toContainText('Not downloaded yet');
+    await expect(page.locator('.variant-row').first()).toContainText('Not downloaded', { timeout: 20_000 });
     await expect
       .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.local.get('modelDownloaded')).modelDownloaded))
       .toBe(false);

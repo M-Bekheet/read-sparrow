@@ -52,6 +52,13 @@ async function main(): Promise<void> {
   }
 }
 
+for (const [id, hash] of [['open-settings', ''], ['open-feedback', '#feedback']] as const) {
+  document.getElementById(id)?.addEventListener('click', (event) => {
+    event.preventDefault();
+    void chrome.tabs.create({ url: chrome.runtime.getURL(`options.html${hash}`) });
+  });
+}
+
 void main().catch(() => {
   setText('reason', DEFAULT_MESSAGE);
 });

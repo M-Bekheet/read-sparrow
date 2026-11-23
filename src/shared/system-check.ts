@@ -9,6 +9,7 @@ import type { SystemInfo } from './control';
 export function describeRtf(rtf: number): string {
   if (!Number.isFinite(rtf) || rtf <= 0) return 'Generates speech faster than it can be measured';
   const seconds = rtf * 60;
+  if (seconds < 0.1) return 'Generates 1 minute of speech in under 0.1 s';
   const amount = seconds < 10 ? seconds.toFixed(1) : String(Math.round(seconds));
   return `Generates 1 minute of speech in ${amount} s`;
 }
