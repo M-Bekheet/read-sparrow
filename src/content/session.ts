@@ -189,7 +189,7 @@ export class Session {
   private noContent = false;
   private consent = false;
   private consentAnswered = false;
-  private download: { loaded: number; total: number } | null = null;
+  private download: { loaded: number; total: number; bytesPerSecond?: number } | null = null;
   private downloadSizeBytes: number | undefined;
   private error: PlaybackError | null = null;
   private notice: string | null = null;
@@ -484,7 +484,11 @@ export class Session {
   }
 
   private handleDownloadProgress(message: DownloadProgressMessage): void {
-    this.download = { loaded: message.loaded, total: message.total };
+    this.download = {
+      loaded: message.loaded,
+      total: message.total,
+      ...(message.bytesPerSecond === undefined ? {} : { bytesPerSecond: message.bytesPerSecond }),
+    };
     if (message.total > 0) this.downloadSizeBytes = message.total;
     this.render();
   }
@@ -568,6 +572,11 @@ export class Session {
         this.consent = false;
         this.consentAnswered = true;
         this.send({ type: 'declineDownload' });
+        this.render();
+        break;
+      case 'cancelDownload':
+        this.download = null;
+        this.send({ type: 'cancelDownload' });
         this.render();
         break;
       case 'setSpeed':

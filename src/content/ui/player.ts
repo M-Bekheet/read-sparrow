@@ -39,6 +39,7 @@ export type PlayerAction =
   | { type: 'stop' }
   | { type: 'consent' }
   | { type: 'decline' }
+  | { type: 'cancelDownload' }
   | { type: 'retry' }
   | { type: 'readAgain' }
   | { type: 'readWholePage' }
@@ -189,9 +190,15 @@ export class Player {
     this.progressTrack.setAttribute('aria-label', 'Voice model download progress');
     this.progressTrack.append(this.progressFill);
     this.progressText = this.element('span', 'progress-text');
+    const cancelDownload = this.actionButton('cancelDownload', 'Cancel');
+    cancelDownload.setAttribute('aria-label', 'Cancel download');
     const downloadArea = this.element('div', 'area');
     downloadArea.dataset['area'] = 'download';
-    downloadArea.append(this.progressTrack, this.progressText);
+    downloadArea.append(
+      this.progressTrack,
+      this.progressText,
+      cancelDownload,
+    );
     this.downloadArea = downloadArea;
 
     this.noticeText = this.element('span');
@@ -646,6 +653,9 @@ export class Player {
       case 'decline':
         this.closeMenus();
         this.onAction({ type: 'decline' });
+        break;
+      case 'cancelDownload':
+        this.onAction({ type: 'cancelDownload' });
         break;
       case 'retry':
         this.onAction({ type: 'retry' });

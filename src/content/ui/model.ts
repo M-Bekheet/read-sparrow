@@ -9,6 +9,7 @@
 import { getVoice, type Lang } from '../../shared/languages';
 import type { PlaybackError, PlaybackState } from '../../shared/messages';
 import { clampSpeed, type LangOverride } from '../../shared/settings';
+import { secondsRemaining } from '../../shared/rate';
 
 export type PlayerTheme = 'light' | 'dark';
 
@@ -17,7 +18,7 @@ export interface PlayerViewInput {
   /** First-run consent is visible (cleared optimistically when the user answers). */
   showConsent: boolean;
   downloadSizeBytes?: number | undefined;
-  download: { loaded: number; total: number } | null;
+  download: { loaded: number; total: number; bytesPerSecond?: number } | null;
   notice: string | null;
   error: PlaybackError | null;
   finished: boolean;
@@ -75,7 +76,19 @@ export function consentPrompt(sizeBytes?: number): string {
   return `Download voice model (${formatMegabytes(sizeBytes)}, one time)?`;
 }
 
-export function downloadProgressText(loaded: number, total: number): string {
+/** "4.1 MB/s · 0:12 left", padded with FIGURE SPACEs so its width only changes when it appears. */
+export function downloadRateText(loaded: number, total: number, bytesPerSecond?: number): string {
+  if (bytesPerSecond === undefined || !Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '';
+  const mbps = Math.min(999.9, bytesPerSecond / (1024 * 1024));
+  const rate = mbps.toFixed(1).padStart(5, '\u2007');
+  const left = secondsRemaining(loaded, total, bytesPerSecond);
+  if (left === undefined) return `${rate} MB/s`;
+  const capped = Math.min(left, 99 * 60 + 59);
+  const clock = `${Math.floor(capped / 60)}:${String(capped % 60).padStart(2, '0')}`.padStart(5, '\u2007');
+  return `${rate} MB/s · ${clock} left`;
+}
+
+export function downloadProgressText(loaded: number, total: number, bytesPerSecond?: number): string {
   if (!Number.isFinite(total) || total <= 0) return 'Downloading voice model…';
   // Whole megabytes, with the loaded count padded to the total's digit count using FIGURE SPACE
   // (U+2007, same advance as a digit under tabular-nums), so the text width never changes while the
@@ -83,7 +96,8 @@ export function downloadProgressText(loaded: number, total: number): string {
   const toMb = (bytes: number): number => Math.round(Math.max(0, bytes) / (1024 * 1024));
   const totalMb = String(toMb(total));
   const loadedMb = String(Math.min(toMb(loaded), Number(totalMb))).padStart(totalMb.length, '\u2007');
-  return `Downloading voice model, ${loadedMb} of ${totalMb} MB`;
+  const rate = downloadRateText(loaded, total, bytesPerSecond);
+  return `Downloading voice model, ${loadedMb} of ${totalMb} MB${rate === '' ? '' : ` · ${rate}`}`;
 }
 
 export function voiceLabelOf(lang: Lang, voiceId: string): string {
@@ -121,7 +135,11 @@ export function buildPlayerView(input: PlayerViewInput): PlayerView {
   let downloadText: string | null = null;
   let downloadFraction: number | null = null;
   if (input.download !== null) {
-    downloadText = downloadProgressText(input.download.loaded, input.download.total);
+    downloadText = downloadProgressText(
+      input.download.loaded,
+      input.download.total,
+      input.download.bytesPerSecond,
+    );
     downloadFraction =
       input.download.total > 0
         ? Math.min(1, Math.max(0, input.download.loaded / input.download.total))

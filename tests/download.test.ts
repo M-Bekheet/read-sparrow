@@ -130,6 +130,33 @@ describe('downloadFile', () => {
     expect(await store.getMeta(spec.path)).toBeUndefined();
   });
 
+  it('keeps completed chunks when the download is aborted, then resumes', async () => {
+    const bytes = makeBytes(25);
+    const cache = createMemoryCache();
+    const store = createMemoryStore();
+    const spec = specFor(bytes);
+    const abort = new AbortController();
+    // A body that delivers 15 bytes, then waits until the abort errors the stream.
+    const stalling: FetchLike = async (input, init) => {
+      if (init?.method === 'HEAD') return remoteFile(bytes)(input, init);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(bytes.slice(0, 15));
+          init?.signal?.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')));
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-length': '25' } });
+    };
+    const first = downloadFile(spec, { fetch: stalling, cache, store, chunkSize: 10, signal: abort.signal });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    abort.abort();
+    await expect(first).rejects.not.toBeInstanceOf(DownloadError);
+    expect(await store.listChunkIndexes(spec.path)).toEqual([0]);
+
+    await expect(downloadFile(spec, { fetch: remoteFile(bytes), cache, store, chunkSize: 10 })).resolves.toBe(25);
+    expect(await readCached(cache, spec.url)).toEqual(bytes);
+  });
+
   it('restarts when the host ignores the Range header', async () => {
     const bytes = makeBytes(30);
     const cache = createMemoryCache();

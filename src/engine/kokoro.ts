@@ -47,11 +47,19 @@ function engineError(
   code: EngineErrorCode,
   message: string,
   neededBytes?: number,
-): Error & { code: EngineErrorCode; neededBytes?: number } {
+  variant?: ModelVariant,
+): Error & { code: EngineErrorCode; neededBytes?: number; variant?: ModelVariant } {
   return Object.assign(new Error(message), {
     code,
     ...(neededBytes === undefined ? {} : { neededBytes }),
+    ...(variant === undefined ? {} : { variant }),
   });
+}
+
+/** A load that must stop rather than fall back (consent needed, or the user cancelled). */
+function isTerminalLoadError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === 'download-required' || code === 'cancelled';
 }
 
 /** Cross-origin isolation (COOP/COEP) makes SharedArrayBuffer — and ORT's threads — available. */
@@ -106,6 +114,8 @@ export class KokoroEngine implements TtsEngine {
   private dtypeName: 'fp32' | 'q8' | 'q4' | null = null;
   private cancelled = false;
   private onProgress: ((progress: EngineProgress) => void) | null = null;
+  private downloadVariant: ModelVariant | undefined;
+  private signal: AbortSignal | undefined;
   private readonly voiceData = new Map<string, Float32Array>();
   private readonly cache: CacheLike | undefined;
 
@@ -123,6 +133,8 @@ export class KokoroEngine implements TtsEngine {
 
   async load(options: LoadOptions): Promise<void> {
     this.onProgress = options.onProgress ?? null;
+    this.downloadVariant = options.downloadVariant;
+    this.signal = options.signal;
     this.cancelled = false;
     env.allowLocalModels = false;
     env.allowRemoteModels = true;
@@ -154,8 +166,14 @@ export class KokoroEngine implements TtsEngine {
         await this.loadModel('webgpu');
         return;
       } catch (error) {
-        lastGpuError = error;
         await this.releaseModel();
+        // Never fall back to WASM to dodge a consent prompt or a cancel: the WASM variant is a
+        // different (also large) download the user has not agreed to.
+        if (isTerminalLoadError(error)) {
+          this.deviceName = 'none';
+          throw error;
+        }
+        lastGpuError = error;
       }
     }
     try {
@@ -163,6 +181,7 @@ export class KokoroEngine implements TtsEngine {
     } catch (error) {
       await this.releaseModel();
       this.deviceName = 'none';
+      if (isTerminalLoadError(error)) throw error;
       // A download/storage failure on the fallback is the actionable error; keep its typed code.
       if (error instanceof DownloadError) throw this.wrapLoadError(error);
       if (lastGpuError !== undefined) {
@@ -216,8 +235,26 @@ export class KokoroEngine implements TtsEngine {
   /** Downloads the variant if needed; reports progress for both the files and the load phases. */
   private async prepareFiles(variant: ModelVariant): Promise<void> {
     if (await isModelCached(variant, this.cache)) return;
+    if (variant !== this.downloadVariant) {
+      throw engineError(
+        'download-required',
+        `The ${variant} model is not downloaded yet`,
+        modelBytes(variant),
+        variant,
+      );
+    }
+    try {
+      await this.downloadVariantFiles(variant);
+    } catch (error) {
+      if (this.signal?.aborted === true) throw engineError('cancelled', 'Download cancelled');
+      throw error;
+    }
+  }
+
+  private async downloadVariantFiles(variant: ModelVariant): Promise<void> {
     await downloadModel(variant, {
       ...(this.cache === undefined ? {} : { cache: this.cache }),
+      ...(this.signal === undefined ? {} : { signal: this.signal }),
       onProgress: (progress) =>
         this.report({
           loaded: progress.loaded,

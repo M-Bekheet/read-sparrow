@@ -58,6 +58,39 @@ let draining = false;
  * "clear downloaded model" can be exercised end to end without network access.
  */
 let fakeModelPresent = true;
+/** Aborts the download of the load in progress (`abortLoad`). */
+let loadAbort: AbortController | null = null;
+
+/** Fake build only: the simulated one-time download (abortable, ~1 s, 20 progress steps). */
+const FAKE_DOWNLOAD_STEPS = 20;
+const FAKE_DOWNLOAD_STEP_MS = 50;
+
+async function fakeDownload(
+  scope: Scope,
+  request: EngineLoadRequest,
+  signal: AbortSignal,
+): Promise<void> {
+  if (fakeModelPresent) return;
+  const total = modelBytes('q8');
+  if (request.opts.downloadVariant !== 'q8') {
+    throw Object.assign(new Error('The q8 model is not downloaded yet'), {
+      code: 'download-required',
+      neededBytes: total,
+      variant: 'q8',
+    });
+  }
+  for (let step = 1; step <= FAKE_DOWNLOAD_STEPS; step += 1) {
+    await new Promise((resolve) => setTimeout(resolve, FAKE_DOWNLOAD_STEP_MS));
+    if (signal.aborted) throw Object.assign(new Error('Download cancelled'), { code: 'cancelled' });
+    postProgress(scope, {
+      loaded: Math.round((total * step) / FAKE_DOWNLOAD_STEPS),
+      total,
+      file: 'onnx/model_quantized.onnx',
+      phase: 'download',
+    });
+  }
+  fakeModelPresent = true;
+}
 
 function post(event: WorkerEvent): void {
   workerScope.postMessage(event);
@@ -127,22 +160,46 @@ async function handleLoad(request: EngineLoadRequest): Promise<void> {
   const nextEngine = createEngine();
   engine = nextEngine;
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
+  loadAbort?.abort();
+  const abort = new AbortController();
+  loadAbort = abort;
   try {
+    if (__FAKE_ENGINE__) await fakeDownload(scope, request, abort.signal);
     await nextEngine.load({
       device: request.opts.device,
       ...(request.opts.wasmPaths === undefined ? {} : { wasmPaths: request.opts.wasmPaths }),
+      ...(request.opts.downloadVariant === undefined
+        ? {}
+        : { downloadVariant: request.opts.downloadVariant }),
+      signal: abort.signal,
       onProgress: (progress) => postProgress(scope, progress),
     });
+    if (loadAbort === abort) loadAbort = null;
     if (token !== loadToken) return;
     loadedKey = key;
     if (__FAKE_ENGINE__) fakeModelPresent = true;
     postReady(request, nextEngine);
   } catch (error) {
+    if (loadAbort === abort) loadAbort = null;
     if (token !== loadToken) return;
     engine = null;
     loadedKey = null;
     postError(scope, toEngineError(error));
   }
+}
+
+/**
+ * Stops the load in progress. The download's completed chunks stay staged in IndexedDB, so the
+ * next load resumes. The superseded load reports nothing: the controller already moved on.
+ */
+function handleAbortLoad(request: Extract<WorkerRequest, { type: 'abortLoad' }>): void {
+  observe(request);
+  if (loadAbort === null) return;
+  loadAbort.abort();
+  loadAbort = null;
+  loadToken += 1;
+  engine = null;
+  loadedKey = null;
 }
 
 function postReady(request: EngineLoadRequest, loaded: TtsEngine): void {
@@ -304,8 +361,10 @@ function toEngineError(error: unknown): EngineError {
       'gpu-failure',
       'download-failed',
       'storage-quota',
+      'download-required',
       'unknown',
     ];
+    const variant = (error as Error & { variant?: unknown }).variant;
     return {
       code:
         typeof code === 'string' && (known as string[]).includes(code)
@@ -313,6 +372,7 @@ function toEngineError(error: unknown): EngineError {
           : 'unknown',
       message: error.message,
       ...(typeof needed === 'number' ? { neededBytes: needed } : {}),
+      ...(variant === 'fp32' || variant === 'q8' || variant === 'q4' ? { variant } : {}),
     };
   }
   return { code: 'unknown', message: String(error) };
@@ -338,6 +398,9 @@ workerScope.addEventListener('message', (message: MessageEvent<unknown>) => {
         break;
       case 'clearModel':
         void handleClearModel(request);
+        break;
+      case 'abortLoad':
+        handleAbortLoad(request);
         break;
       default:
         break;

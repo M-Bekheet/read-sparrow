@@ -20,6 +20,7 @@ import type { EngineError, SynthesisResult, WordTiming } from '../engine/types';
 import type { ModelVariant } from '../engine/download';
 import { isModelClearedEvent, isModelStatusEvent, type ModelStatusEvent } from '../engine/protocol';
 import { estimateWordTimings } from '../engine/timing';
+import { RateMeter } from '../shared/rate';
 import type { Scope } from '../shared/ids';
 import { nextGeneration } from '../shared/ids';
 import type {
@@ -388,8 +389,17 @@ export class PlaybackController {
   private downloadBytes: number | undefined;
   private disposed = false;
   private lastResyncAt = -Infinity;
-  /** Consent already granted in this offscreen document: retrying a download must not re-ask. */
-  private modelConsentGranted = false;
+  /**
+   * The variant the user agreed to download in this offscreen document (retrying a failed download
+   * must not re-ask). Consent is per variant: agreeing to the 326 MB WebGPU model is not consent to
+   * the 92 MB WASM one that a GPU fallback needs.
+   */
+  private consentedVariant: ModelVariant | null = null;
+  /** The variant the consent prompt currently asks about. */
+  private pendingVariant: ModelVariant | null = null;
+  /** True while the worker reports download progress for the load in flight. */
+  private downloading = false;
+  private readonly downloadRate = new RateMeter();
 
   constructor(deps: PlaybackControllerDeps) {
     this.emitEvent = deps.emit;
@@ -487,9 +497,13 @@ export class PlaybackController {
         break;
       case 'consentDownload':
         if (this.machine.state !== 'downloadConsent') return;
-        this.modelConsentGranted = true;
+        this.consentedVariant = this.pendingVariant;
+        this.downloadRate.reset();
         this.transition({ type: 'consent' });
         this.startEngineLoad();
+        break;
+      case 'cancelDownload':
+        this.cancelDownload();
         break;
       case 'declineDownload':
         if (this.machine.state !== 'downloadConsent') return;
@@ -564,7 +578,8 @@ export class PlaybackController {
     }
     if (this.disposed || token !== this.sessionToken || this.scope === null) return;
     this.downloadBytes = status.bytes;
-    if (!status.cached && !this.modelConsentGranted) {
+    if (!status.cached && this.consentedVariant !== status.variant) {
+      this.pendingVariant = status.variant;
       this.transition({ type: 'needDownload', sizeBytes: status.bytes });
       return;
     }
@@ -587,7 +602,11 @@ export class PlaybackController {
       type: 'load',
       sessionId: scope.sessionId,
       generationId: scope.generationId,
-      opts: { device: this.engineDeviceOption(), wasmPaths: this.wasmPaths() },
+      opts: {
+        device: this.engineDeviceOption(),
+        wasmPaths: this.wasmPaths(),
+        ...(this.consentedVariant === null ? {} : { downloadVariant: this.consentedVariant }),
+      },
     };
     this.engine?.post(request);
     this.armLoadTimer();
@@ -633,8 +652,33 @@ export class PlaybackController {
     this.clearLoadTimer();
   }
 
+  /**
+   * Stops a running model download (B3). Without this the worker would keep fetching hundreds of
+   * megabytes for a session that no longer exists. Loads that are past the download (initializing
+   * ONNX from the cache) are left alone: aborting them would only waste the work.
+   */
+  private abortDownload(): boolean {
+    if (!this.downloading || this.engine === null) return false;
+    const scope = this.scope ?? { sessionId: 'ra_control', generationId: 0 };
+    this.engine.post({ type: 'abortLoad', sessionId: scope.sessionId, generationId: scope.generationId });
+    this.downloading = false;
+    this.engineReady = false;
+    this.downloadRate.reset();
+    this.clearLoadTimer();
+    return true;
+  }
+
+  /** The player's Cancel during the download: back to the consent prompt, chunks kept for resume. */
+  private cancelDownload(): void {
+    if (this.machine.state !== 'loadingModel' || !this.abortDownload()) return;
+    this.pendingVariant = this.consentedVariant;
+    this.consentedVariant = null;
+    this.transition({ type: 'needDownload', sizeBytes: this.downloadBytes ?? 0 });
+  }
+
   /** Ends the current session, optionally telling the replaced tab that it was stopped. */
   private endSession(options: { notifyPrevious: boolean }): void {
+    this.abortDownload();
     this.sessionToken += 1;
     const scope = this.scope;
     this.stopAllSources();
@@ -748,7 +792,7 @@ export class PlaybackController {
     });
     await promise;
     this.engineReady = false;
-    this.modelConsentGranted = false;
+    this.consentedVariant = null;
     await this.settings.save({ modelDownloaded: false });
   }
 
@@ -773,12 +817,19 @@ export class PlaybackController {
         if (scope === null || raw.sessionId !== scope.sessionId) break;
         // A long download is not a hung worker: keep the watchdog alive while bytes arrive.
         if (this.loadTimer !== null) this.armLoadTimer();
+        // Only the model load counts: voice files also report `download` progress, but they belong
+        // to synthesis and must not make a stop abort (and un-ready) a loaded engine.
+        this.downloading = !this.engineReady && raw.phase === 'download' && raw.loaded < raw.total;
+        if (raw.phase !== 'download') break;
+        this.downloadRate.add(this.now(), raw.loaded);
+        const bytesPerSecond = this.downloadRate.bytesPerSecond();
         this.emitEvent({
           type: 'downloadProgress',
           ...scope,
           loaded: raw.loaded,
           total: raw.total,
           ...(raw.file === undefined ? {} : { file: raw.file }),
+          ...(bytesPerSecond === undefined ? {} : { bytesPerSecond: Math.round(bytesPerSecond) }),
         });
         break;
       }
@@ -795,6 +846,7 @@ export class PlaybackController {
 
   private handleReady(event: Extract<EngineWorkerEvent, { type: 'ready' }>): void {
     this.clearLoadTimer();
+    this.downloading = false;
     this.engineReady = true;
     this.engineDevice = event.device;
     this.engineDtype = event.dtype;
@@ -905,6 +957,7 @@ export class PlaybackController {
   private handleEngineError(event: Extract<EngineWorkerEvent, { type: 'error' }>): void {
     const error: EngineError = event.error;
     if (error.code === 'cancelled') return;
+    if (event.jobId === undefined) this.downloading = false;
     const scope = this.scope;
     if (scope === null || event.sessionId !== scope.sessionId) return;
     if (event.jobId !== undefined) {
@@ -918,6 +971,15 @@ export class PlaybackController {
     switch (error.code) {
       case 'gpu-failure':
         this.fallbackToWasm();
+        return;
+      case 'download-required':
+        // B2: another variant is needed (typically the WASM model after a GPU failure). Ask again
+        // with the real size instead of downloading behind the user's back.
+        this.clearLoadTimer();
+        this.engineReady = false;
+        this.pendingVariant = error.variant ?? null;
+        if (error.neededBytes !== undefined) this.downloadBytes = error.neededBytes;
+        this.transition({ type: 'needDownload', sizeBytes: this.downloadBytes ?? 0 });
         return;
       case 'storage-quota': {
         const needed = formatMegabytes(error.neededBytes ?? this.downloadBytes);

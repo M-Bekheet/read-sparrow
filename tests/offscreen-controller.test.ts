@@ -33,7 +33,7 @@ interface PostedRequest {
   generationId?: number;
   jobId?: string;
   request?: { text: string; lang: string; voice: string; speed: number };
-  opts?: { device: string };
+  opts?: { device: string; downloadVariant?: string };
 }
 
 class FakeBuffer implements AudioBufferLike {
@@ -122,6 +122,8 @@ class FakeEnginePort implements EnginePort {
   bytes = 92_000_000;
   device: 'none' | 'webgpu' | 'wasm' = 'wasm';
   kind: 'fake' | 'kokoro' = 'fake';
+  /** When true, `load` gets no answer (a download in progress); use `send` to drive it. */
+  holdLoad = false;
   /** When true, synthesis results are held until `deliver`. */
   holdSynthesis = false;
   readonly pending: PendingSynthesis[] = [];
@@ -144,6 +146,7 @@ class FakeEnginePort implements EnginePort {
       return;
     }
     if (request.type === 'load') {
+      if (this.holdLoad) return;
       const error = this.loadErrors.shift();
       this.reply(
         error === undefined
@@ -198,6 +201,11 @@ class FakeEnginePort implements EnginePort {
   deliverPending(): void {
     const jobs = this.pending.splice(0);
     for (const job of jobs) this.deliver(job);
+  }
+
+  /** Delivers an arbitrary worker event (progress, ready, error). */
+  send(event: Record<string, unknown>): void {
+    this.reply(event);
   }
 
   triggerError(error: unknown): void {
@@ -439,6 +447,104 @@ describe('controller: model consent', () => {
     await h.flush();
     expect(h.lastState()).toBe('playing');
     expect(h.engine().posted.some((message) => message.type === 'load')).toBe(true);
+  });
+
+  it('passes the consented variant to the load', async () => {
+    const h = await createHarness({ cached: false });
+    await h.start();
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    const load = h.engine().posted.find((message) => message.type === 'load');
+    expect(load?.opts?.downloadVariant).toBe('q8');
+  });
+
+  it('asks again when a GPU fallback needs a variant that is not downloaded (B2)', async () => {
+    const h = await createHarness({ engine: 'webgpu' });
+    h.engine().loadErrors.push(
+      { code: 'gpu-failure', message: 'device lost' },
+      { code: 'download-required', message: 'q8 missing', neededBytes: 92_361_055, variant: 'q8' },
+    );
+    await h.start();
+    await h.flush();
+
+    expect(h.lastState()).toBe('downloadConsent');
+    expect(h.stateMessages().at(-1)?.downloadSizeBytes).toBe(92_361_055);
+    const loads = h.engine().posted.filter((message) => message.type === 'load');
+    expect(loads.every((message) => message.opts?.downloadVariant === undefined)).toBe(true);
+
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    expect(h.engine().posted.filter((message) => message.type === 'load').at(-1)?.opts?.downloadVariant).toBe('q8');
+    expect(h.lastState()).toBe('playing');
+  });
+
+  it('aborts the download when the session stops mid-download (B3)', async () => {
+    const h = await createHarness({ cached: false });
+    await h.start();
+    h.engine().holdLoad = true;
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    const scope = h.controller.getScope();
+    h.engine().send({ type: 'progress', phase: 'download', loaded: 10, total: 100, ...scope });
+    await h.flush();
+    h.command({ type: 'stop' });
+    await h.flush();
+    expect(h.engine().posted.some((message) => message.type === 'abortLoad')).toBe(true);
+  });
+
+  it('does not abort a load that is past the download', async () => {
+    const h = await createHarness({ cached: true });
+    h.engine().holdLoad = true;
+    await h.start();
+    const scope = h.controller.getScope();
+    h.engine().send({ type: 'progress', phase: 'load', loaded: 1, total: 3, ...scope });
+    await h.flush();
+    h.command({ type: 'stop' });
+    await h.flush();
+    expect(h.engine().posted.some((message) => message.type === 'abortLoad')).toBe(false);
+  });
+
+  it('cancelDownload aborts and returns to the consent prompt; Download resumes', async () => {
+    const h = await createHarness({ cached: false });
+    await h.start();
+    h.engine().holdLoad = true;
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    const scope = h.controller.getScope();
+    h.engine().send({ type: 'progress', phase: 'download', loaded: 10, total: 92_000_000, ...scope });
+    await h.flush();
+    h.command({ type: 'cancelDownload' });
+    await h.flush();
+
+    expect(h.engine().posted.some((message) => message.type === 'abortLoad')).toBe(true);
+    expect(h.lastState()).toBe('downloadConsent');
+    expect(h.controller.getScope()).not.toBeNull();
+
+    h.engine().holdLoad = false;
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    expect(h.engine().posted.filter((message) => message.type === 'load').at(-1)?.opts?.downloadVariant).toBe('q8');
+    expect(h.lastState()).toBe('playing');
+  });
+
+  it('forwards only download-phase progress, with a rate once measurable', async () => {
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const h = await createHarness({ cached: false });
+    await h.start();
+    h.engine().holdLoad = true;
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    const scope = h.controller.getScope();
+    h.engine().send({ type: 'progress', phase: 'load', loaded: 1, total: 3, ...scope });
+    await h.flush();
+    expect(h.events.filter((event) => event.type === 'downloadProgress')).toHaveLength(0);
+    now = 0;
+    h.engine().send({ type: 'progress', phase: 'download', loaded: 0, total: 10_000_000, ...scope });
+    await h.flush();
+    const progress = h.events.filter((event) => event.type === 'downloadProgress');
+    expect(progress).toHaveLength(1);
+    expect(progress[0]).not.toHaveProperty('bytesPerSecond');
   });
 
   it('returns to idle with a message on declineDownload', async () => {

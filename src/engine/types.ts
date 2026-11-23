@@ -23,13 +23,17 @@ export type EngineErrorCode =
   | 'download-failed'
   /** Not enough storage for the model download (ER-4). */
   | 'storage-quota'
+  /** The variant needed is not cached and the user has not agreed to download it. */
+  | 'download-required'
   | 'unknown';
 
 export interface EngineError {
   code: EngineErrorCode;
   message: string;
-  /** For `storage-quota`: bytes the model needs (ER-4). */
+  /** For `storage-quota` and `download-required`: bytes the model needs (ER-4). */
   neededBytes?: number;
+  /** For `download-required`: the variant that needs the download. */
+  variant?: 'fp32' | 'q8' | 'q4';
 }
 
 export interface EngineProgress {
@@ -50,6 +54,10 @@ export interface LoadOptions {
   wasmPaths?: string;
   /** Called while the model downloads or initializes. */
   onProgress?: (progress: EngineProgress) => void;
+  /** The only variant that may be downloaded during this load (see `WorkerLoadOptions`). */
+  downloadVariant?: 'fp32' | 'q8' | 'q4';
+  /** Aborts an in-flight download; staged chunks are kept for a later resume. */
+  signal?: AbortSignal;
 }
 
 export interface WordTiming {

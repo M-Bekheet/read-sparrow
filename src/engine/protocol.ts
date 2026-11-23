@@ -48,11 +48,20 @@ export interface ClearModelRequest extends Scope {
   type: 'clearModel';
 }
 
+/** Abort the load in progress (the user cancelled or stopped during the model download). */
+export interface AbortLoadRequest extends Scope {
+  type: 'abortLoad';
+}
+
 export interface ModelClearedEvent extends Scope {
   type: 'modelCleared';
 }
 
-export type WorkerRequest = EngineWorkerRequest | ModelStatusRequest | ClearModelRequest;
+export type WorkerRequest =
+  | EngineWorkerRequest
+  | ModelStatusRequest
+  | ClearModelRequest
+  | AbortLoadRequest;
 
 export type WorkerEvent = EngineWorkerEvent | ModelStatusEvent | ModelClearedEvent;
 
@@ -89,6 +98,7 @@ export function isWorkerRequest(value: unknown): value is WorkerRequest {
     case 'modelStatus':
       return value.device === 'auto' || value.device === 'webgpu' || value.device === 'wasm';
     case 'clearModel':
+    case 'abortLoad':
       return true;
     default:
       return false;

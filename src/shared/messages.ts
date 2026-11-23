@@ -181,6 +181,14 @@ export interface DeclineDownloadMessage extends Scope {
   type: 'declineDownload';
 }
 
+/**
+ * The user cancelled a running model download. The controller aborts it (completed chunks stay
+ * staged, so the next Download resumes) and returns to the consent state.
+ */
+export interface CancelDownloadMessage extends Scope {
+  type: 'cancelDownload';
+}
+
 export type ContentCommand =
   | StartSessionMessage
   | PlayMessage
@@ -195,7 +203,8 @@ export type ContentCommand =
   | SetLangOverrideMessage
   | SkipSentenceMessage
   | ConsentDownloadMessage
-  | DeclineDownloadMessage;
+  | DeclineDownloadMessage
+  | CancelDownloadMessage;
 
 export type ContentCommandType = ContentCommand['type'];
 
@@ -243,6 +252,8 @@ export interface DownloadProgressMessage extends Scope {
   loaded: number;
   total: number;
   file?: string;
+  /** Smoothed download rate, once enough samples exist to estimate it. */
+  bytesPerSecond?: number;
 }
 
 export interface NoticeMessage extends Scope {
@@ -276,6 +287,11 @@ export interface WorkerLoadOptions {
   device: 'auto' | 'webgpu' | 'wasm';
   /** Extension URL of `dist/ort/` (with a trailing slash). */
   wasmPaths?: string;
+  /**
+   * The one model variant the user agreed to download. Any other variant that is not cached makes
+   * the load fail with `download-required` instead of downloading without consent.
+   */
+  downloadVariant?: 'fp32' | 'q8' | 'q4';
 }
 
 export interface EngineLoadRequest extends Scope {
@@ -435,6 +451,7 @@ export function isContentCommand(value: unknown): value is ContentCommand {
       return hasVariant(value, 'skipSentence') && isString(value.sentenceId);
     case 'consentDownload':
     case 'declineDownload':
+    case 'cancelDownload':
       return hasVariant(value, value.type);
     default:
       return false;
@@ -463,7 +480,8 @@ export function isOffscreenEvent(value: unknown): value is OffscreenEvent {
       return (
         isNumber(value.loaded) &&
         isNumber(value.total) &&
-        (value.file === undefined || isString(value.file))
+        (value.file === undefined || isString(value.file)) &&
+        (value.bytesPerSecond === undefined || isNumber(value.bytesPerSecond))
       );
     case 'notice':
       return isString(value.kind) && (value.message === undefined || isString(value.message));
@@ -500,7 +518,11 @@ export function isEngineWorkerRequest(value: unknown): value is EngineWorkerRequ
       return (
         isRecord(value.opts) &&
         (value.opts.device === 'auto' || value.opts.device === 'webgpu' || value.opts.device === 'wasm') &&
-        (value.opts.wasmPaths === undefined || isString(value.opts.wasmPaths))
+        (value.opts.wasmPaths === undefined || isString(value.opts.wasmPaths)) &&
+        (value.opts.downloadVariant === undefined ||
+          value.opts.downloadVariant === 'fp32' ||
+          value.opts.downloadVariant === 'q8' ||
+          value.opts.downloadVariant === 'q4')
       );
     case 'synthesize':
       return isString(value.jobId) && isSynthesizeRequest(value.request);

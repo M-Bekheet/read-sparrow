@@ -611,6 +611,7 @@ export async function downloadFile(spec: ModelFileSpec, deps: DownloadDeps = {})
       ...(deps.signal === undefined ? {} : { signal: deps.signal }),
     });
   } catch (error) {
+    if (deps.signal?.aborted === true) throw error;
     throw new DownloadError('network', `Could not reach the model host: ${String(error)}`);
   }
   if (!response.ok) {
