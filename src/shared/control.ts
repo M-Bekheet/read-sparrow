@@ -69,6 +69,8 @@ export interface ModelInventory {
   voiceBytes: number;
   /** Pinned model revision (short hash shown in the UI). */
   revision: string;
+  /** An options/onboarding download in progress, so a reopened page can show it. */
+  activeDownload: { variant: ModelVariant; loaded: number; total: number } | null;
 }
 
 export interface ModelInventoryResult {

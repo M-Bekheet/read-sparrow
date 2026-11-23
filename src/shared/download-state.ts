@@ -1,0 +1,196 @@
+/**
+ * The model download as the options page and onboarding show it: a pure reducer plus the copy for
+ * each state, so every transition (and every message the user can see) is unit-tested.
+ *
+ *   absent ──download──▶ checking ──space ok──▶ downloading ──done──▶ installed
+ *                           │                      │  ▲
+ *                      space low                cancel│ retry/resume
+ *                           ▼                      ▼  │
+ *                       lowSpace ──proceed──▶   cancelled / error
+ *
+ * The worker does the real work (resumable, verified); this module only decides what to render.
+ */
+
+import type { ModelVariant } from './model-plan';
+
+export type DownloadErrorReason = 'offline' | 'quota' | 'network' | 'integrity' | 'unknown';
+
+export type DownloadState =
+  | { kind: 'absent' }
+  | { kind: 'installed' }
+  | { kind: 'checking'; variant: ModelVariant }
+  | { kind: 'lowSpace'; variant: ModelVariant; neededBytes: number; availableBytes: number }
+  | { kind: 'downloading'; variant: ModelVariant; loaded: number; total: number; bytesPerSecond?: number }
+  | { kind: 'cancelled'; variant: ModelVariant; loaded: number; total: number }
+  | { kind: 'error'; variant: ModelVariant; reason: DownloadErrorReason; message: string };
+
+export type DownloadEvent =
+  | { type: 'inventory'; installed: boolean; active?: { variant: ModelVariant; loaded: number; total: number } | null }
+  | { type: 'start'; variant: ModelVariant }
+  | { type: 'space'; neededBytes: number; availableBytes: number | null }
+  | { type: 'proceed' }
+  | { type: 'progress'; variant: ModelVariant; loaded: number; total: number; bytesPerSecond?: number }
+  | { type: 'done' }
+  | { type: 'cancelled' }
+  | { type: 'failed'; code: string; message: string };
+
+/** Warn when free space is under twice the download (staging + the cached copy, plus headroom). */
+export const LOW_SPACE_FACTOR = 2;
+
+export const INITIAL_DOWNLOAD_STATE: DownloadState = { kind: 'absent' };
+
+function variantOf(state: DownloadState): ModelVariant | null {
+  return 'variant' in state ? state.variant : null;
+}
+
+export function errorReason(code: string): DownloadErrorReason {
+  switch (code) {
+    case 'offline':
+      return 'offline';
+    case 'storage-quota':
+    case 'quota':
+      return 'quota';
+    case 'download-failed':
+    case 'network':
+    case 'http':
+      return 'network';
+    case 'integrity':
+    case 'size':
+      return 'integrity';
+    default:
+      return 'unknown';
+  }
+}
+
+export function reduceDownload(state: DownloadState, event: DownloadEvent): DownloadState {
+  switch (event.type) {
+    case 'inventory':
+      if (event.active) {
+        return { kind: 'downloading', variant: event.active.variant, loaded: event.active.loaded, total: event.active.total };
+      }
+      // A finished inventory never interrupts a download, cancel or error the user is looking at.
+      if (state.kind === 'downloading' || state.kind === 'checking' || state.kind === 'lowSpace') return state;
+      if (event.installed) return { kind: 'installed' };
+      return state.kind === 'cancelled' || state.kind === 'error' ? state : { kind: 'absent' };
+    case 'start':
+      if (state.kind === 'downloading' || state.kind === 'checking') return state;
+      return { kind: 'checking', variant: event.variant };
+    case 'space': {
+      if (state.kind !== 'checking') return state;
+      if (event.availableBytes !== null && event.availableBytes < event.neededBytes * LOW_SPACE_FACTOR) {
+        return { kind: 'lowSpace', variant: state.variant, neededBytes: event.neededBytes, availableBytes: event.availableBytes };
+      }
+      return { kind: 'downloading', variant: state.variant, loaded: 0, total: event.neededBytes };
+    }
+    case 'proceed':
+      if (state.kind !== 'lowSpace') return state;
+      return { kind: 'downloading', variant: state.variant, loaded: 0, total: state.neededBytes };
+    case 'progress':
+      return {
+        kind: 'downloading',
+        variant: event.variant,
+        loaded: event.loaded,
+        total: event.total,
+        ...(event.bytesPerSecond === undefined ? {} : { bytesPerSecond: event.bytesPerSecond }),
+      };
+    case 'done':
+      return { kind: 'installed' };
+    case 'cancelled': {
+      const variant = variantOf(state);
+      if (variant === null) return state;
+      const loaded = state.kind === 'downloading' ? state.loaded : 0;
+      const total = state.kind === 'downloading' ? state.total : 0;
+      return { kind: 'cancelled', variant, loaded, total };
+    }
+    case 'failed': {
+      const variant = variantOf(state);
+      if (variant === null) return state;
+      return { kind: 'error', variant, reason: errorReason(event.code), message: event.message };
+    }
+    default:
+      return state;
+  }
+}
+
+export type DownloadAction = 'download' | 'proceed' | 'cancel' | 'resume' | 'retry' | null;
+
+export interface DownloadView {
+  /** One-line status. */
+  text: string;
+  /** 0–1 while downloading, null otherwise. */
+  fraction: number | null;
+  primary: DownloadAction;
+  /** Shown as a secondary button (cancel while downloading or in the low-space warning). */
+  secondary: DownloadAction;
+  tone: 'neutral' | 'warning' | 'error' | 'success';
+}
+
+function megabytes(bytes: number): string {
+  const value = Math.max(0, bytes) / (1024 * 1024);
+  return `${value >= 99.5 ? Math.round(value) : Math.round(value * 10) / 10} MB`;
+}
+
+export function describeDownload(state: DownloadState): DownloadView {
+  switch (state.kind) {
+    case 'absent':
+      return { text: 'Not downloaded', fraction: null, primary: 'download', secondary: null, tone: 'neutral' };
+    case 'installed':
+      return { text: 'Installed on this device', fraction: null, primary: null, secondary: null, tone: 'success' };
+    case 'checking':
+      return { text: 'Checking free space…', fraction: null, primary: null, secondary: null, tone: 'neutral' };
+    case 'lowSpace':
+      return {
+        text: `Low disk space: ${megabytes(state.availableBytes)} free for a ${megabytes(state.neededBytes)} download. It may fail; free some space first if you can.`,
+        fraction: null,
+        primary: 'proceed',
+        secondary: 'cancel',
+        tone: 'warning',
+      };
+    case 'downloading': {
+      const fraction = state.total > 0 ? Math.min(1, Math.max(0, state.loaded / state.total)) : null;
+      const percent = fraction === null ? '' : `${Math.floor(fraction * 100)}% · `;
+      const amount = state.total > 0 ? `${megabytes(state.loaded)} of ${megabytes(state.total)}` : megabytes(state.loaded);
+      let rate = '';
+      if (state.bytesPerSecond !== undefined && state.bytesPerSecond > 0) {
+        const seconds = state.total > state.loaded ? Math.ceil((state.total - state.loaded) / state.bytesPerSecond) : 0;
+        rate = ` · ${megabytes(state.bytesPerSecond)}/s · ${formatDuration(seconds)} left`;
+      }
+      return { text: `Downloading… ${percent}${amount}${rate}`, fraction, primary: null, secondary: 'cancel', tone: 'neutral' };
+    }
+    case 'cancelled':
+      return {
+        text: state.loaded > 0 ? `Paused at ${megabytes(state.loaded)}. Resume continues where it stopped.` : 'Download cancelled.',
+        fraction: null,
+        primary: state.loaded > 0 ? 'resume' : 'download',
+        secondary: null,
+        tone: 'neutral',
+      };
+    case 'error':
+      return { text: errorText(state.reason, state.message), fraction: null, primary: 'retry', secondary: null, tone: 'error' };
+    default:
+      return { text: '', fraction: null, primary: null, secondary: null, tone: 'neutral' };
+  }
+}
+
+function errorText(reason: DownloadErrorReason, message: string): string {
+  switch (reason) {
+    case 'offline':
+      return "You're offline. Connect to the internet, then press Retry. Finished parts are kept.";
+    case 'quota':
+      return 'Not enough disk space for the model. Free some space, then press Retry.';
+    case 'network':
+      return 'The download was interrupted. Press Retry to continue where it stopped.';
+    case 'integrity':
+      return 'The downloaded file failed verification and was discarded. Press Retry to download it again.';
+    default:
+      return `The download failed: ${message}`;
+  }
+}
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} s`;
+  const minutes = Math.floor(s / 60);
+  const rest = s % 60;
+  return rest === 0 ? `${minutes} min` : `${minutes} min ${rest} s`;
+}

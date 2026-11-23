@@ -15,14 +15,22 @@ import { FakeEngine } from './fake';
 import { GpuFailure } from './errors';
 import {
   isWorkerRequest,
+  type DownloadedEvent,
+  type InventoryEvent,
   type ModelClearedEvent,
   type ModelStatusEvent,
+  type VariantDeletedEvent,
   type ReadyEvent,
   type WorkerEvent,
   type WorkerRequest,
 } from './protocol';
 import {
+  DownloadError,
+  cachedBytes,
+  cachedVoices,
   clearModel,
+  deleteVariant,
+  downloadModel,
   isModelCached,
   modelBytes,
   type ModelVariant,
@@ -56,6 +64,8 @@ let draining = false;
  * "clear downloaded model" can be exercised end to end without network access.
  */
 let fakeModelPresent = true;
+/** Fake build only: variants other than q8 that the simulated download has "stored". */
+const fakeExtraVariants = new Set<ModelVariant>();
 /** Aborts the download of the load in progress (`abortLoad`). */
 let loadAbort: AbortController | null = null;
 
@@ -283,6 +293,119 @@ async function handleModelStatus(request: Extract<WorkerRequest, { type: 'modelS
   }
 }
 
+/** Variants the UI offers (q4 exists for measurement builds only). */
+const OFFERED_VARIANTS: readonly ModelVariant[] = ['q8', 'fp32'];
+
+async function handleInventory(request: Extract<WorkerRequest, { type: 'inventory' }>): Promise<void> {
+  const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
+  const voiceIds = Object.values(LANGUAGES).flatMap((language) => language.voices.map((voice) => voice.id));
+  try {
+    if (__FAKE_ENGINE__) {
+      const event: InventoryEvent = {
+        type: 'inventory',
+        ...scope,
+        variants: OFFERED_VARIANTS.map((variant) => {
+          const cached = variant === 'q8' ? fakeModelPresent : fakeExtraVariants.has(variant);
+          return { variant, bytes: modelBytes(variant), cached, onDisk: cached ? modelBytes(variant) : 0 };
+        }),
+        voices: fakeModelPresent ? ['af_heart'] : [],
+        voiceBytes: fakeModelPresent ? 522240 : 0,
+      };
+      post(event);
+      return;
+    }
+    const variants = await Promise.all(
+      OFFERED_VARIANTS.map(async (variant) => ({
+        variant,
+        bytes: modelBytes(variant),
+        cached: await isModelCached(variant),
+        onDisk: await cachedBytes(variant),
+      })),
+    );
+    const voices = await cachedVoices(voiceIds);
+    const event: InventoryEvent = { type: 'inventory', ...scope, variants, voices: voices.voices, voiceBytes: voices.bytes };
+    post(event);
+  } catch (error) {
+    postError(scope, toEngineError(error));
+  }
+}
+
+let downloadAbort: AbortController | null = null;
+
+/** Downloads a variant without loading it; progress goes out as `progress` events on its scope. */
+async function handleDownload(request: Extract<WorkerRequest, { type: 'download' }>): Promise<void> {
+  const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
+  downloadAbort?.abort();
+  const abort = new AbortController();
+  downloadAbort = abort;
+  try {
+    if (__FAKE_ENGINE__) {
+      const total = modelBytes(request.variant);
+      for (let step = 1; step <= FAKE_DOWNLOAD_STEPS; step += 1) {
+        await new Promise((resolve) => setTimeout(resolve, FAKE_DOWNLOAD_STEP_MS));
+        if (abort.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+        postProgress(scope, { loaded: Math.round((total * step) / FAKE_DOWNLOAD_STEPS), total, phase: 'download' });
+      }
+      if (request.variant === 'q8') fakeModelPresent = true;
+      else fakeExtraVariants.add(request.variant);
+    } else {
+      await downloadModel(request.variant, {
+        signal: abort.signal,
+        onProgress: (progress) =>
+          postProgress(scope, {
+            loaded: progress.loaded,
+            total: progress.total,
+            ...(progress.file === undefined ? {} : { file: progress.file }),
+            phase: 'download',
+          }),
+      });
+    }
+    const event: DownloadedEvent = { type: 'downloaded', ...scope, variant: request.variant };
+    post(event);
+  } catch (error) {
+    if (abort.signal.aborted) {
+      postError(scope, { code: 'cancelled', message: 'Download cancelled' });
+    } else if (error instanceof DownloadError) {
+      postError(
+        scope,
+        error.code === 'quota'
+          ? { code: 'storage-quota', message: error.message, ...(error.neededBytes === undefined ? {} : { neededBytes: error.neededBytes }) }
+          : { code: 'download-failed', message: error.message },
+      );
+    } else {
+      postError(scope, toEngineError(error));
+    }
+  } finally {
+    if (downloadAbort === abort) downloadAbort = null;
+  }
+}
+
+function handleAbortDownload(): void {
+  downloadAbort?.abort();
+  downloadAbort = null;
+}
+
+async function handleDeleteVariant(request: Extract<WorkerRequest, { type: 'deleteVariant' }>): Promise<void> {
+  const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
+  try {
+    // The loaded engine may be using the file being deleted; release it (the next play reloads).
+    dropAllJobs();
+    await engine?.dispose?.();
+    engine = null;
+    loadedKey = null;
+    if (__FAKE_ENGINE__) {
+      if (request.variant === 'q8') fakeModelPresent = false;
+      else fakeExtraVariants.delete(request.variant);
+    } else {
+      await deleteVariant(request.variant);
+    }
+    const event: VariantDeletedEvent = { type: 'variantDeleted', ...scope, variant: request.variant };
+    post(event);
+  } catch (error) {
+    postError(scope, toEngineError(error));
+  }
+}
+
 async function handleClearModel(request: Extract<WorkerRequest, { type: 'clearModel' }>): Promise<void> {
   observe(request);
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
@@ -291,7 +414,10 @@ async function handleClearModel(request: Extract<WorkerRequest, { type: 'clearMo
     await engine?.dispose?.();
     engine = null;
     loadedKey = null;
-    if (__FAKE_ENGINE__) fakeModelPresent = false;
+    if (__FAKE_ENGINE__) {
+      fakeModelPresent = false;
+      fakeExtraVariants.clear();
+    }
     const voiceIds = Object.values(LANGUAGES).flatMap((language) =>
       language.voices.map((voice) => voice.id),
     );
@@ -400,6 +526,18 @@ workerScope.addEventListener('message', (message: MessageEvent<unknown>) => {
         break;
       case 'abortLoad':
         handleAbortLoad(request);
+        break;
+      case 'inventory':
+        void handleInventory(request);
+        break;
+      case 'download':
+        void handleDownload(request);
+        break;
+      case 'abortDownload':
+        handleAbortDownload();
+        break;
+      case 'deleteVariant':
+        void handleDeleteVariant(request);
         break;
       default:
         break;

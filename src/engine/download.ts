@@ -813,6 +813,69 @@ export async function readVoice(
   return new Float32Array(buffer);
 }
 
+/** Bytes stored in the cache for a variant's files (0 for missing files). Never touches the network. */
+export async function cachedBytes(
+  variant: ModelVariant,
+  cache: CacheLike = createCacheApi(),
+): Promise<number> {
+  let total = 0;
+  for (const file of modelFiles(variant)) {
+    try {
+      const response = await cache.match(file.url);
+      if (response === undefined) continue;
+      total += Number(response.headers.get('content-length') ?? 0) || 0;
+    } catch {
+      // A broken entry counts as absent.
+    }
+  }
+  return total;
+}
+
+/** The subset of `voiceIds` present in the cache, and their total size. */
+export async function cachedVoices(
+  voiceIds: readonly string[],
+  cache: CacheLike = createCacheApi(),
+): Promise<{ voices: string[]; bytes: number }> {
+  const voices: string[] = [];
+  let bytes = 0;
+  for (const voiceId of voiceIds) {
+    try {
+      const response = await cache.match(voiceUrl(voiceId));
+      if (response === undefined) continue;
+      voices.push(voiceId);
+      bytes += Number(response.headers.get('content-length') ?? VOICE_FILE_BYTES) || VOICE_FILE_BYTES;
+    } catch {
+      // Ignore broken entries.
+    }
+  }
+  return { voices, bytes };
+}
+
+/**
+ * Deletes one variant's ONNX file (cached and staged). The small shared files (config, tokenizer)
+ * go too once no other variant is cached, so "delete everything" really frees everything.
+ */
+export async function deleteVariant(
+  variant: ModelVariant,
+  deps: Pick<DownloadDeps, 'store' | 'cache'> = {},
+): Promise<void> {
+  const cache = deps.cache ?? createCacheApi();
+  const store = deps.store ?? createIndexedDbStore();
+  const onnx = modelFileOfVariant(variant);
+  await cache.delete(onnx.url).catch(() => false);
+  await store.deleteChunks(onnx.path);
+  await store.deleteMeta(onnx.path);
+  const others = MODEL_VARIANTS.filter((other) => other !== variant);
+  const anyLeft = (
+    await Promise.all(others.map(async (other) => (await cache.match(modelFileOfVariant(other).url)) !== undefined))
+  ).some(Boolean);
+  if (anyLeft) return;
+  for (const file of modelFiles(variant)) {
+    if (file.path === onnx.path) continue;
+    await cache.delete(file.url).catch(() => false);
+  }
+}
+
 /** Removes the model files, cached voices and any partial downloads. */
 export async function clearModel(
   deps: Pick<DownloadDeps, 'store' | 'cache'> = {},

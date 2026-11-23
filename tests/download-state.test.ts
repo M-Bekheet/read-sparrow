@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import {
+  INITIAL_DOWNLOAD_STATE,
+  describeDownload,
+  errorReason,
+  formatDuration,
+  reduceDownload,
+  type DownloadEvent,
+  type DownloadState,
+} from '../src/shared/download-state';
+
+const MB = 1024 * 1024;
+
+function run(events: DownloadEvent[], from: DownloadState = INITIAL_DOWNLOAD_STATE): DownloadState {
+  return events.reduce(reduceDownload, from);
+}
+
+describe('download state machine', () => {
+  it('absent → checking → downloading → installed', () => {
+    const state = run([
+      { type: 'inventory', installed: false },
+      { type: 'start', variant: 'q8' },
+      { type: 'space', neededBytes: 92 * MB, availableBytes: 10_000 * MB },
+      { type: 'progress', variant: 'q8', loaded: 46 * MB, total: 92 * MB, bytesPerSecond: 4 * MB },
+    ]);
+    expect(state).toMatchObject({ kind: 'downloading', loaded: 46 * MB });
+    expect(describeDownload(state)).toMatchObject({ fraction: 0.5, secondary: 'cancel' });
+    expect(describeDownload(state).text).toBe('Downloading… 50% · 46 MB of 92 MB · 4 MB/s · 12 s left');
+    expect(reduceDownload(state, { type: 'done' })).toEqual({ kind: 'installed' });
+  });
+
+  it('warns about low space and lets the user proceed or cancel', () => {
+    const low = run([
+      { type: 'start', variant: 'fp32' },
+      { type: 'space', neededBytes: 326 * MB, availableBytes: 400 * MB },
+    ]);
+    expect(low.kind).toBe('lowSpace');
+    expect(describeDownload(low)).toMatchObject({ primary: 'proceed', secondary: 'cancel', tone: 'warning' });
+    expect(reduceDownload(low, { type: 'proceed' })).toMatchObject({ kind: 'downloading', total: 326 * MB });
+    expect(reduceDownload(low, { type: 'cancelled' })).toMatchObject({ kind: 'cancelled', loaded: 0 });
+  });
+
+  it('treats an unknown estimate as enough space', () => {
+    const state = run([
+      { type: 'start', variant: 'q8' },
+      { type: 'space', neededBytes: 92 * MB, availableBytes: null },
+    ]);
+    expect(state.kind).toBe('downloading');
+  });
+
+  it('cancel mid-download offers Resume with the bytes kept', () => {
+    const state = run([
+      { type: 'start', variant: 'q8' },
+      { type: 'space', neededBytes: 92 * MB, availableBytes: null },
+      { type: 'progress', variant: 'q8', loaded: 30 * MB, total: 92 * MB },
+      { type: 'cancelled' },
+    ]);
+    expect(state).toMatchObject({ kind: 'cancelled', loaded: 30 * MB });
+    expect(describeDownload(state).primary).toBe('resume');
+    // Resume goes through the same space check.
+    expect(reduceDownload(state, { type: 'start', variant: 'q8' }).kind).toBe('checking');
+  });
+
+  it('maps failures to plain-language errors with Retry', () => {
+    const base = run([{ type: 'start', variant: 'q8' }, { type: 'space', neededBytes: 1, availableBytes: null }]);
+    const offline = reduceDownload(base, { type: 'failed', code: 'offline', message: 'x' });
+    expect(offline).toMatchObject({ kind: 'error', reason: 'offline' });
+    expect(describeDownload(offline).text).toContain("You're offline");
+    expect(describeDownload(offline).primary).toBe('retry');
+    expect(describeDownload(reduceDownload(base, { type: 'failed', code: 'storage-quota', message: 'x' })).text).toContain('disk space');
+    expect(describeDownload(reduceDownload(base, { type: 'failed', code: 'boom', message: 'weird' })).text).toContain('weird');
+  });
+
+  it('an inventory answer never interrupts a running download', () => {
+    const downloading = run([{ type: 'progress', variant: 'q8', loaded: 1, total: 2 }]);
+    expect(reduceDownload(downloading, { type: 'inventory', installed: false })).toBe(downloading);
+  });
+
+  it('picks up a download already running when the page reopens', () => {
+    const state = reduceDownload(INITIAL_DOWNLOAD_STATE, {
+      type: 'inventory',
+      installed: false,
+      active: { variant: 'fp32', loaded: 10, total: 100 },
+    });
+    expect(state).toMatchObject({ kind: 'downloading', variant: 'fp32' });
+  });
+
+  it('ignores events that do not apply', () => {
+    expect(reduceDownload({ kind: 'absent' }, { type: 'proceed' })).toEqual({ kind: 'absent' });
+    expect(reduceDownload({ kind: 'absent' }, { type: 'cancelled' })).toEqual({ kind: 'absent' });
+    expect(reduceDownload({ kind: 'installed' }, { type: 'space', neededBytes: 1, availableBytes: 0 })).toEqual({ kind: 'installed' });
+  });
+
+  it('formats helpers', () => {
+    expect(errorReason('download-failed')).toBe('network');
+    expect(errorReason('integrity')).toBe('integrity');
+    expect(formatDuration(42)).toBe('42 s');
+    expect(formatDuration(120)).toBe('2 min');
+    expect(formatDuration(125)).toBe('2 min 5 s');
+  });
+});

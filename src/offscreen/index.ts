@@ -30,6 +30,11 @@ function emit(event: OffscreenEvent): void {
 const controller = new PlaybackController({
   emit,
   settings: new RuntimeSettingsPort(),
+  broadcast: (event) => {
+    void sendRuntimeMessage(event).catch(() => {
+      // No extension page is listening (the options page was closed); the next one asks again.
+    });
+  },
   closeOffscreen: () => {
     // Free GPU memory after 5 minutes without playback; the next play recreates this document and
     // reloads the model from the Cache API.
@@ -54,6 +59,19 @@ async function handleControl(request: ControlRequest): Promise<ControlResponse> 
       }
       case 'clearModel':
         await controller.clearModel();
+        return { ok: true };
+      case 'modelInventory':
+        return { ok: true, inventory: await controller.modelInventory() };
+      case 'downloadModel':
+        if (request.variant === undefined) return { ok: false, error: 'No model variant given' };
+        await controller.downloadModel(request.variant);
+        return { ok: true };
+      case 'cancelDownload':
+        controller.cancelModelDownload();
+        return { ok: true };
+      case 'deleteVariant':
+        if (request.variant === undefined) return { ok: false, error: 'No model variant given' };
+        await controller.deleteVariant(request.variant);
         return { ok: true };
       default:
         return { ok: false, error: 'Unsupported control request' };

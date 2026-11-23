@@ -17,8 +17,21 @@
  */
 
 import type { EngineError, SynthesisResult, WordTiming } from '../engine/types';
-import type { ModelVariant } from '../engine/download';
-import { isModelClearedEvent, isModelStatusEvent, type ModelStatusEvent } from '../engine/protocol';
+import { KOKORO_REVISION, type ModelVariant } from '../engine/download';
+import {
+  isDownloadedEvent,
+  isInventoryEvent,
+  isModelClearedEvent,
+  isModelStatusEvent,
+  isVariantDeletedEvent,
+  type InventoryEvent,
+  type ModelStatusEvent,
+} from '../engine/protocol';
+import {
+  MODEL_DOWNLOAD_CHANNEL,
+  type ModelDownloadEvent,
+  type ModelInventory,
+} from '../shared/control';
 import { estimateWordTimings } from '../engine/timing';
 import { RateMeter } from '../shared/rate';
 import type { Scope } from '../shared/ids';
@@ -161,6 +174,12 @@ export interface PlaybackControllerDeps {
   now?: () => number;
   /** Called when the 5-minute idle timer fires; the service worker closes the offscreen document. */
   closeOffscreen?: () => void;
+  /** Broadcasts options/onboarding download progress to every extension page. */
+  broadcast?: (event: ModelDownloadEvent) => void;
+  /** Asks the browser to keep the model storage (navigator.storage.persist), best effort. */
+  persistStorage?: () => Promise<boolean>;
+  /** navigator.onLine, to tell "offline" from other network failures. */
+  isOnline?: () => boolean;
   /** Extension URL of `dist/ort/` (with a trailing slash). */
   wasmPaths?: () => string;
   config?: Partial<ControllerConfig>;
@@ -198,6 +217,18 @@ function cloneDefaultSync(): SyncSettings {
     ...DEFAULT_SYNC_SETTINGS,
     voiceByLang: { ...DEFAULT_SYNC_SETTINGS.voiceByLang },
   };
+}
+
+/** The scope options/onboarding downloads run under; never a reading session's id. */
+const DOWNLOAD_SCOPE = { sessionId: 'ra_download', generationId: 0 } as const;
+const CONTROL_SCOPE = { sessionId: 'ra_control', generationId: 0 } as const;
+
+async function defaultPersistStorage(): Promise<boolean> {
+  try {
+    return (await navigator.storage?.persist?.()) ?? false;
+  } catch {
+    return false;
+  }
 }
 
 function defaultWasmPaths(): string {
@@ -327,6 +358,16 @@ export class PlaybackController {
   private readonly settings: SettingsPort;
   private readonly now: () => number;
   private readonly closeOffscreen: (() => void) | undefined;
+  private readonly broadcast: (event: ModelDownloadEvent) => void;
+  private readonly persistStorage: () => Promise<boolean>;
+  private readonly isOnline: () => boolean;
+  /** A download started from the options page / onboarding (not tied to a reading session). */
+  private controlDownload: { variant: ModelVariant; loaded: number; total: number } | null = null;
+  private readonly controlRate = new RateMeter();
+  private readonly workerWaiters = new Set<{
+    match: (raw: unknown) => boolean;
+    resolve: (raw: unknown) => void;
+  }>();
   private readonly wasmPaths: () => string;
   private readonly config: ControllerConfig;
   /** TEST_HOOK builds only; `declare` keeps the field out of the emitted class. */
@@ -412,6 +453,9 @@ export class PlaybackController {
     this.settings = deps.settings ?? IN_MEMORY_SETTINGS;
     this.now = deps.now ?? (() => Date.now());
     this.closeOffscreen = deps.closeOffscreen;
+    this.broadcast = deps.broadcast ?? (() => {});
+    this.persistStorage = deps.persistStorage ?? defaultPersistStorage;
+    this.isOnline = deps.isOnline ?? (() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
     this.wasmPaths = deps.wasmPaths ?? defaultWasmPaths;
     this.config = { ...DEFAULT_CONTROLLER_CONFIG, ...deps.config };
     // Compile-time branch: a normal build has no sink, no field and no stats code.
@@ -774,6 +818,141 @@ export class PlaybackController {
     }
   }
 
+  // --- download manager (options page / onboarding) ----------------------------------------------
+
+  /** Sends a worker request and waits for the first event `match` accepts. */
+  private requestWorker<T>(message: Record<string, unknown>, match: (raw: unknown) => raw is T): Promise<T> {
+    this.ensureEngine();
+    const engine = this.engine;
+    if (engine === null) return Promise.reject(new Error('no engine'));
+    return new Promise<T>((resolve, reject) => {
+      const waiter = {
+        match: (raw: unknown) =>
+          match(raw) ||
+          // A failure answer for the same request scope.
+          (typeof raw === 'object' && raw !== null && (raw as { type?: unknown }).type === 'error' &&
+            (raw as { sessionId?: unknown }).sessionId === message.sessionId &&
+            (raw as { jobId?: unknown }).jobId === undefined),
+        resolve: (raw: unknown) => {
+          clearTimeout(timer);
+          if (match(raw)) resolve(raw);
+          else reject(new Error((raw as { error?: { message?: string } }).error?.message ?? 'worker error'));
+        },
+      };
+      const timer = setTimeout(() => {
+        this.workerWaiters.delete(waiter);
+        reject(new Error('The voice engine did not answer in time.'));
+      }, this.config.modelStatusTimeoutMs);
+      this.workerWaiters.add(waiter);
+      engine.post(message);
+    });
+  }
+
+  /** What is installed: variants with sizes on disk, cached voices, the pinned revision. */
+  async modelInventory(): Promise<ModelInventory> {
+    const event = await this.requestWorker<InventoryEvent>(
+      { type: 'inventory', ...CONTROL_SCOPE },
+      isInventoryEvent,
+    );
+    this.syncLifecycleTimers();
+    return {
+      variants: event.variants,
+      voices: event.voices,
+      voiceBytes: event.voiceBytes,
+      revision: KOKORO_REVISION,
+      activeDownload: this.controlDownload === null ? null : { ...this.controlDownload },
+    };
+  }
+
+  /**
+   * Starts a download from the options page or onboarding. Returns once it has started; progress,
+   * completion, cancellation and errors are broadcast on MODEL_DOWNLOAD_CHANNEL.
+   */
+  async downloadModel(variant: ModelVariant): Promise<void> {
+    if (this.downloading) throw new Error('The voice model is already downloading for the page being read.');
+    if (this.controlDownload !== null) {
+      if (this.controlDownload.variant === variant) return;
+      throw new Error('Another model is downloading. Cancel it first.');
+    }
+    // Best effort: ask Chrome not to evict hundreds of megabytes under storage pressure.
+    await this.persistStorage().catch(() => false);
+    this.ensureEngine();
+    const engine = this.engine;
+    if (engine === null) throw new Error('The voice engine could not start.');
+    this.controlDownload = { variant, loaded: 0, total: 0 };
+    this.controlRate.reset();
+    this.syncLifecycleTimers();
+    engine.post({ type: 'download', ...DOWNLOAD_SCOPE, variant });
+  }
+
+  cancelModelDownload(): void {
+    if (this.controlDownload === null) return;
+    this.engine?.post({ type: 'abortDownload', ...DOWNLOAD_SCOPE });
+  }
+
+  async deleteVariant(variant: ModelVariant): Promise<void> {
+    if (this.controlDownload?.variant === variant) this.cancelModelDownload();
+    if (this.scope !== null) this.stopSession();
+    await this.requestWorker(
+      { type: 'deleteVariant', ...CONTROL_SCOPE, variant },
+      isVariantDeletedEvent,
+    );
+    this.engineReady = false;
+    if (this.consentedVariant === variant) this.consentedVariant = null;
+    this.syncLifecycleTimers();
+  }
+
+  /** Worker events for the options/onboarding download; true when consumed. */
+  private handleControlDownloadMessage(raw: unknown): boolean {
+    const download = this.controlDownload;
+    if (download === null || typeof raw !== 'object' || raw === null) return false;
+    if ((raw as { sessionId?: unknown }).sessionId !== DOWNLOAD_SCOPE.sessionId) return false;
+    const finish = (event: Omit<ModelDownloadEvent, 'channel' | 'variant' | 'loaded' | 'total'>): void => {
+      this.controlDownload = null;
+      this.broadcast({ channel: MODEL_DOWNLOAD_CHANNEL, variant: download.variant, loaded: download.loaded, total: download.total, ...event });
+      this.syncLifecycleTimers();
+    };
+    if (isDownloadedEvent(raw)) {
+      download.loaded = download.total;
+      void this.settings.save({ modelDownloaded: true });
+      finish({ phase: 'done' });
+      return true;
+    }
+    if (!isEngineWorkerEvent(raw)) return false;
+    if (raw.type === 'progress') {
+      download.loaded = raw.loaded;
+      download.total = raw.total;
+      this.controlRate.add(this.now(), raw.loaded);
+      const rate = this.controlRate.bytesPerSecond();
+      this.broadcast({
+        channel: MODEL_DOWNLOAD_CHANNEL,
+        variant: download.variant,
+        phase: 'downloading',
+        loaded: raw.loaded,
+        total: raw.total,
+        ...(rate === undefined ? {} : { bytesPerSecond: Math.round(rate) }),
+      });
+      return true;
+    }
+    if (raw.type === 'error') {
+      if (raw.error.code === 'cancelled') {
+        finish({ phase: 'cancelled' });
+        return true;
+      }
+      const offline = raw.error.code === 'download-failed' && !this.isOnline();
+      finish({
+        phase: 'error',
+        error: {
+          code: offline ? 'offline' : raw.error.code,
+          message: offline ? "You're offline. Connect to the internet and try again." : raw.error.message,
+          ...(raw.error.neededBytes === undefined ? {} : { neededBytes: raw.error.neededBytes }),
+        },
+      });
+      return true;
+    }
+    return false;
+  }
+
   /** Options page: release the model + voices and reset download state. */
   async clearModel(): Promise<void> {
     if (this.scope !== null) this.stopSession();
@@ -813,6 +992,14 @@ export class PlaybackController {
   // --- engine messages -----------------------------------------------------------------------
 
   private handleEngineMessage(raw: unknown): void {
+    for (const waiter of [...this.workerWaiters]) {
+      if (waiter.match(raw)) {
+        this.workerWaiters.delete(waiter);
+        waiter.resolve(raw);
+        return;
+      }
+    }
+    if (this.handleControlDownloadMessage(raw)) return;
     if (isModelStatusEvent(raw)) {
       this.pendingStatus?.resolve(raw);
       return;
@@ -1006,7 +1193,12 @@ export class PlaybackController {
         return;
       }
       case 'download-failed':
-        this.fail('network', 'The voice model download failed. Press play to retry.');
+        this.fail(
+          'network',
+          this.isOnline()
+            ? 'The voice model download failed. Press play to retry.'
+            : "You're offline. Connect to the internet and press play to retry.",
+        );
         return;
       case 'load-failed':
         this.fail('engine', 'The voice engine could not start. Press play to retry.');
@@ -1761,7 +1953,9 @@ export class PlaybackController {
       this.pausedTimer = null;
     }
 
-    const idle = state === 'idle' || state === 'finished' || state === 'error';
+    // A download started from the options page keeps the document (and its worker) alive.
+    const idle =
+      this.controlDownload === null && (state === 'idle' || state === 'finished' || state === 'error');
     if (idle) {
       if (this.idleTimer === null) {
         this.idleTimer = setTimeout(() => {

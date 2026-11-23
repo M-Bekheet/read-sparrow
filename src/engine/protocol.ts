@@ -56,6 +56,43 @@ export interface AbortLoadRequest extends Scope {
   type: 'abortLoad';
 }
 
+/** Options page / onboarding: what is on disk. */
+export interface InventoryRequest extends Scope {
+  type: 'inventory';
+}
+
+export interface InventoryEvent extends Scope {
+  type: 'inventory';
+  variants: { variant: ModelVariant; bytes: number; cached: boolean; onDisk: number }[];
+  voices: string[];
+  voiceBytes: number;
+}
+
+/** Download a variant without loading it (onboarding / options). Progress uses `progress` events. */
+export interface DownloadRequest extends Scope {
+  type: 'download';
+  variant: ModelVariant;
+}
+
+export interface DownloadedEvent extends Scope {
+  type: 'downloaded';
+  variant: ModelVariant;
+}
+
+export interface AbortDownloadRequest extends Scope {
+  type: 'abortDownload';
+}
+
+export interface DeleteVariantRequest extends Scope {
+  type: 'deleteVariant';
+  variant: ModelVariant;
+}
+
+export interface VariantDeletedEvent extends Scope {
+  type: 'variantDeleted';
+  variant: ModelVariant;
+}
+
 export interface ModelClearedEvent extends Scope {
   type: 'modelCleared';
 }
@@ -64,9 +101,42 @@ export type WorkerRequest =
   | EngineWorkerRequest
   | ModelStatusRequest
   | ClearModelRequest
-  | AbortLoadRequest;
+  | AbortLoadRequest
+  | InventoryRequest
+  | DownloadRequest
+  | AbortDownloadRequest
+  | DeleteVariantRequest;
 
-export type WorkerEvent = EngineWorkerEvent | ModelStatusEvent | ModelClearedEvent;
+export type WorkerEvent =
+  | EngineWorkerEvent
+  | ModelStatusEvent
+  | ModelClearedEvent
+  | InventoryEvent
+  | DownloadedEvent
+  | VariantDeletedEvent;
+
+function isVariantValue(value: unknown): value is ModelVariant {
+  return value === 'fp32' || value === 'q8' || value === 'q4';
+}
+
+export function isInventoryEvent(value: unknown): value is InventoryEvent {
+  return (
+    isRecord(value) &&
+    value.type === 'inventory' &&
+    hasScope(value) &&
+    Array.isArray(value.variants) &&
+    Array.isArray(value.voices) &&
+    typeof value.voiceBytes === 'number'
+  );
+}
+
+export function isDownloadedEvent(value: unknown): value is DownloadedEvent {
+  return isRecord(value) && value.type === 'downloaded' && hasScope(value) && isVariantValue(value.variant);
+}
+
+export function isVariantDeletedEvent(value: unknown): value is VariantDeletedEvent {
+  return isRecord(value) && value.type === 'variantDeleted' && hasScope(value) && isVariantValue(value.variant);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -105,7 +175,12 @@ export function isWorkerRequest(value: unknown): value is WorkerRequest {
       );
     case 'clearModel':
     case 'abortLoad':
+    case 'inventory':
+    case 'abortDownload':
       return true;
+    case 'download':
+    case 'deleteVariant':
+      return isVariantValue(value.variant);
     default:
       return false;
   }

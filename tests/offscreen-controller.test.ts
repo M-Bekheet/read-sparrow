@@ -566,6 +566,85 @@ describe('controller: model consent', () => {
   });
 });
 
+describe('controller: download manager (options / onboarding)', () => {
+  function makeController(port: FakeEnginePort, broadcasts: unknown[], online = true): PlaybackController {
+    return new PlaybackController({
+      emit: () => {},
+      createEngine: () => port,
+      createAudioContext: () => new FakeAudioContext(),
+      broadcast: (event) => broadcasts.push(event),
+      persistStorage: async () => true,
+      isOnline: () => online,
+      now: () => 0,
+    });
+  }
+
+  it('reports the inventory from the worker', async () => {
+    const port = new FakeEnginePort();
+    const controller = makeController(port, []);
+    const pending = controller.modelInventory();
+    await Promise.resolve();
+    const request = port.posted.find((message) => message.type === 'inventory');
+    expect(request).toBeDefined();
+    port.send({
+      type: 'inventory',
+      sessionId: request?.sessionId,
+      generationId: 0,
+      variants: [{ variant: 'q8', bytes: 92, cached: true, onDisk: 92 }],
+      voices: ['af_heart'],
+      voiceBytes: 522240,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const inventory = await pending;
+    expect(inventory.voices).toEqual(['af_heart']);
+    expect(inventory.revision).toMatch(/^[0-9a-f]{40}$/);
+    expect(inventory.activeDownload).toBeNull();
+  });
+
+  it('broadcasts progress and completion, and keeps the document alive meanwhile', async () => {
+    const port = new FakeEnginePort();
+    const broadcasts: Array<{ phase: string; loaded: number }> = [];
+    const controller = makeController(port, broadcasts);
+    await controller.downloadModel('fp32');
+    const request = port.posted.find((message) => message.type === 'download') as { sessionId: string; variant?: string } | undefined;
+    expect(request?.variant).toBe('fp32');
+    port.send({ type: 'progress', phase: 'download', sessionId: request?.sessionId, generationId: 0, loaded: 50, total: 100 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(broadcasts.at(-1)).toMatchObject({ phase: 'downloading', loaded: 50 });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(controller.snapshot().state).toBe('idle');
+    port.send({ type: 'downloaded', sessionId: request?.sessionId, generationId: 0, variant: 'fp32' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(broadcasts.at(-1)).toMatchObject({ phase: 'done', variant: 'fp32' });
+  });
+
+  it('cancels and reports offline failures in plain words', async () => {
+    const port = new FakeEnginePort();
+    const broadcasts: Array<{ phase: string; error?: { code: string; message: string } }> = [];
+    const controller = makeController(port, broadcasts, false);
+    await controller.downloadModel('q8');
+    controller.cancelModelDownload();
+    expect(port.posted.some((message) => message.type === 'abortDownload')).toBe(true);
+    const scope = (port.posted.find((message) => message.type === 'download') as { sessionId: string }).sessionId;
+    port.send({ type: 'error', sessionId: scope, generationId: 0, error: { code: 'cancelled', message: 'x' } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(broadcasts.at(-1)?.phase).toBe('cancelled');
+
+    await controller.downloadModel('q8');
+    port.send({ type: 'error', sessionId: scope, generationId: 0, error: { code: 'download-failed', message: 'fetch failed' } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(broadcasts.at(-1)).toMatchObject({ phase: 'error', error: { code: 'offline' } });
+  });
+
+  it('refuses a second, different download', async () => {
+    const port = new FakeEnginePort();
+    const controller = makeController(port, []);
+    await controller.downloadModel('q8');
+    await expect(controller.downloadModel('fp32')).rejects.toThrow(/Cancel it first/);
+    await expect(controller.downloadModel('q8')).resolves.toBeUndefined();
+  });
+});
+
 describe('controller: interruption and stale work', () => {
   it('drops a result from a superseded generation', async () => {
     const h = await createHarness();
