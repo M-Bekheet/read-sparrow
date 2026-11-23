@@ -35,7 +35,7 @@ const work = await mkdtemp(join(tmpdir(), 'rs-ff-'));
 const DIST = join(work, 'ext');
 await cp(SRC, DIST, { recursive: true });
 const manifest = JSON.parse(await readFile(join(DIST, 'manifest.json'), 'utf8'));
-manifest.host_permissions = ['<all_urls>'];
+if (!args.includes('--no-hosts')) manifest.host_permissions = ['<all_urls>'];
 await writeFile(join(DIST, 'manifest.json'), JSON.stringify(manifest));
 const ID = manifest.browser_specific_settings.gecko.id;
 
@@ -142,7 +142,34 @@ log.push('[probe] env ' + await evaluate(control, async () => {
 }));
 
 const article = await open(`http://127.0.0.1:${httpPort}/${FIXTURE}`);
-log.push('[probe] start ' + await evaluate(control, async (url) => {
+const START = option('start', 'inject');
+if (START === 'keys') {
+  // The real path: the toggle-reading shortcut (Alt+Shift+R) grants activeTab, like a toolbar click.
+  await send('input.performActions', { context: article, actions: [{ type: 'key', id: 'kbd', actions: [
+    { type: 'keyDown', value: '\uE00A' }, { type: 'keyDown', value: '\uE008' }, { type: 'keyDown', value: 'R' },
+    { type: 'keyUp', value: 'R' }, { type: 'keyUp', value: '\uE008' }, { type: 'keyUp', value: '\uE00A' }] }] });
+  log.push('[probe] sent Alt+Shift+R');
+}
+if (START === 'reader') {
+  // Opens the PDF reader on the fixture URL directly (what the toolbar click does for a PDF tab).
+  log.push('[probe] reader ' + await evaluate(control, async (url) => {
+    await browser.tabs.update((await browser.tabs.query({})).reduce((a, b) => (b.id > a.id ? b : a)).id, {
+      url: browser.runtime.getURL('pdf.html') + '?src=' + encodeURIComponent(url),
+    });
+    return 'opened';
+  }, `http://127.0.0.1:${httpPort}/${FIXTURE}`));
+}
+if (START === 'hook') {
+  // Fake/test-hook builds: the background runs its real activateTab on the tab (toolbar-click path).
+  log.push('[probe] hook ' + await evaluate(control, async (url) => {
+    const tabs = await browser.tabs.query({});
+    // Without host permissions tab.url is hidden; the article tab is the newest one.
+    const tab = tabs.find((t) => t.url === url) ?? tabs.reduce((a, b) => (b.id > a.id ? b : a));
+    await browser.runtime.sendMessage({ channel: 'read-aloud:test-activate', tabId: tab.id });
+    return `activated ${tab.id}`;
+  }, `http://127.0.0.1:${httpPort}/${FIXTURE}`));
+}
+if (START === 'inject') log.push('[probe] start ' + await evaluate(control, async (url) => {
   const tab = (await browser.tabs.query({})).find((t) => t.url === url);
   if (tab === undefined) return 'tab not found';
   try {

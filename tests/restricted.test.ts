@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyPageUrl, isRestrictedPage, looksLikePdfUrl } from '../src/shared/restricted';
+import { classifyPageUrl, injectionFailedMessage, isRestrictedPage, looksLikePdfUrl } from '../src/shared/restricted';
 
 describe('restricted pages', () => {
   it('blocks browser-internal schemes', () => {
@@ -26,15 +26,22 @@ describe('restricted pages', () => {
     expect(isRestrictedPage('https://www.google.com/search?q=test')).toBe(false);
   });
 
-  it('blocks Chrome’s PDF viewer (the tab URL is the PDF)', () => {
-    expect(isRestrictedPage('https://example.com/report.pdf')).toBe(true);
-    expect(isRestrictedPage('https://example.com/report.PDF?download=1')).toBe(true);
-    expect(isRestrictedPage('https://example.com/files/report.pdf#page=3')).toBe(true);
-    expect(classifyPageUrl('https://example.com/report.pdf').reason).toBe('pdf-viewer');
+  it('sends PDF URLs to the PDF reader instead of refusing them', () => {
+    for (const url of ['https://example.com/report.pdf', 'https://example.com/report.PDF?download=1', 'file:///Users/me/files/report.pdf#page=3']) {
+      expect(classifyPageUrl(url), url).toEqual({ restricted: false, pdf: true });
+      expect(classifyPageUrl(url, 'firefox'), url).toEqual({ restricted: false, pdf: true });
+    }
     expect(looksLikePdfUrl('https://example.com/report.pdf')).toBe(true);
     // A PDF mentioned in a query string is a normal HTML page.
     expect(looksLikePdfUrl('https://example.com/view?file=report.pdf')).toBe(false);
-    expect(isRestrictedPage('https://example.com/view?file=report.pdf')).toBe(false);
+    expect(classifyPageUrl('https://example.com/view?file=report.pdf')).toEqual({ restricted: false });
+  });
+
+  it('explains failed injections, with the local-file case per browser', () => {
+    expect(injectionFailedMessage('file:///tmp/a.html', 'chrome')).toContain('Allow access to file URLs');
+    expect(injectionFailedMessage('file:///tmp/a.pdf', 'firefox')).toContain('choose the file');
+    expect(injectionFailedMessage('https://example.com/', 'firefox')).toContain('PDF reader');
+    expect(injectionFailedMessage('https://example.com/', 'chrome')).toContain("Chrome doesn't allow");
   });
 
   it('allows normal pages', () => {

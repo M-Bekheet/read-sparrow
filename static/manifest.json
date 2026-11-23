@@ -3,12 +3,13 @@
   "name": "Read Sparrow",
   "version": "1.0.0",
   "description": "Read web pages aloud with local neural voices in English and Spanish.",
-  "minimum_chrome_version": "124",
+  "minimum_chrome_version": "126",
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
   "permissions": ["activeTab", "scripting", "offscreen", "storage", "unlimitedStorage"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "action": {
     "default_title": "Read Sparrow",
     "default_icon": {

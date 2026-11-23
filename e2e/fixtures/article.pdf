@@ -1,0 +1,66 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 315 >>
+stream
+BT /F1 12 Tf
+1 0 0 1 72 740 Tm (Reading a PDF aloud) Tj
+1 0 0 1 72 712 Tm (This is the first paragraph of a small test document. It exists so the) Tj
+1 0 0 1 72 696 Tm (extension can be checked against a real PDF served over HTTP.) Tj
+1 0 0 1 72 668 Tm (The second paragraph is short. It ends the first page.) Tj
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 302 >>
+stream
+BT /F1 12 Tf
+1 0 0 1 72 740 Tm (The second page starts here with a paragraph that is long enough to wrap) Tj
+1 0 0 1 72 724 Tm (onto a second line, which checks that wrapped lines join into one sentence.) Tj
+1 0 0 1 72 696 Tm (A final paragraph on page two keeps the paragraph navigation honest.) Tj
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 109 >>
+stream
+BT /F1 12 Tf
+1 0 0 1 72 740 Tm (Page three has one paragraph. Reading should stop after this sentence.) Tj
+ET
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000133 00000 n 
+0000000230 00000 n 
+0000000356 00000 n 
+0000000722 00000 n 
+0000000848 00000 n 
+0000001201 00000 n 
+0000001327 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R >>
+startxref
+1487
+%%EOF

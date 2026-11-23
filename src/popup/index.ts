@@ -51,10 +51,10 @@ async function main(): Promise<void> {
   }
 }
 
-for (const [id, hash] of [['open-settings', ''], ['open-feedback', '#feedback']] as const) {
+for (const [id, page] of [['open-pdf', 'pdf.html'], ['open-settings', 'options.html'], ['open-feedback', 'options.html#feedback']] as const) {
   document.getElementById(id)?.addEventListener('click', (event) => {
     event.preventDefault();
-    void chrome.tabs.create({ url: chrome.runtime.getURL(`options.html${hash}`) });
+    void chrome.tabs.create({ url: chrome.runtime.getURL(page) });
   });
 }
 

@@ -62,7 +62,7 @@ const ORT_FILES = ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.js
 
 const SHARED = {
   bundle: true,
-  target: BROWSER === 'firefox' ? 'firefox140' : 'chrome124',
+  target: BROWSER === 'firefox' ? 'firefox140' : 'chrome126',
   platform: 'browser',
   define: {
     __FAKE_ENGINE__: FAKE_ENGINE ? 'true' : 'false',
@@ -170,7 +170,21 @@ const BUILDS = [
     outfile: 'welcome.js',
     format: 'esm',
   },
+  {
+    entry: 'src/pdf/index.ts',
+    outfile: 'pdf.js',
+    format: 'esm',
+  },
 ];
+
+/**
+ * pdf.js for the PDF reader page: the published minified builds, unmodified (AMO compares
+ * third-party code with the release). The page bundle imports `pdfjs-dist` (aliased to the .min
+ * build); the worker file is copied as is and loaded from the extension origin.
+ */
+const PDFJS_DIR = join(ROOT, 'node_modules', 'pdfjs-dist', 'build');
+const PDFJS_ALIAS = { 'pdfjs-dist': join(PDFJS_DIR, 'pdf.min.mjs') };
+const PDFJS_WORKER = 'pdf.worker.min.mjs';
 
 const EXPECTED_PERMISSIONS = ['activeTab', 'scripting', 'offscreen', 'storage', 'unlimitedStorage'];
 
@@ -186,11 +200,16 @@ async function checkManifest() {
   if (manifest.background?.type !== 'module') {
     throw new Error('manifest.json background.service_worker must have "type": "module"');
   }
-  if (manifest.minimum_chrome_version !== '124') {
-    throw new Error('manifest.json minimum_chrome_version must be "124"');
+  // 126: URL.parse, used by pdf.js 6 in the PDF reader.
+  if (manifest.minimum_chrome_version !== '126') {
+    throw new Error('manifest.json minimum_chrome_version must be "126"');
   }
   if ('host_permissions' in manifest) {
     throw new Error('manifest.json must not declare host_permissions');
+  }
+  // Optional, per-site, granted only by a click in the PDF reader (PERMISSIONS.md).
+  if (JSON.stringify(manifest.optional_host_permissions) !== JSON.stringify(['http://*/*', 'https://*/*'])) {
+    throw new Error('manifest.json optional_host_permissions must be exactly http://*/* and https://*/*');
   }
   // ORT's WASM thread pool needs SharedArrayBuffer, i.e. cross-origin isolation of the offscreen
   // document (and therefore of its engine worker). Losing these keys silently makes WASM
@@ -219,7 +238,7 @@ async function checkManifest() {
       throw new Error(`Missing icon ${icon} — run npm run icons`);
     }
   }
-  for (const page of ['offscreen.html', 'popup.html', 'options.html', 'welcome.html']) {
+  for (const page of ['offscreen.html', 'popup.html', 'options.html', 'welcome.html', 'pdf.html']) {
     if (!existsSync(join(STATIC, page))) throw new Error(`Missing static page ${page}`);
   }
 }
@@ -235,6 +254,11 @@ async function copyStatic() {
   await writeManifest();
   // GPL-3.0: the license text travels with every copy of the extension.
   await copyFile(join(ROOT, 'LICENSE'), join(DIST, 'LICENSE.txt'));
+}
+
+async function copyPdfWorker() {
+  await mkdir(join(DIST, 'pdfjs'), { recursive: true });
+  await copyFile(join(PDFJS_DIR, PDFJS_WORKER), join(DIST, 'pdfjs', PDFJS_WORKER));
 }
 
 async function copyOrt() {
@@ -258,6 +282,7 @@ function scheduleCopy() {
   copyQueue = copyQueue.then(async () => {
     await copyStatic();
     await copyOrt();
+    await copyPdfWorker();
   });
   return copyQueue;
 }
@@ -287,12 +312,13 @@ function buildOptions(entry, outfile, format) {
     splitting: false,
     sourcemap: WATCH ? 'inline' : false,
     metafile: !WATCH,
+    alias: PDFJS_ALIAS,
     plugins: [stripRemoteDefaultsPlugin(), copyAssetsPlugin()],
   };
 }
 
 async function summarize() {
-  const files = ['manifest.json', 'background.js', 'content.js', 'offscreen.html', 'offscreen.js', 'engine-worker.js', 'popup.html', 'options.html'];
+  const files = ['manifest.json', 'background.js', 'content.js', 'offscreen.html', 'offscreen.js', 'engine-worker.js', 'popup.html', 'options.html', 'pdf.html', 'pdf.js', `pdfjs/${PDFJS_WORKER}`];
   for (const file of files) {
     try {
       const info = await stat(join(DIST, file));
@@ -331,6 +357,7 @@ async function main() {
   );
   await copyStatic();
   await copyOrt();
+  await copyPdfWorker();
   // License notices for exactly the npm packages that ended up in the bundles.
   const packages = new Set();
   for (const result of results) {

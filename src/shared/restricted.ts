@@ -8,10 +8,12 @@
 
 import { BROWSER, type BrowserKind } from './platform';
 
-export type RestrictedReason = 'browser-page' | 'web-store' | 'pdf-viewer';
+export type RestrictedReason = 'browser-page' | 'web-store';
 
 export interface PageAccess {
   restricted: boolean;
+  /** The URL names a PDF: open it in the PDF reader page instead of injecting. */
+  pdf?: boolean;
   reason?: RestrictedReason;
   /** One-line explanation shown in the popup. */
   message?: string;
@@ -61,7 +63,6 @@ function messages(browser: BrowserKind): Record<RestrictedReason, string> {
       browser === 'firefox'
         ? "Firefox doesn't allow extensions to read Mozilla's add-on and account pages."
         : "The Chrome Web Store doesn't allow extensions to read its pages.",
-    'pdf-viewer': `${name}'s built-in PDF viewer doesn't allow extensions to read the document.`,
   };
 }
 
@@ -103,9 +104,25 @@ export function classifyPageUrl(url: string | null | undefined, browser: Browser
     return restricted('web-store', browser);
   }
 
-  if (looksLikePdfUrl(url)) return restricted('pdf-viewer', browser);
+  // The built-in PDF viewers can't be read directly, but the PDF reader page can read the file.
+  if (looksLikePdfUrl(url)) return { restricted: false, pdf: true };
 
   return { restricted: false };
+}
+
+/**
+ * Why injecting failed on a page that looked readable. Local files need a browser setting (Chrome)
+ * or are off limits (Firefox); both can still be read by choosing the file in the PDF reader.
+ */
+export function injectionFailedMessage(url: string | null | undefined, browser: BrowserKind = BROWSER): string {
+  if (url?.toLowerCase().startsWith('file:')) {
+    return browser === 'firefox'
+      ? "Firefox doesn't let extensions read local files. For a PDF, open the PDF reader and choose the file."
+      : 'Chrome blocks local files unless "Allow access to file URLs" is on for Read Sparrow (Manage extension). For a PDF, you can also open the PDF reader and choose the file.';
+  }
+  return browser === 'firefox'
+    ? "Firefox doesn't allow extensions to read this page. If it's a PDF, open the PDF reader and choose the file."
+    : messages(browser)['browser-page'];
 }
 
 export function isRestrictedPage(url: string | null | undefined, browser: BrowserKind = BROWSER): boolean {

@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- No lang attribute: the PDF's own language (metadata, then text detection) decides the voice. -->
+<html data-read-sparrow-extract="whole-page">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PDF reader · Read Sparrow</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="reader">
+    <!-- Everything in the banner is page chrome: the content script skips role=banner, buttons
+         and form controls, so only the document text below is read aloud. -->
+    <header class="reader-bar" role="banner">
+      <img class="mark" src="icons/logo-256.png" alt="" width="28" height="28" />
+      <div class="reader-title">
+        <span class="reader-name" id="doc-name">PDF reader</span>
+        <span class="reader-status" id="status" role="status" aria-live="polite">Choose a PDF to read it aloud.</span>
+      </div>
+      <div class="reader-actions">
+        <button type="button" id="allow" class="button primary" hidden>Allow</button>
+        <button type="button" id="play" class="button primary" hidden>Read aloud</button>
+        <label class="button" id="choose-label">
+          Open a PDF file
+          <input type="file" id="choose" accept="application/pdf,.pdf" class="visually-hidden" />
+        </label>
+      </div>
+    </header>
+    <main id="document" class="reader-doc">
+      <section class="reader-empty" id="empty" role="presentation">
+        <p class="drop" id="drop">Drop a PDF here, or use “Open a PDF file”. The file stays on this computer.</p>
+      </section>
+    </main>
+    <script type="module" src="pdf.js"></script>
+  </body>
+</html>

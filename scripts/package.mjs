@@ -38,8 +38,12 @@ async function main() {
   if (JSON.stringify(permissions) !== JSON.stringify(EXPECTED_PERMISSIONS)) {
     throw new Error(`Refusing to package: permissions ${permissions.join(', ')} differ from PERMISSIONS.md`);
   }
-  if ((manifest.host_permissions ?? []).length > 0 || (manifest.optional_host_permissions ?? []).length > 0) {
+  if ((manifest.host_permissions ?? []).length > 0) {
     throw new Error('Refusing to package: host permissions are not allowed (activeTab only)');
+  }
+  // The PDF reader asks for one site at a time, on a click; nothing is granted at install.
+  if (JSON.stringify(manifest.optional_host_permissions ?? []) !== JSON.stringify(['http://*/*', 'https://*/*'])) {
+    throw new Error('Refusing to package: optional_host_permissions differ from PERMISSIONS.md');
   }
   const forbidden = relative.filter((file) => /\.map$|\.DS_Store$/.test(file));
   if (forbidden.length > 0) throw new Error(`Refusing to package: ${forbidden.join(', ')}`);

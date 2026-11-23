@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "license": "GPL-3.0-or-later",
-  "description": "Read Sparrow \u2014 private, local neural text-to-speech for web pages and PDFs (English and Spanish)",
+  "description": "Read Sparrow — private, local neural text-to-speech for web pages and PDFs (English and Spanish)",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -29,6 +29,7 @@
   "dependencies": {
     "@huggingface/transformers": "3.8.1",
     "@mozilla/readability": "0.6.0",
+    "pdfjs-dist": "6.5.438",
     "phonemizer": "1.2.1"
   },
   "devDependencies": {

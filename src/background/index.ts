@@ -16,7 +16,10 @@
  *     options-page model status / clear-model relay.
  */
 
-import { classifyPageUrl, restrictedMessage } from '../shared/restricted';
+import { classifyPageUrl, injectionFailedMessage } from '../shared/restricted';
+import { READER_PAGE, isReaderUrl, readerUrl } from '../shared/pdf-reader';
+import { prunePdfHandoffs } from '../shared/pdf-handoff';
+import { chromeReaderForTab, openReaderInTab } from './pdf';
 import type { ContentCommand, OffscreenEvent, PlaybackState } from '../shared/messages';
 import { isContentCommand } from '../shared/messages';
 import {
@@ -134,9 +137,17 @@ async function activateTab(tab: chrome.tabs.Tab): Promise<void> {
   const tabId = tab.id;
   if (tabId === undefined) return;
 
+  const readerBase = chrome.runtime.getURL(READER_PAGE);
+  if (isReaderUrl(tab.url, readerBase)) {
+    // The PDF reader starts reading by itself once the text is ready; afterwards it behaves like
+    // any page with the content script (toggle).
+    await sendToggle(tabId);
+    return;
+  }
+
   const access = classifyPageUrl(tab.url);
   if (access.restricted) {
-    await markRestricted(tabId, access.message ?? restrictedMessage());
+    await markRestricted(tabId, access.message ?? injectionFailedMessage(tab.url));
     await openRestrictedPopup(tab);
     return;
   }
@@ -145,22 +156,50 @@ async function activateTab(tab: chrome.tabs.Tab): Promise<void> {
   if (await sendToggle(tabId)) return;
 
   try {
+    // PDFs open in the reader page (background/pdf.ts). Chrome recognises them by content type,
+    // which also covers PDF URLs without ".pdf"; Firefox cannot look inside a PDF tab, so it goes
+    // by the URL.
+    let reader: string | null = null;
+    if (__BROWSER__ === 'chrome') {
+      if (tab.url !== undefined) reader = await chromeReaderForTab(tabId, tab.url);
+    } else if (access.pdf === true && tab.url !== undefined) {
+      reader = readerUrl(readerBase, { src: tab.url });
+    }
     // The offscreen document must exist (or be starting) before the content script sends its
     // startSession, otherwise the first command would race with document creation.
     await ensureOffscreenDocument();
+    if (reader !== null) {
+      await openReaderInTab(tabId, reader);
+      return;
+    }
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
   } catch {
-    // activeTab can still be refused (e.g. file:// without file access); explain it.
-    await markRestricted(tabId, restrictedMessage());
+    // activeTab can still be refused (file:// without file access, Firefox's PDF viewer for a PDF
+    // URL without ".pdf"); explain it and point to the PDF reader.
+    await markRestricted(tabId, injectionFailedMessage(tab.url));
     await openRestrictedPopup(tab);
   }
 }
+
+// PDF handoffs nobody picked up (tab closed mid-navigation) are dropped on every wake-up.
+void prunePdfHandoffs().catch(() => {});
 
 // Onboarding: once, right after installation (not on updates or browser restarts).
 chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason !== 'install') return;
   void chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(() => {});
 });
+
+// Fake-engine and test-hook builds only (folded away otherwise): e2e cannot click the toolbar
+// button, so tests ask for the same activation on a tab by id.
+if (__FAKE_ENGINE__ || __TEST_HOOK__) {
+  chrome.runtime.onMessage.addListener((raw: unknown) => {
+    const message = raw as { channel?: unknown; tabId?: unknown } | null;
+    if (message?.channel !== 'read-aloud:test-activate' || typeof message.tabId !== 'number') return false;
+    void chrome.tabs.get(message.tabId).then(activateTab);
+    return false;
+  });
+}
 
 chrome.action.onClicked.addListener((tab) => {
   void activateTab(tab).catch(() => {

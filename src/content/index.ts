@@ -23,6 +23,8 @@ const GLOBAL_KEY = '__readSparrow';
 interface InjectedApi {
   /** Called when the action/shortcut injects the script into an already-initialized tab. */
   handleAction(): void;
+  /** Ends the session (the PDF reader calls it before replacing the document it shows). */
+  stop(): void;
 }
 
 /** One recorded controller event, for the e2e hook (never page text). */
@@ -212,7 +214,7 @@ const installTestHook: () => void = __FAKE_ENGINE__ || __TEST_HOOK__
   : () => {};
 
 function install(): void {
-  window[GLOBAL_KEY] = { handleAction };
+  window[GLOBAL_KEY] = { handleAction, stop: () => session?.stopReading() };
   installTestHook();
   if (__FAKE_ENGINE__ || __TEST_HOOK__) {
     chrome.runtime.onMessage.addListener((raw: unknown) => {

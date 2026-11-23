@@ -10,6 +10,7 @@
  * adopted stylesheet and the player host (PB-3, ER-7).
  */
 
+import { READER_PAGE, isReaderUrl } from '../shared/pdf-reader';
 import { getVoice, normalizeVoiceForLang, type Lang } from '../shared/languages';
 import type {
   ContentCommand,
@@ -825,12 +826,28 @@ export class Session {
 
   // --- session lifecycle ---------------------------------------------------------------------
 
+  /**
+   * The PDF reader page holds nothing but the document's text, so it asks for the whole page
+   * (Readability would drop short paragraphs and headings). Only this extension's own reader page
+   * can ask: a web page setting the same attribute is ignored.
+   */
+  private preferredMode(): 'main' | 'wholePage' {
+    const root = this.document.documentElement;
+    if (root?.dataset['readSparrowExtract'] !== 'whole-page') return 'main';
+    try {
+      const reader = chrome.runtime.getURL(READER_PAGE);
+      return isReaderUrl(this.window.location.href, reader) ? 'wholePage' : 'main';
+    } catch {
+      return 'main';
+    }
+  }
+
   private prepare(selection: Range | null): {
     extraction: Extraction;
     startSentence: number;
     startChar: number;
   } {
-    const extraction = extract(this.document, { mode: 'main' });
+    const extraction = extract(this.document, { mode: this.preferredMode() });
 
     if (extraction.sentences.length === 0 && selection !== null) {
       return { extraction: extract(this.document, { mode: 'selection', selection }), startSentence: 0, startChar: 0 };

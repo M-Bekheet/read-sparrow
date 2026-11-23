@@ -1,10 +1,19 @@
 # Permissions
 
-Every permission, manifest key and CSP entry, with the reason it is needed. The text under each
-heading can be pasted into the Chrome Web Store "Privacy practices" form.
+Every permission, manifest key and CSP entry, with the reason it is needed, for both browsers.
+The text under each heading can be pasted into the Chrome Web Store "Privacy practices" form and
+the AMO reviewer notes.
 
-**Single purpose:** read the current web page aloud with a voice model that runs on the user's
-computer.
+**Single purpose:** read the current web page or PDF aloud with a voice model that runs on the
+user's computer.
+
+| Permission | Chrome | Firefox |
+| --- | --- | --- |
+| `activeTab`, `scripting`, `storage`, `unlimitedStorage` | yes | yes |
+| `offscreen` | yes | no (no such API; the background page hosts the playback document) |
+| optional `http://*/*`, `https://*/*` | yes (fallback only) | yes |
+| `host_permissions` | none | none |
+| `data_collection_permissions` | n/a | `{ "required": ["none"] }` |
 
 ## Permissions
 
@@ -16,9 +25,11 @@ extension has no access to any other tab and no access to a page until the user 
 ### `scripting`
 Used together with `activeTab` to inject the reading script (text extraction, sentence highlight
 and the floating player) into the tab the user activated. Nothing is injected into pages the user
-did not activate.
+did not activate. In Chrome, the same click also runs a small check in that tab: if it shows a PDF,
+the PDF is copied (same-origin, with the user's existing access to it) to the extension's PDF
+reader page on the same computer.
 
-### `offscreen`
+### `offscreen` (Chrome only)
 The voice model runs in a Web Worker inside an offscreen document, which also plays the audio.
 Manifest V3 service workers cannot play audio, cannot use WebGPU reliably and are stopped when idle,
 which would unload a model of up to 326 MB in the middle of reading. The document is closed after a
@@ -35,14 +46,29 @@ browser's Cache Storage so reading works offline, with resumable download chunks
 IndexedDB. Without this permission the default storage quota can refuse or evict the model,
 forcing large re-downloads.
 
+### Optional host permissions: `http://*/*`, `https://*/*`
+**Nothing is granted at install.** When the user opens a PDF in Read Sparrow's PDF reader and the
+browser does not let the reader download that PDF (always the case in Firefox, which does not allow
+extensions into its PDF viewer; in Chrome only for PDFs over 40 MB or when copying from the tab
+fails), the reader shows an "Allow <site>" button. Clicking it asks the browser for permission for
+**that one site** (`https://<site>/*`), so the reader can download the PDF the user is already
+looking at. The PDF is processed on the computer and never sent anywhere. Users can revoke each site
+in the browser's extension settings at any time. Local files are read through a file picker and
+need no permission.
+
 ## Other manifest keys
 
 - **`commands`**: the keyboard shortcut (Alt+Shift+R by default) to start or pause reading. Users
-  can change it at chrome://extensions/shortcuts.
-- **`cross_origin_embedder_policy: require-corp`** and **`cross_origin_opener_policy: same-origin`**:
-  make the extension's own pages cross-origin isolated, which enables `SharedArrayBuffer` so the
-  speech engine (ONNX Runtime WebAssembly) can use several CPU threads. Without them the CPU path
-  is several times slower than real time.
+  can change it at chrome://extensions/shortcuts or in Firefox's Manage Extension Shortcuts.
+- **`cross_origin_embedder_policy: require-corp`** and **`cross_origin_opener_policy: same-origin`**
+  (Chrome only): make the extension's own pages cross-origin isolated, which enables
+  `SharedArrayBuffer` so the speech engine (ONNX Runtime WebAssembly) can use several CPU threads.
+  Without them the CPU path is several times slower than real time. Firefox does not support these
+  keys for extensions (bug 1673477), so WebAssembly runs on one thread there.
+- **`browser_specific_settings.gecko`** (Firefox only): the add-on ID
+  `read-sparrow@m-bekheet.github.io`, `strict_min_version` 140.0 (CSS Custom Highlight API), and
+  `data_collection_permissions: { required: ["none"] }`: the extension collects and transmits no
+  user data.
 - **No host permissions.** The model download from huggingface.co is a normal CORS request from the
   extension's own pages; it does not need access to any website.
 
@@ -59,7 +85,10 @@ no remote script source.
 ## Remote code
 
 **No remote code is used.** All JavaScript and WebAssembly ship inside the extension package,
-including ONNX Runtime (`ort/`). The build fails if a bundle references a code CDN.
+including ONNX Runtime (`ort/`) and pdf.js (`pdf.js`, `pdfjs/pdf.worker.min.mjs`, the unmodified
+published build of pdfjs-dist 6.5.438). pdf.js is configured to load nothing remotely (no font,
+CMap or WebAssembly URLs; fonts and scripting off). The build fails if a bundle references a code
+CDN.
 
 The only downloads are **data**, from `https://huggingface.co` (the pinned revision
 `dd4401a9add81ac692d20e240d22ec9dda82cc29` of `onnx-community/Kokoro-82M-v1.0-ONNX-timestamped`):

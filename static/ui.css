@@ -1018,3 +1018,105 @@ kbd {
 .settings-link {
   margin-left: var(--space-3);
 }
+
+/* --- PDF reader (pdf.html) ----------------------------------------------------------------- */
+
+body.reader {
+  min-height: 100vh;
+}
+
+.reader-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.reader-title {
+  display: flex;
+  flex: 1 1 240px;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.reader-name {
+  overflow: hidden;
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-status {
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+}
+
+.reader-status[data-kind='error'] {
+  color: var(--danger);
+}
+
+.reader-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.reader-actions label.button {
+  cursor: pointer;
+}
+
+.reader-actions label.button:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.reader-doc {
+  max-width: 72ch;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-5) var(--space-7);
+  font-size: var(--text-md);
+  line-height: 1.65;
+}
+
+.reader-page + .reader-page {
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+}
+
+/* The page number is generated content, so it is not part of the text that is read aloud. */
+.reader-page::before {
+  content: 'Page ' attr(data-page);
+  display: block;
+  margin-bottom: var(--space-3);
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.reader-page h2 {
+  margin: var(--space-5) 0 var(--space-3);
+  font-size: var(--text-lg);
+  line-height: 1.3;
+}
+
+.reader-empty .drop {
+  padding: var(--space-7) var(--space-5);
+  border: 2px dashed var(--line);
+  border-radius: var(--radius-md);
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+.reader-actions label.button {
+  display: inline-flex;
+  align-items: center;
+}
