@@ -3,6 +3,7 @@ import {
   INITIAL_DOWNLOAD_STATE,
   describeDownload,
   errorReason,
+  downloadingText,
   formatDuration,
   reduceDownload,
   type DownloadEvent,
@@ -25,7 +26,7 @@ describe('download state machine', () => {
     ]);
     expect(state).toMatchObject({ kind: 'downloading', loaded: 46 * MB });
     expect(describeDownload(state)).toMatchObject({ fraction: 0.5, secondary: 'cancel' });
-    expect(describeDownload(state).text).toBe('Downloading… 50% · 46 MB of 92 MB · 4 MB/s · 12 s left');
+    expect(describeDownload(state).text).toBe('Downloading… \u200750% · 46 of 92 MB · \u2007\u20074.0 MB/s · \u20070:12 left');
     expect(reduceDownload(state, { type: 'done' })).toEqual({ kind: 'installed' });
   });
 
@@ -97,5 +98,18 @@ describe('download state machine', () => {
     expect(formatDuration(42)).toBe('42 s');
     expect(formatDuration(120)).toBe('2 min');
     expect(formatDuration(125)).toBe('2 min 5 s');
+  });
+});
+
+describe('downloading text', () => {
+  it('keeps one width for the whole download (no jumping digits or decimals)', () => {
+    const total = 42_044_386;
+    const widths = new Set<number>();
+    for (let loaded = 0; loaded < total; loaded += 1_234_567) {
+      widths.add(downloadingText(loaded, total, 3_456_789).length);
+    }
+    expect(widths.size).toBe(1);
+    expect(downloadingText(0, total)).toBe('Downloading… \u2007\u20070% · \u20070 of 42 MB');
+    expect(downloadingText(total, total)).toBe('Downloading… 100% · 42 of 42 MB');
   });
 });

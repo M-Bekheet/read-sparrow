@@ -721,6 +721,16 @@ async function checkStorageBudget(total: number): Promise<void> {
   }
 }
 
+/**
+ * Progress of the whole pack while one file downloads. The total is the pack's pinned size, never
+ * the current file's: reporting the file's size made the bar fill on the first file and then sit at
+ * "X of X MB" for the rest of the pack.
+ */
+export function packProgress(knownTotal: number, completed: number, fileLoaded: number): { loaded: number; total: number } {
+  const loaded = completed + fileLoaded;
+  return { loaded, total: Math.max(knownTotal, loaded) };
+}
+
 /** Downloads every file of the pack (resuming partial files). */
 export async function downloadModel(
   variant: ModelVariant = MODEL_VARIANT,
@@ -734,12 +744,7 @@ export async function downloadModel(
     const size = await downloadFile(file, {
       ...deps,
       onProgress: (progress) => {
-        const total = progress.total > 0 ? progress.total : knownTotal;
-        deps.onProgress?.({
-          loaded: completed + progress.loaded,
-          total: Math.max(total, completed + progress.loaded),
-          file: progress.file ?? file.path,
-        });
+        deps.onProgress?.({ ...packProgress(knownTotal, completed, progress.loaded), file: progress.file ?? file.path });
       },
     });
     completed += size;

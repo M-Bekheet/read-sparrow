@@ -656,6 +656,9 @@ body.settings {
 
 .download-status {
   margin: 0;
+  /* Two lines reserved: status lines of different lengths (the rate appearing, a longer state
+     message) don't move the progress bar and buttons below. */
+  min-height: 2lh;
   font-variant-numeric: tabular-nums;
 }
 
@@ -668,9 +671,11 @@ body.settings {
 
 .progress-fill {
   height: 100%;
-  width: 0;
+  width: 100%;
   background: var(--accent);
-  transition: width 200ms linear;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 200ms linear;
 }
 
 .variant-list {

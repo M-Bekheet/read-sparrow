@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RateMeter, secondsRemaining } from '../src/shared/rate';
+import { ProgressGate, RateMeter, secondsRemaining } from '../src/shared/rate';
 import { downloadProgressText, downloadRateText } from '../src/content/ui/model';
 
 describe('RateMeter', () => {
@@ -49,5 +49,17 @@ describe('download progress labels', () => {
     const a = downloadRateText(10 * MB, 92 * MB, 2 * MB);
     const b = downloadRateText(80 * MB, 92 * MB, 12.5 * MB);
     expect(a.length).toBe(b.length);
+  });
+});
+
+describe('ProgressGate', () => {
+  it('passes the first update, then one per interval, and always the finished one', () => {
+    const gate = new ProgressGate(100);
+    expect(gate.pass(0, 1, 100)).toBe(true);
+    expect(gate.pass(30, 2, 100)).toBe(false);
+    expect(gate.pass(99, 3, 100)).toBe(false);
+    expect(gate.pass(100, 4, 100)).toBe(true);
+    expect(gate.pass(120, 100, 100)).toBe(true);
+    expect(gate.pass(130, 5, 100)).toBe(false);
   });
 });

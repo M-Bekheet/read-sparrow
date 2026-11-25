@@ -50,3 +50,32 @@ export function secondsRemaining(loaded: number, total: number, bytesPerSecond?:
   if (bytesPerSecond === undefined || bytesPerSecond <= 0 || total <= 0 || loaded >= total) return undefined;
   return Math.ceil((total - loaded) / bytesPerSecond);
 }
+
+/** "4.1 MB/s · 0:12 left", padded with FIGURE SPACEs so its width only changes when it appears. */
+export function downloadRateText(loaded: number, total: number, bytesPerSecond?: number): string {
+  if (bytesPerSecond === undefined || !Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '';
+  const mbps = Math.min(999.9, bytesPerSecond / 1_000_000);
+  const rate = mbps.toFixed(1).padStart(5, '\u2007');
+  const left = secondsRemaining(loaded, total, bytesPerSecond);
+  if (left === undefined) return `${rate} MB/s`;
+  const capped = Math.min(left, 99 * 60 + 59);
+  const clock = `${Math.floor(capped / 60)}:${String(capped % 60).padStart(2, '0')}`.padStart(5, '\u2007');
+  return `${rate} MB/s · ${clock} left`;
+}
+
+/**
+ * Gate for high-frequency progress (one event per network read, often several per frame): lets the
+ * first update through, then at most one per interval, and always a finished one (loaded >= total)
+ * so the last value shown is exact.
+ */
+export class ProgressGate {
+  private lastAt = Number.NEGATIVE_INFINITY;
+
+  constructor(private readonly intervalMs = 100) {}
+
+  pass(now: number, loaded: number, total: number): boolean {
+    if (loaded < total && now - this.lastAt < this.intervalMs) return false;
+    this.lastAt = now;
+    return true;
+  }
+}

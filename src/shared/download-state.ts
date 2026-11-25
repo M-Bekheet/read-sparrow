@@ -12,6 +12,7 @@
  */
 
 import type { ModelVariant } from '../engine/download';
+import { downloadRateText } from './rate';
 
 export type DownloadErrorReason = 'offline' | 'quota' | 'network' | 'integrity' | 'unknown';
 
@@ -148,14 +149,7 @@ export function describeDownload(state: DownloadState): DownloadView {
       };
     case 'downloading': {
       const fraction = state.total > 0 ? Math.min(1, Math.max(0, state.loaded / state.total)) : null;
-      const percent = fraction === null ? '' : `${Math.floor(fraction * 100)}% · `;
-      const amount = state.total > 0 ? `${megabytes(state.loaded)} of ${megabytes(state.total)}` : megabytes(state.loaded);
-      let rate = '';
-      if (state.bytesPerSecond !== undefined && state.bytesPerSecond > 0) {
-        const seconds = state.total > state.loaded ? Math.ceil((state.total - state.loaded) / state.bytesPerSecond) : 0;
-        rate = ` · ${megabytes(state.bytesPerSecond)}/s · ${formatDuration(seconds)} left`;
-      }
-      return { text: `Downloading… ${percent}${amount}${rate}`, fraction, primary: null, secondary: 'cancel', tone: 'neutral' };
+      return { text: downloadingText(state.loaded, state.total, state.bytesPerSecond), fraction, primary: null, secondary: 'cancel', tone: 'neutral' };
     }
     case 'cancelled':
       return {
@@ -170,6 +164,23 @@ export function describeDownload(state: DownloadState): DownloadView {
     default:
       return { text: '', fraction: null, primary: null, secondary: null, tone: 'neutral' };
   }
+}
+
+const FIGURE_SPACE = '\u2007';
+
+/**
+ * "Downloading… 45% · 19 of 42 MB · 3.2 MB/s · 0:07 left". Whole megabytes and percent, padded with
+ * FIGURE SPACE (a digit's width under tabular-nums) so the line keeps its width for the whole
+ * download; only the rate's first appearance lengthens it.
+ */
+export function downloadingText(loaded: number, total: number, bytesPerSecond?: number): string {
+  if (!(total > 0)) return `Downloading… ${megabytes(loaded)}`;
+  const fraction = Math.min(1, Math.max(0, loaded / total));
+  const percent = String(Math.floor(fraction * 100)).padStart(3, FIGURE_SPACE);
+  const totalMb = String(Math.round(total / 1_000_000));
+  const loadedMb = String(Math.min(Math.round(Math.max(0, loaded) / 1_000_000), Number(totalMb))).padStart(totalMb.length, FIGURE_SPACE);
+  const rate = downloadRateText(loaded, total, bytesPerSecond);
+  return `Downloading… ${percent}% · ${loadedMb} of ${totalMb} MB${rate === '' ? '' : ` · ${rate}`}`;
 }
 
 function errorText(reason: DownloadErrorReason, message: string): string {

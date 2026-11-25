@@ -9,7 +9,9 @@
 import { getVoice, type Lang } from '../../shared/languages';
 import type { PlaybackError, PlaybackState } from '../../shared/messages';
 import { clampSpeed, type LangOverride } from '../../shared/settings';
-import { secondsRemaining } from '../../shared/rate';
+import { downloadRateText } from '../../shared/rate';
+
+export { downloadRateText };
 
 export type PlayerTheme = 'light' | 'dark';
 
@@ -77,18 +79,6 @@ export function consentPrompt(sizeBytes?: number): string {
     return 'Download voice model (one time)?';
   }
   return `Download voice model (${formatMegabytes(sizeBytes)}, one time)?`;
-}
-
-/** "4.1 MB/s · 0:12 left", padded with FIGURE SPACEs so its width only changes when it appears. */
-export function downloadRateText(loaded: number, total: number, bytesPerSecond?: number): string {
-  if (bytesPerSecond === undefined || !Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '';
-  const mbps = Math.min(999.9, bytesPerSecond / 1_000_000);
-  const rate = mbps.toFixed(1).padStart(5, '\u2007');
-  const left = secondsRemaining(loaded, total, bytesPerSecond);
-  if (left === undefined) return `${rate} MB/s`;
-  const capped = Math.min(left, 99 * 60 + 59);
-  const clock = `${Math.floor(capped / 60)}:${String(capped % 60).padStart(2, '0')}`.padStart(5, '\u2007');
-  return `${rate} MB/s · ${clock} left`;
 }
 
 export function downloadProgressText(loaded: number, total: number, bytesPerSecond?: number): string {

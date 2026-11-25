@@ -6,7 +6,7 @@
  * There is one model pack (Kitten TTS 2 nano, English + Spanish), so there is nothing to choose.
  */
 
-import { MODEL_VARIANT, type ModelVariant } from '../engine/download';
+import { MODEL_VARIANT, modelBytes, type ModelVariant } from '../engine/download';
 import { isModelInventoryResult, type ModelDownloadEvent, type ModelInventory } from '../shared/control';
 import {
   INITIAL_DOWNLOAD_STATE,
@@ -36,7 +36,11 @@ export interface ModelsPanel {
 
 export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions = {}): ModelsPanel {
   let inventory: ModelInventory | null = null;
+  /** False until the first inventory answer (or failure): the panel shows "Checking…" until then. */
+  let known = false;
   let download: DownloadState = INITIAL_DOWNLOAD_STATE;
+  let lastInstalled: boolean | null = null;
+  let tableKey = '';
   const announce = options.announce ?? (() => {});
 
   const table = el('div', { class: 'variant-list', role: 'list' });
@@ -45,6 +49,8 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
   progress.setAttribute('aria-label', 'Voice model download progress');
   progress.setAttribute('aria-valuemin', '0');
   progress.setAttribute('aria-valuemax', '100');
+  // Live only outside a running download: progress is in the progress bar's value, and a polite
+  // region rewritten ten times a second would keep a screen reader talking.
   const statusText = el('p', { class: 'download-status', 'aria-live': 'polite' });
   const primary = el('button', { type: 'button', class: 'button primary', 'data-role': 'download-primary' });
   const secondary = el('button', { type: 'button', class: 'button quiet', 'data-role': 'download-secondary' });
@@ -64,8 +70,9 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
     return inventory?.variants.find((entry) => entry.variant === variant)?.cached === true;
   }
 
+  /** The pack's size: the worker's answer, else the pinned sizes the worker would report anyway. */
   function bytesOf(variant: ModelVariant): number {
-    return inventory?.variants.find((entry) => entry.variant === variant)?.bytes ?? 0;
+    return inventory?.variants.find((entry) => entry.variant === variant)?.bytes ?? modelBytes(variant);
   }
 
   async function startDownload(variant: ModelVariant = MODEL_VARIANT): Promise<void> {
@@ -148,6 +155,17 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
   }
 
   function render(): void {
+    if (!known) {
+      setText(statusText, 'Checking the voice model…');
+      primary.hidden = false;
+      primary.disabled = true;
+      primary.dataset['action'] = '';
+      setText(primary, actionLabel('download', MODEL_VARIANT));
+      secondary.hidden = true;
+      progress.hidden = true;
+      return;
+    }
+    primary.disabled = false;
     const focus: DownloadState =
       download.kind === 'absent' || download.kind === 'installed'
         ? installed()
@@ -156,35 +174,50 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
         : download;
     const view = describeDownload(focus);
     const focusVariant = 'variant' in focus ? focus.variant : MODEL_VARIANT;
-    statusText.textContent =
+    const live = focus.kind === 'downloading' ? 'off' : 'polite';
+    if (statusText.getAttribute('aria-live') !== live) statusText.setAttribute('aria-live', live);
+    setText(
+      statusText,
       focus.kind === 'installed'
         ? 'The voice model is installed. Reading works offline.'
         : focus.kind === 'absent'
           ? `The voice model (${megabytes(bytesOf(MODEL_VARIANT))}, English and Spanish) is not downloaded yet. It downloads once and stays on this computer.`
-          : view.text;
+          : view.text,
+    );
     downloadBox.dataset['tone'] = view.tone;
     progress.hidden = view.fraction === null;
-    const percent = Math.round((view.fraction ?? 0) * 100);
-    (progress.firstElementChild as HTMLElement).style.width = `${percent}%`;
-    progress.setAttribute('aria-valuenow', String(percent));
+    const fraction = view.fraction ?? 0;
+    // transform, not width: the bar animates on the compositor without laying the page out again.
+    (progress.firstElementChild as HTMLElement).style.transform = `scaleX(${fraction})`;
+    const percent = String(Math.floor(fraction * 100));
+    if (progress.getAttribute('aria-valuenow') !== percent) progress.setAttribute('aria-valuenow', percent);
     primary.hidden = view.primary === null;
     primary.dataset['action'] = view.primary ?? '';
-    primary.textContent = actionLabel(view.primary, focusVariant);
+    setText(primary, actionLabel(view.primary, focusVariant));
     secondary.hidden = view.secondary === null;
     secondary.dataset['action'] = view.secondary ?? '';
-    secondary.textContent = actionLabel(view.secondary, focusVariant);
+    setText(secondary, actionLabel(view.secondary, focusVariant));
 
     renderTable();
-    options.onChange?.(installed());
+    const nowInstalled = installed();
+    if (nowInstalled !== lastInstalled) {
+      lastInstalled = nowInstalled;
+      options.onChange?.(nowInstalled);
+    }
   }
 
   function renderTable(): void {
     if (options.compact === true || inventory === null) return;
+    // Progress events re-render the panel; rebuilding the rows each time would recreate the
+    // buttons under the pointer (hover and focus flicker). Rebuild only when a row changes.
+    const busy = download.kind === 'downloading' || download.kind === 'checking';
+    const key = JSON.stringify([inventory.variants, inventory.revision, busy, confirmDelete]);
+    if (key === tableKey) return;
+    tableKey = key;
     table.replaceChildren(
       ...inventory.variants.map((entry) => {
         const variant = entry.variant;
         const cached = entry.cached;
-        const busy = download.kind === 'downloading' || download.kind === 'checking';
         const label = el('span', { class: 'variant-name', text: 'Voice model (English and Spanish)' });
         const state = el('span', {
           class: 'variant-state',
@@ -199,7 +232,7 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
           const redownload = el('button', { type: 'button', class: 'button quiet', text: 'Redownload', 'data-variant-action': `redownload-${variant}` });
           redownload.disabled = busy;
           redownload.addEventListener('click', () => void redownloadVariant(variant));
-          const remove = el('button', { type: 'button', class: 'button quiet danger', text: 'Delete', 'data-variant-action': `delete-${variant}` });
+          const remove = el('button', { type: 'button', class: 'button quiet danger', text: confirmDelete === variant ? 'Click again to delete' : 'Delete', 'data-variant-action': `delete-${variant}` });
           remove.disabled = busy;
           remove.addEventListener('click', () => void deleteVariant(variant, remove));
           actions.append(redownload, remove);
@@ -253,6 +286,7 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
 
   async function refresh(): Promise<void> {
     const [local, response] = await Promise.all([getLocalSettings(), requestControl('modelInventory')]);
+    known = true;
     if (isModelInventoryResult(response)) {
       inventory = response.inventory;
       apply({ type: 'inventory', installed: installed(), active: inventory.activeDownload });
@@ -264,10 +298,17 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
     }
   }
 
+  render();
+
   return {
     refresh,
     startDownload: () => void startDownload(),
     isInstalled: () => installed(),
     destroy: off,
   };
+}
+
+/** Writes text only when it changed (no needless text-node churn on every progress event). */
+function setText(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
 }

@@ -9,6 +9,7 @@ import {
   modelFiles,
   modelFileUrl,
   modelBytes,
+  packProgress,
   readCachedBytes,
   voicesFile,
   type FetchLike,
@@ -318,6 +319,21 @@ describe('downloadFile', () => {
 
   it('uses an 8 MB chunk by default', async () => {
     expect(DEFAULT_CHUNK_BYTES).toBe(8 * 1024 * 1024);
+  });
+});
+
+describe('packProgress', () => {
+  it('reports against the whole pack on every file, so the bar only moves forward', () => {
+    const total = modelBytes();
+    const [first, second] = modelFiles();
+    expect(packProgress(total, 0, 1_000)).toEqual({ loaded: 1_000, total });
+    // Halfway into the second file: the first file's bytes plus the second's, out of the pack.
+    const mid = packProgress(total, first?.bytes ?? 0, 2_000);
+    expect(mid).toEqual({ loaded: (first?.bytes ?? 0) + 2_000, total });
+    expect(mid.loaded / mid.total).toBeLessThan(0.5);
+    expect(second).toBeDefined();
+    // A host that sends more than the pinned size never shows more than 100%.
+    expect(packProgress(10, 8, 5)).toEqual({ loaded: 13, total: 13 });
   });
 });
 

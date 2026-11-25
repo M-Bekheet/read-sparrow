@@ -47,6 +47,7 @@ import type {
 import { isEngineWorkerRequest } from '../shared/messages';
 import type { Scope } from '../shared/ids';
 import { defaultVoiceFor } from '../shared/languages';
+import { ProgressGate } from '../shared/rate';
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -112,6 +113,24 @@ function postProgress(scope: Scope, progress: EngineProgress): void {
     ...(progress.file === undefined ? {} : { file: progress.file }),
   };
   post(event);
+}
+
+/**
+ * Progress for one request, at most ten events a second per phase (the download reports every
+ * network read, often several per frame). Each event is a message to the playback document and a
+ * broadcast to every open extension page, so the rest only cost work and repaints.
+ */
+function progressPoster(scope: Scope): (progress: EngineProgress) => void {
+  const gates = new Map<string, ProgressGate>();
+  return (progress) => {
+    const phase = progress.phase ?? 'download';
+    let gate = gates.get(phase);
+    if (gate === undefined) {
+      gate = new ProgressGate();
+      gates.set(phase, gate);
+    }
+    if (gate.pass(performance.now(), progress.loaded, progress.total)) postProgress(scope, progress);
+  };
 }
 
 function createEngine(): TtsEngine {
@@ -186,7 +205,7 @@ async function loadEngine(request: EngineLoadRequest): Promise<TtsEngine | null>
         ? {}
         : { downloadVariant: request.opts.downloadVariant }),
       signal: abort.signal,
-      onProgress: (progress) => postProgress(scope, progress),
+      onProgress: progressPoster(scope),
     });
     if (loadAbort === abort) loadAbort = null;
     if (token !== loadToken) return null;
@@ -376,10 +395,11 @@ async function handleDownload(request: Extract<WorkerRequest, { type: 'download'
       }
       fakeModelPresent = true;
     } else {
+      const report = progressPoster(scope);
       await downloadModel(request.variant, {
         signal: abort.signal,
         onProgress: (progress) =>
-          postProgress(scope, {
+          report({
             loaded: progress.loaded,
             total: progress.total,
             ...(progress.file === undefined ? {} : { file: progress.file }),
