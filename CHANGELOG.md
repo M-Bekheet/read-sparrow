@@ -19,6 +19,17 @@ All notable changes are listed here. The format follows
 - The ONNX Runtime files in the package are the CPU-only build (10.6 MB instead of 21.6 MB).
 - Updating from 1.0.0 deletes the old Kokoro model files and the removed settings; a stored Kokoro
   voice is replaced by the language's default voice.
+- The PDF reader shows the pages as they look in the file (pdf.js canvas with its fonts, images and
+  layout) and highlights the sentence and word on the page itself, instead of showing the text as
+  plain paragraphs. It has zoom (fit width by default, 25–400%); pages are drawn as they scroll into
+  view, so a 300-page PDF is ready in about 1–2 seconds.
+- Hyphenated line breaks in PDFs are joined into one word without splitting the sentence, and
+  auto-scroll follows a sentence that continues into the next column.
+
+### Fixed
+
+- PDFs whose lines start with an empty text run (for example PDFs printed from Chrome) were split
+  into a paragraph per line.
 
 ### Removed
 

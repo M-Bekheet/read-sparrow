@@ -24,7 +24,7 @@ load-bearing technical decisions. Do not change them without being told to.
 | Background (Chrome service worker / Firefox event page) | `src/background/index.ts` | action click, `chrome.commands`, inject content script (`activeTab`+`scripting`), PDF tabs → reader (`pdf.ts`), host the playback document (offscreen doc in Chrome, hidden iframe + keep-alive in Firefox: `offscreen.ts`, `keep-alive.ts`), relay messages, badge | hold state in memory that matters after being killed (use `chrome.storage.session`) |
 | Content script | `src/content/index.ts` (IIFE bundle) | extraction, segment map (sentence → DOM Range), highlight (CSS Custom Highlight API), auto-scroll, dblclick seek, player UI (closed Shadow DOM) | touch audio or the model; mutate page DOM except one host element for the player |
 | Playback document | `src/offscreen/index.ts` + `offscreen.html` | THE playback state machine, job queue, look-ahead (2 sentences), Web Audio playback, position clock | read any page DOM |
-| PDF reader page | `src/pdf/index.ts` + `pdf.html` | get PDF bytes (handoff token / fetch with per-site optional permission / file picker), pdf.js text extraction, paragraph layout (`layout.ts`), then load `content.js` into itself | render PDF content as HTML (textContent only), load anything remote |
+| PDF reader page | `src/pdf/index.ts` + `pdf.html` | get PDF bytes (handoff token / fetch with per-site optional permission / file picker), show the pages as pdf.js draws them (lazy canvases + pdf.js `TextLayer`, `viewer.ts`), paragraph layout (`layout.ts`) and regrouping of the text-layer spans into `<p>`/`<h2>` wrappers (`text-layer.ts`), zoom, then load `content.js` into itself | render PDF content as HTML (text-layer spans hold textContent only), load anything remote, add/move/remove nodes inside a page after it is built (the content script holds live Ranges) |
 | TTS worker | `src/engine/worker.ts` (module Worker spawned by offscreen) | load model, phonemize EN/ES, tokenize, synthesize, word timings | know about playback state |
 
 Shared code lives in `src/shared/` (message types, language/voice data, settings, ids). Pure logic
@@ -114,7 +114,18 @@ the chrome-API glue.
   fetches `src` and asks `permissions.request` for that one origin
   (`optional_host_permissions: http://*/*, https://*/*`, nothing granted at install).
 - pdf.js: `pdfjs-dist` 6.5.438, the published `.min` builds unmodified (bundle alias + copied
-  worker). Text only: `disableFontFace`, no XFA, no cMap/font/wasm URLs (nothing remote).
+  worker). The reader keeps the PDF's look: pages are drawn on canvases (embedded fonts via
+  FontFace from the PDF's bytes; `standardFontDataUrl`, `wasmUrl` (JPEG 2000, JBIG2, qcms) and
+  `iccUrl` point at copies inside the extension under `pdfjs/`; no cMaps, no XFA, no scripting).
+  Nothing is fetched remotely.
+- PDF text layer: pdf.js's `TextLayer` makes one span per text run (`textDivs[i]` = run `i`, the
+  same order `layoutPage` counts). `arrangeTextLayer` moves every span into exactly one wrapper:
+  `<p>`/`<h2 class="markedContent">` per paragraph (`display: contents`, so nothing moves) or an
+  `aria-hidden` wrapper for unread runs (page numbers). Separators between runs are text nodes:
+  `' '`, `'\n'`, or `'\u00ad\n'` after a hyphenated line end, which `normalizeSlices` always joins.
+  The `.textLayer` CSS is copied verbatim from `pdf_viewer.css` into `pdfjs/text_layer.css` by the
+  build. Zoom is one variable (`--total-scale-factor` on `#document`); canvases are drawn near the
+  viewport and blanked far from it (`CanvasScheduler`).
   Chrome minimum is 126 because pdf.js uses `URL.parse`. Firefox minimum 140 (Highlight API).
 - Firefox add-on ID `read-sparrow@m-bekheet.github.io` is permanent once listed on AMO.
 

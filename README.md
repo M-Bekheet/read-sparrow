@@ -23,8 +23,9 @@ English and Spanish. The text of the pages and documents you listen to never lea
   anywhere; it follows your light or dark theme.
 - **You choose the download.** Nothing is downloaded until you agree. The 42 MB model runs on the
   CPU of any modern computer, faster than real time; no GPU needed. Cancel or delete it in Settings.
-- **PDFs too.** Click the icon on a PDF and it opens in Read Sparrow's PDF reader, with the same
-  player and highlighting. Local PDF files open from the reader's file picker or by drag and drop.
+- **PDFs too.** Click the icon on a PDF and it opens in Read Sparrow's PDF reader, which shows the
+  pages exactly as they look and highlights the words on the page as they are read. Local PDF files
+  open from the reader's file picker or by drag and drop.
 - **System check.** Settings shows how many CPU threads the voice can use and runs a 5-second speed
   test.
 - **Private by design.** No account, no analytics, no ads, no backend. See [PRIVACY.md](PRIVACY.md).
@@ -72,7 +73,8 @@ yet.
 **Which PDFs can't be read?** Scanned PDFs without a text layer (there is no OCR),
 password-protected PDFs, and PDFs whose text is stored as outlines or images. Reading order follows
 the PDF's own order, so complex multi-column layouts and tables may be read in an odd order. Very
-large PDFs take a moment to prepare (the text of every page is extracted before reading starts).
+large PDFs take a moment to prepare (the text of every page is extracted before reading starts;
+about 1–2 seconds for 300 pages).
 
 **Does it send anything anywhere?** It downloads the model and voices from huggingface.co, and, in
 the PDF reader, the PDF you are looking at from its own site. Nothing else. Your settings sync

@@ -85,9 +85,10 @@ no remote script source.
 
 **No remote code is used.** All JavaScript and WebAssembly ship inside the extension package,
 including ONNX Runtime (`ort/`) and pdf.js (`pdf.js`, `pdfjs/pdf.worker.min.mjs`, the unmodified
-published build of pdfjs-dist 6.5.438). pdf.js is configured to load nothing remotely (no font,
-CMap or WebAssembly URLs; fonts and scripting off). The build fails if a bundle references a code
-CDN.
+published build of pdfjs-dist 6.5.438). pdf.js loads nothing remotely: its standard fonts, image
+decoders (`pdfjs/wasm/`: JPEG 2000, JBIG2, color management) and color profile are files in the
+package, addressed by extension URL; fonts embedded in a PDF are read from the PDF itself; XFA and
+PDF scripting are off. The build fails if a bundle references a code CDN.
 
 The only downloads are **data**, from `https://huggingface.co` (the pinned revision
 `0843ae614780b04e4260c91b601e374c4b81250d` of `KittenML/kitten-tts-2-nano`), all at once after the

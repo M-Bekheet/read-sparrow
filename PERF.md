@@ -50,6 +50,18 @@ speeds (30 ms gave English 6.5% and Spanish 37% at 3×); the 0.5×, 1.5× and 2.
 with 30 ms frames. The extension therefore always synthesizes at 1× and time-stretches.
 Spanish at 3× is hard to follow with any method tried.
 
+## PDF reader
+
+Chromium (Playwright, fake engine), 1280×900 window, PDFs printed from Chromium with embedded fonts:
+
+| PDF | Pages | Text runs | Ready to read | Reading starts | JS heap | Canvases held |
+| --- | --- | --- | --- | --- | --- | --- |
+| Two-column article | 2 | 522 | 0.2 s | 0.5 s | 10 MB | 2 |
+| Single-column report | 301 | 18,120 | 1.0–1.6 s | 1.6–1.7 s | 57 MB | 2 |
+
+"Ready" is the file being chosen until every page's text layer is built; canvases are drawn only
+near the viewport, so memory does not grow with the page count.
+
 ## Still to measure before the store release
 
 - Windows and Linux machines, and a low-end laptop (4 cores or fewer), in both browsers.

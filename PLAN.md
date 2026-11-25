@@ -203,10 +203,14 @@ status, keyboard control · lazy voice downloads · resumable SHA-256-verified m
 | --- | --- | --- |
 | 0 | Qualify Kitten TTS 2 nano: phoneme coverage, Whisper WER against Kokoro and the vendor pipeline, speed handling | Done (see PERF.md) |
 | 1 | Replace Kokoro with Kitten (WASM only, both browsers): engine, npz voices, one 42 MB pack, WSOLA speed, settings/UI cleanup, upgrade cleanup, docs | Done |
-| 2 | pdf.js viewer that keeps the PDF's own look, highlighting on the page; remote and local PDFs | Next |
-| 3 | Reading order (columns, footnotes, figure labels, running heads); refuse unsupported languages on the reader page | Planned |
+| 2 | pdf.js viewer that keeps the PDF's own look, highlighting on the page; remote and local PDFs | Done |
+| 3 | Reading order (columns, footnotes, figure labels, running heads); refuse unsupported languages on the reader page | Next |
 | 4 | OS `speechSynthesis` (local voices only) as an option and fallback, never the default, started from a player click in the content script | Planned |
 
 Phase 1 commits: the Kitten engine (npz, vocab, tokenizer, G2P mapping, timing, time-stretch, engine,
 worker, build); controller/UI/settings without WebGPU and variants plus the update migration;
 tests and e2e; docs.
+
+Phase 2: the viewer (canvas + pdf.js text layer regrouped into paragraph wrappers, lazy canvases,
+zoom), cross-node hyphenation in the normalizer, pdf.js fonts/decoders/ICC copied into the package,
+license notices, e2e checks in both browsers; docs.

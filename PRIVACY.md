@@ -20,7 +20,8 @@ computer. The text is held in memory only while reading and is never stored, log
 anywhere. The extension cannot see pages you have not activated.
 
 **PDFs.** When you click the toolbar icon on a PDF, the PDF opens in the extension's PDF reader,
-which extracts its text on your computer and reads it the same way. In Chrome the PDF is copied out
+which shows its pages as they look in the file, extracts the text on your computer and reads it the
+same way, highlighting on the page. In Chrome the PDF is copied out
 of the tab you activated; in Firefox the reader downloads it from the website you are viewing,
 after you allow that one site. PDF files you choose or drop into the reader are read from your
 disk. The PDF and its text are kept in memory only while the reader tab is open (a copy handed

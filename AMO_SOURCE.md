@@ -30,6 +30,10 @@ third-party files unmodified from `node_modules`:
 | --- | --- | --- |
 | `ort/ort-wasm-simd-threaded.mjs`, `.wasm` | `onnxruntime-web/dist/` (ONNX Runtime Web, CPU build) | 1.22.0-dev.20250409-89f8206ba4 |
 | `pdfjs/pdf.worker.min.mjs` | `pdfjs-dist/build/` | 6.5.438 |
+| `pdfjs/standard_fonts/*` | `pdfjs-dist/standard_fonts/` (Foxit and Liberation Sans fonts, licenses) | 6.5.438 |
+| `pdfjs/wasm/{openjpeg,jbig2,qcms_bg}.wasm`, licenses | `pdfjs-dist/wasm/` | 6.5.438 |
+| `pdfjs/iccs/*` | `pdfjs-dist/iccs/` | 6.5.438 |
+| `pdfjs/text_layer.css` | the first `.textLayer` rule and the `[data-main-rotation]` rules of `pdfjs-dist/web/pdf_viewer.css`, verbatim, with its license header (extracted by `scripts/build.mjs`) | 6.5.438 |
 
 `pdf.js` (the reader page bundle) contains `pdfjs-dist/build/pdf.min.mjs` unmodified.
 `engine-worker.js` contains `onnxruntime-web` (`dist/ort.wasm.min.mjs`, selected by the
