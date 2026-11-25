@@ -20,7 +20,7 @@ describe('settings defaults', () => {
       langOverride: 'auto',
       autoScroll: true,
       highlight: 'word',
-      highlightColor: '#4338ca',
+      highlightColor: '#eab308',
     });
     expect(DEFAULT_LOCAL_SETTINGS).toEqual({
       modelDownloaded: false,
@@ -53,7 +53,7 @@ describe('settings defaults', () => {
       langOverride: 'auto',
       autoScroll: true,
       highlight: 'word',
-      highlightColor: '#4338ca',
+      highlightColor: '#eab308',
     });
     expect(normalizeSyncSettings({ highlightColor: '#EAB308' }).highlightColor).toBe('#eab308');
 

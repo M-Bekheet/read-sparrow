@@ -10,17 +10,22 @@ export interface HighlightColorPreset {
   label: string;
 }
 
-/** The first preset is the default (the highlighter's original violet). */
+/**
+ * The first preset is the default: a marker yellow. Pale yellow is the lightest wash any hue can
+ * give, so text keeps the most contrast under it during long sessions, it reads as "highlighter"
+ * without explanation, it stays distinct from link blue and from the green player, and it survives
+ * red-green colour blindness (the blue-yellow axis is kept). Violet was the 1.0 default.
+ */
 export const HIGHLIGHT_COLOR_PRESETS: readonly HighlightColorPreset[] = [
-  { hex: '#4338ca', label: 'Violet' },
   { hex: '#eab308', label: 'Yellow' },
   { hex: '#16a34a', label: 'Green' },
+  { hex: '#4338ca', label: 'Violet' },
   { hex: '#0284c7', label: 'Blue' },
   { hex: '#db2777', label: 'Pink' },
   { hex: '#ea580c', label: 'Orange' },
 ];
 
-export const DEFAULT_HIGHLIGHT_COLOR = '#4338ca';
+export const DEFAULT_HIGHLIGHT_COLOR = '#eab308';
 
 export function isHighlightColor(value: unknown): value is string {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);

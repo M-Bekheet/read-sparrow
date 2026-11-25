@@ -410,17 +410,17 @@ test('options page shows download status, persists preferences, resets and clear
       .toBe(false);
 
     // Highlight color: a preset saves to sync storage.
-    await page.locator('input[name="highlight-color"][value="#eab308"]').check();
+    await page.locator('input[name="highlight-color"][value="#4338ca"]').check();
     await expect
       .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.sync.get('highlightColor')).highlightColor))
-      .toBe('#eab308');
+      .toBe('#4338ca');
 
     await page.locator('[data-page-link="about"]').click();
     await page.locator('#reset').click();
     await expect(page.locator('#status')).toContainText('Preferences reset');
     await page.locator('[data-page-link="reading"]').click();
     await expect(page.locator('#autoscroll')).toBeChecked();
-    await expect(page.locator('input[name="highlight-color"][value="#4338ca"]')).toBeChecked();
+    await expect(page.locator('input[name="highlight-color"][value="#eab308"]')).toBeChecked();
 
     await page.locator('[data-page-link="about"]').click();
     await page.locator('#clear-model').click();

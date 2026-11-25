@@ -131,11 +131,12 @@ describe('Highlighter', () => {
     highlighter.start();
     highlighter.setPosition({ sentenceId: sentence.id, charStart: 0, charEnd: 4, estimated: false });
     const before = highlighter.styles;
-    expect(before).toContain('rgba(99, 102, 241');
+    // The default is the marker yellow.
+    expect(before).toContain('rgba(234, 179, 8');
 
-    highlighter.setColor('#eab308');
+    highlighter.setColor('#4338ca');
     expect(highlighter.styles).not.toBe(before);
-    expect(highlighter.styles).toContain('rgba(234, 179, 8');
+    expect(highlighter.styles).toContain('rgba(99, 102, 241');
     highlighter.destroy();
   });
 
@@ -440,7 +441,7 @@ describe('Highlighter', () => {
     });
     highlighter.start();
     expect(document.adoptedStyleSheets.length).toBe(before + 1);
-    expect(highlighter.styles).toContain('rgba(99, 102, 241');
+    expect(highlighter.styles).toContain('rgba(234, 179, 8');
 
     highlighter.setPosition({
       sentenceId: sentence.id,
@@ -448,7 +449,8 @@ describe('Highlighter', () => {
       charEnd: 3,
       estimated: false,
     });
-    expect(highlighter.styles).toContain('rgba(139, 134, 255');
+    // Yellow lightened for the dark block.
+    expect(highlighter.styles).toContain('rgba(239, 198, 70');
     expect(highlighter.styles).toContain('::highlight(read-sparrow-word-estimated)');
     highlighter.destroy();
     expect(document.adoptedStyleSheets.length).toBe(before);

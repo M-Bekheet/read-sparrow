@@ -8,6 +8,8 @@
  * the opaque accent ink used for the word underline.
  */
 
+import { DEFAULT_HIGHLIGHT_COLOR } from '../../shared/highlight-colors';
+
 export type ColorScheme = 'light' | 'dark';
 
 export interface Rgb {
@@ -208,8 +210,12 @@ export interface HighlightPalette {
   wordFill: Rgba;
 }
 
-/** Base accent per scheme (violet/indigo; deliberately unlike default link colors). */
+/**
+ * The Violet preset (the 1.0 default) keeps its hand-tuned pair below; every other color, the
+ * yellow default included, goes through the generic derivation.
+ */
 const LIGHT_ACCENT: Rgb = { r: 67, g: 56, b: 202 };
+const DEFAULT_BASE: Rgb = parseCssColor(DEFAULT_HIGHLIGHT_COLOR) ?? LIGHT_ACCENT;
 const WHITE: Rgb = { r: 255, g: 255, b: 255 };
 
 function sameRgb(a: Rgb, b: Rgb): boolean {
@@ -230,14 +236,16 @@ export function chooseHighlightPalette(
 ): HighlightPalette {
   const resolved = scheme ?? schemeForBackground(background);
   const dark = resolved === 'dark';
-  const custom = base !== undefined && base !== null && !sameRgb(base, LIGHT_ACCENT);
-  // A custom color is lightened on dark pages (like the default pair); ensureContrast then keeps
-  // the underline at >= 3:1 whatever the user picked.
-  const inkBase = custom ? (dark ? mix(base, WHITE, 0.55) : base) : dark ? DARK_ACCENT : LIGHT_ACCENT;
+  const chosen = base ?? DEFAULT_BASE;
+  const custom = !sameRgb(chosen, LIGHT_ACCENT);
+  // A color is lightened on dark pages (like the violet pair); ensureContrast then keeps the
+  // underline at >= 3:1 whatever the user picked (the yellow default's underline becomes amber).
+  const inkBase = custom ? (dark ? mix(chosen, WHITE, 0.55) : chosen) : dark ? DARK_ACCENT : LIGHT_ACCENT;
   const ink = ensureContrast(inkBase, background);
-  const fill = custom ? (dark ? mix(base, WHITE, 0.25) : base) : dark ? DARK_FILL : LIGHT_FILL;
-  // Light colors (yellow) barely show at the default opacity on white; scale it by luminance.
-  const boost = custom && !dark ? 1 + relativeLuminance(base) : 1;
+  const fill = custom ? (dark ? mix(chosen, WHITE, 0.25) : chosen) : dark ? DARK_FILL : LIGHT_FILL;
+  // Light colors (yellow) barely show at the default opacity on white, and glare on dark pages,
+  // where a bright wash eats the light text's contrast: scale the opacity by luminance both ways.
+  const boost = !custom ? 1 : dark ? 1 / (1 + relativeLuminance(fill)) : 1 + relativeLuminance(chosen);
   return {
     scheme: resolved,
     ink: { ...ink, a: 1 },

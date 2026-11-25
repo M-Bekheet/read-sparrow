@@ -11,6 +11,8 @@ import {
   LIGHT_BACKGROUND,
   MIN_HIGHLIGHT_CONTRAST,
   chooseHighlightPalette,
+  compositeOver,
+  contrastRatio,
   highlightContrast,
   parseCssColor,
 } from '../src/content/highlight/color';
@@ -30,7 +32,7 @@ describe('highlight colors', () => {
     expect(HIGHLIGHT_COLOR_PRESETS[0]?.hex).toBe(DEFAULT_HIGHLIGHT_COLOR);
   });
 
-  it('keeps the original palette for the default color', () => {
+  it('gives an unset color the default (yellow) palette', () => {
     const base = parseCssColor(DEFAULT_HIGHLIGHT_COLOR);
     expect(chooseHighlightPalette(LIGHT_BACKGROUND, 'light', base)).toEqual(
       chooseHighlightPalette(LIGHT_BACKGROUND, 'light'),
@@ -59,5 +61,16 @@ describe('highlight colors', () => {
   it('uses the chosen color for the fill on light pages', () => {
     const palette = chooseHighlightPalette(LIGHT_BACKGROUND, 'light', parseCssColor('#eab308'));
     expect({ r: palette.wordFill.r, g: palette.wordFill.g, b: palette.wordFill.b }).toEqual({ r: 234, g: 179, b: 8 });
+  });
+});
+
+describe('default highlight (marker yellow)', () => {
+  it('keeps body text at AAA contrast under the word wash on light and dark pages', () => {
+    const light = chooseHighlightPalette(LIGHT_BACKGROUND, 'light');
+    const lightWord = compositeOver(light.wordFill, LIGHT_BACKGROUND);
+    expect(contrastRatio({ r: 0x15, g: 0x20, b: 0x1b }, lightWord)).toBeGreaterThanOrEqual(7);
+    const dark = chooseHighlightPalette(DARK_BACKGROUND, 'dark');
+    const darkWord = compositeOver(dark.wordFill, DARK_BACKGROUND);
+    expect(contrastRatio({ r: 0xe7, g: 0xef, b: 0xea }, darkWord)).toBeGreaterThanOrEqual(7);
   });
 });

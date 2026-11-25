@@ -284,7 +284,7 @@ async function createHarness(
       langOverride: 'auto' as const,
       autoScroll: true,
       highlight: 'word' as const,
-      highlightColor: '#4338ca',
+      highlightColor: '#eab308',
       ...options.sync,
     },
   };
