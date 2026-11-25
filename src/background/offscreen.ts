@@ -93,15 +93,21 @@ export async function closeOffscreenDocument(): Promise<void> {
 
 /**
  * Sends a message to the offscreen document, waiting for its listener to be ready. The document is
- * created on demand; `sendMessage` rejects until its script has registered the listener, which is
- * a real race on the first message after creation.
+ * created on demand, so the first message after creation races its script registering the
+ * listener. Until then Chrome rejects `sendMessage`, but Firefox resolves it with `undefined` when
+ * some other extension page (an options or onboarding tab listening for download progress) has a
+ * listener that doesn't answer. The playback document answers every message it handles, so an
+ * `undefined` answer means "not delivered yet" in both browsers and is retried like a rejection.
  */
 export async function sendToOffscreen(message: unknown): Promise<unknown> {
   await ensureOffscreenDocument();
   let lastError: unknown = new Error('Offscreen document did not accept the message');
   for (let attempt = 0; attempt < SEND_ATTEMPTS; attempt += 1) {
     try {
-      return await sendRuntimeMessage(message);
+      const response = await sendRuntimeMessage(message);
+      if (response !== undefined) return response;
+      lastError = new Error('The playback document did not answer');
+      await delay(SEND_RETRY_MS);
     } catch (error) {
       lastError = error;
       await delay(SEND_RETRY_MS);
