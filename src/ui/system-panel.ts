@@ -22,7 +22,7 @@ export function mountSystemPanel(root: HTMLElement, options: SystemPanelOptions 
   let system: SystemInfo | null = null;
 
   const facts = el('dl', { class: 'facts' });
-  const benchmarkButton = el('button', { type: 'button', class: 'button', 'data-role': 'benchmark', text: 'Run speed test' });
+  const benchmarkButton = el('button', { type: 'button', class: 'button quiet', 'data-role': 'benchmark', text: 'Run speed test' });
   const benchmarkResult = el('div', { class: 'benchmark', 'aria-live': 'polite', hidden: true });
   const benchmarkHint = el('p', {
     class: 'hint',

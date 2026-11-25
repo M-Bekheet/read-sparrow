@@ -59,7 +59,13 @@ function main(): void {
           compact: true,
           announce,
           onChange: (installed) => {
-            if (next !== null) next.textContent = installed ? 'Next' : 'Skip for now';
+            // One filled button per step: Download while the model is missing (Skip is secondary),
+            // then Next once it is installed.
+            if (next !== null) {
+              next.textContent = installed ? 'Next' : 'Skip for now';
+              next.classList.toggle('quiet', !installed);
+              next.classList.toggle('primary', installed);
+            }
             if (skipHint !== null) skipHint.hidden = installed;
           },
         });
