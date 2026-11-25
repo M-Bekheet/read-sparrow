@@ -120,15 +120,16 @@ const HEADING_MAX_CHARS = 140;
 const LINE_GAP = 1.5;
 /** Narrowest gutter between columns, in body glyph heights. */
 const MIN_GUTTER = 0.9;
-/** Columns narrower than this (body glyph heights) must hold prose-like lines to count. */
-const MIN_COLUMN = 12;
+/** Narrowest text column, in body glyph heights. */
+const MIN_COLUMN_WIDTH = 8;
 /** Fraction of the page height at the top and bottom where running heads and feet live. */
 const EDGE_BAND = 0.1;
 
 const PAGE_NUMBER = /^(?:(?:page|p\.|página|pág\.?)\s*)?\d{1,4}(?:\s*(?:of|de|\/)\s*\d{1,4})?$/i;
 const CAPTION =
   /^(?:fig(?:ure|\.)?|table|tab\.|chart|plate|listing|algorithm|exhibit|figura|fig\.|tabla|cuadro|gráfico|imagen|lámina)\s*(?:\d+|[ivxlc]+\b|[A-Z]\b)[.:\-–—]?/iu;
-const FOOTNOTE_START = /^(?:\d{1,3}|[*†‡§¶#]|\(\d{1,3}\))/u;
+/** A footnote's own mark: a short number or note symbol, then the note's words. */
+const FOOTNOTE_START = /^(?:\d{1,3}(?![\d.,])|[*†‡§¶#]|\(\d{1,3}\))\s*\p{L}/u;
 /** Bullet glyphs start a list item anywhere. */
 const BULLET = /^[•◦▪▫‣∙·○●■□–—-]\s/u;
 /** Numbered items and reference labels ("2.", "b)", "(iv)", "[12]") only after a finished sentence. */
@@ -165,6 +166,21 @@ function isUpright(run: PdfTextRun): boolean {
   return a > 0 && d > 0 && Math.abs(b) <= Math.abs(a) * 0.05 && Math.abs(c) <= Math.abs(d) * 0.05;
 }
 
+function minOf(lines: readonly Line[], value: (line: Line) => number): number {
+  let result = Infinity;
+  for (const line of lines) result = Math.min(result, value(line));
+  return result;
+}
+
+function maxOf(lines: readonly Line[], value: (line: Line) => number): number {
+  let result = -Infinity;
+  for (const line of lines) result = Math.max(result, value(line));
+  return result;
+}
+
+const lineX0 = (line: Line): number => line.x0;
+const lineX1 = (line: Line): number => line.x1;
+
 function median(values: number[]): number {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -178,7 +194,7 @@ function wordCount(text: string): number {
 /** Numbers and symbols rather than words: table cells, axis values, matrix entries. */
 function isNumeric(text: string): boolean {
   const tokens = text.split(/\s+/u).filter((token) => token.length > 0);
-  if (tokens.length === 0) return false;
+  if (tokens.length === 0 || !tokens.some((token) => /\d/u.test(token))) return false;
   if (!tokens.some((token) => /\p{L}{3,}/u.test(token))) return true;
   const withDigits = tokens.filter((token) => /\d/u.test(token)).length;
   return tokens.length >= 3 && withDigits / tokens.length >= 0.6;
@@ -360,8 +376,8 @@ export function figureRegions(graphics: readonly Box[], page: Box): Box[] {
       region.y1 = Math.max(region.y1, box.y1);
     }
   }
-  // Growing regions can now touch each other: merge until stable.
-  for (let merged = true; merged; ) {
+  // Growing regions can now touch each other: merge until stable (bounded: each pass removes one).
+  for (let merged = true, passes = 0; merged && passes < 500; passes += 1) {
     merged = false;
     for (let i = 0; i < regions.length && !merged; i += 1) {
       for (let j = i + 1; j < regions.length; j += 1) {
@@ -392,14 +408,41 @@ export function figureRegions(graphics: readonly Box[], page: Box): Box[] {
   return figures;
 }
 
-/** Axis ticks, legends and diagram words: short lines on or right around a figure. */
-function isFigureLabel(line: Line, regions: readonly Box[], bodySize: number, bodyWidth: number): boolean {
-  if (regions.length === 0 || CAPTION.test(line.text)) return false;
-  const words = wordCount(line.text);
-  const short = words <= 4 || line.x1 - line.x0 < bodyWidth * 0.35;
-  if (!short) return false;
-  const box: Box = { x0: line.x0, y0: bottom(line), x1: line.x1, y1: top(line) };
-  return regions.some((region) => overlaps(region, box, bodySize * 2));
+function lineBox(line: Line): Box {
+  return { x0: line.x0, y0: bottom(line), x1: line.x1, y1: top(line) };
+}
+
+/**
+ * Lines left out as figure labels: axis ticks, legends and diagram words, i.e. short lines on or
+ * right around a figure. Not a label: the short last line of a paragraph or of a caption (a line
+ * right below a long prose line, or below a caption line), and anything in a "figure" that holds
+ * prose (a shaded text box).
+ */
+function figureLabels(lines: readonly Line[], graphics: Box[], bodySize: number, bodyWidth: number): Set<Line> {
+  const labels = new Set<Line>();
+  // Prose: a long line of words (an axis of tick values is long too, but has no words).
+  const prose = lines.filter((line) => line.x1 - line.x0 >= bodyWidth * 0.6 && (line.text.match(/\p{L}{2,}/gu)?.length ?? 0) >= 5);
+  const regions = graphics.filter((region) => {
+    let inside = 0;
+    for (const line of prose) if (overlaps(region, lineBox(line))) inside += 1;
+    return inside < 2;
+  });
+  if (regions.length === 0) return labels;
+  const captions = lines.filter((line) => CAPTION.test(line.text));
+  const below = (upper: Line, line: Line, reach: number): boolean =>
+    upper !== line && upper.x0 < line.x1 && line.x0 < upper.x1 && upper.y > line.y && upper.y - line.y <= reach;
+  for (const line of lines) {
+    if (CAPTION.test(line.text)) continue;
+    const short = wordCount(line.text) <= 4 || line.x1 - line.x0 < bodyWidth * 0.35;
+    if (!short) continue;
+    const box = lineBox(line);
+    if (!regions.some((region) => overlaps(region, box, bodySize * 2))) continue;
+    const size = Math.max(line.size, bodySize);
+    if (prose.some((upper) => below(upper, line, size * 1.6))) continue;
+    if (captions.some((caption) => below(caption, line, size * 4))) continue;
+    labels.add(line);
+  }
+  return labels;
 }
 
 // --- 3: reading order ----------------------------------------------------------------------
@@ -477,10 +520,11 @@ function columns(lines: readonly Line[], bodySize: number): Line[][] | null {
     if (index < 0) index = gutters.length;
     result[index]?.push(line);
   }
+  // Text columns hold sentences; columns of short cells (a table) are read row by row instead.
   const prose = result.every((column) => {
-    const width = Math.max(...column.map((line) => line.x1)) - Math.min(...column.map((line) => line.x0));
+    const width = maxOf(column, lineX1) - minOf(column, lineX0);
     const words = column.reduce((sum, line) => sum + wordCount(line.text), 0) / Math.max(1, column.length);
-    return width >= bodySize * MIN_COLUMN || words >= 2.5;
+    return width >= bodySize * MIN_COLUMN_WIDTH && words >= 3;
   });
   return prose ? result : null;
 }
@@ -539,6 +583,36 @@ function bandGroups(region: readonly Line[], bodySize: number): Line[][] {
   return groups;
 }
 
+/**
+ * Lines of table rows. A row is a band of three or more lines. It is left out when the band next to
+ * it is made of numbers (the header and rows of a table of figures), or when its cells are three
+ * separate columns and the band next to it is such a row too. A single line of three names
+ * (authors) is read.
+ */
+function tableCells(leaf: readonly Line[]): Set<Line> {
+  const rows = bands(leaf);
+  const numeric = rows.map((band) => band.some((line) => isNumeric(line.text)));
+  const separate = rows.map((band) => {
+    if (band.length < 3) return false;
+    const sorted = [...band].sort((a, b) => a.x0 - b.x0);
+    let groups = 1;
+    let reach = sorted[0]?.x1 ?? 0;
+    for (const line of sorted.slice(1)) {
+      if (line.x0 >= reach) groups += 1;
+      reach = Math.max(reach, line.x1);
+    }
+    return groups >= 3;
+  });
+  const cells = new Set<Line>();
+  rows.forEach((band, index) => {
+    if (band.length < 3) return;
+    const besideNumbers = numeric[index] === true || numeric[index - 1] === true || numeric[index + 1] === true;
+    const besideRow = separate[index] === true && (separate[index - 1] === true || separate[index + 1] === true);
+    if (besideNumbers || besideRow) for (const line of band) cells.add(line);
+  });
+  return cells;
+}
+
 function topDown(lines: readonly Line[]): Line[] {
   return [...lines].sort((a, b) => {
     const tolerance = Math.min(a.size, b.size) * 0.5;
@@ -558,10 +632,16 @@ function readingOrder(lines: readonly Line[], bodySize: number, depth = 0): Line
 
 // --- 4: paragraphs -------------------------------------------------------------------------
 
+interface Leaf {
+  lines: Line[];
+  left: number;
+  right: number;
+}
+
 function paragraphBreak(
   previous: Line,
   line: Line,
-  leaf: readonly Line[],
+  leaf: Leaf,
   pitch: number,
   bodySize: number,
   previousStartsBlock: boolean,
@@ -576,8 +656,7 @@ function paragraphBreak(
   if (/\p{L}-$/u.test(previous.text)) return false;
   if (BULLET.test(line.text) || NUMBERED_HEADING.test(line.text)) return true;
   if (ITEM_LABEL.test(line.text) && SENTENCE_END.test(previous.text)) return true;
-  const left = Math.min(...leaf.map((candidate) => candidate.x0));
-  const right = Math.max(...leaf.map((candidate) => candidate.x1));
+  const { left, right } = leaf;
   const em = Math.max(bodySize, size);
   const startsNew = /^[\p{Lu}\p{N}"“«¿¡(]/u.test(line.text);
   // A line well short of the column's right edge ends its paragraph: a finished sentence, or a
@@ -610,21 +689,30 @@ function classify(lines: readonly Line[], bodySize: number, page: Box): BlockKin
   if (first === undefined) return 'body';
   const text = lines.map((line) => line.text).join(' ');
   if (CAPTION.test(first.text)) return 'caption';
-  const size = Math.max(...lines.map((line) => line.size));
+  const size = maxOf(lines, (line) => line.size);
   if (bodySize > 0 && size >= bodySize * HEADING_RATIO && text.length <= HEADING_MAX_CHARS) return 'heading';
   const small = lines.every((line) => line.size <= bodySize * 0.92);
-  const low = Math.max(...lines.map(top)) < page.y0 + (page.y1 - page.y0) * 0.45;
+  const low = maxOf(lines, top) < page.y0 + (page.y1 - page.y0) * 0.4;
   if (small && low && (first.marked === true || FOOTNOTE_START.test(first.text))) return 'footnote';
   return 'body';
 }
 
-function continues(previous: Block, next: Block): boolean {
+/**
+ * The next block carries on the previous one's sentence (cut at the foot of a column): the previous
+ * block runs to its column's right edge without finishing a sentence, and the next one starts at
+ * its column's left edge in lower case (or after a hyphenated word).
+ */
+function continues(previous: Block, next: Block, leaves: readonly Leaf[]): boolean {
   if (previous.kind !== 'body' || next.kind !== 'body') return false;
   const last = previous.lines[previous.lines.length - 1];
   const first = next.lines[0];
-  if (last === undefined || first === undefined) return false;
+  const fromLeaf = leaves[previous.leaf];
+  const toLeaf = leaves[next.leaf];
+  if (last === undefined || first === undefined || fromLeaf === undefined || toLeaf === undefined) return false;
   if (Math.abs(last.size - first.size) > Math.max(last.size, first.size) * 0.15) return false;
   if (SENTENCE_END.test(last.text)) return false;
+  const em = Math.max(last.size, first.size);
+  if (last.x1 < fromLeaf.right - em * 2 || first.x0 > toLeaf.left + em) return false;
   return /^\p{Ll}/u.test(first.text) || /\p{L}-$/u.test(last.text);
 }
 
@@ -641,35 +729,36 @@ function toParagraph(block: Block): LaidOutParagraph | null {
   return { text, heading: block.kind === 'heading', parts, ...(isForeignScript(text) ? { foreign: true as const } : {}) };
 }
 
-/** More than half of the letters are outside the Latin script. */
+/**
+ * More than half of the letters are outside the Latin script, in at least three words (a formula's
+ * Greek letters or a lone foreign name don't count).
+ */
 export function isForeignScript(text: string): boolean {
   const letters = text.match(/\p{L}/gu)?.length ?? 0;
   if (letters === 0) return false;
   const latin = text.match(/\p{Script=Latin}/gu)?.length ?? 0;
-  return latin < letters / 2;
+  if (latin >= letters / 2) return false;
+  const words = text.match(/(?:(?!\p{Script=Latin})\p{L}[\p{M}]*){2,}/gu)?.length ?? 0;
+  return words >= 3;
 }
 
 function boundsOf(lines: readonly Line[]): Box {
   if (lines.length === 0) return { x0: 0, y0: 0, x1: 1, y1: 1 };
-  return {
-    x0: Math.min(...lines.map((line) => line.x0)),
-    y0: Math.min(...lines.map(bottom)),
-    x1: Math.max(...lines.map((line) => line.x1)),
-    y1: Math.max(...lines.map(top)),
-  };
+  return { x0: minOf(lines, lineX0), y0: minOf(lines, bottom), x1: maxOf(lines, lineX1), y1: maxOf(lines, top) };
 }
 
 /**
  * Running-head candidates: the first and last lines of the page (two at most at each end), when
- * they sit in the edge band and white space clearly separates them from the text they frame.
+ * they sit in the edge band, are not larger than the body text (a title repeated on every page is
+ * read) and white space clearly separates them from the text they frame.
  */
-function edgeLines(lines: readonly Line[], page: Box, height: number): Set<Line> {
+function edgeLines(lines: readonly Line[], page: Box, height: number, bodySize: number): Set<Line> {
   const result = new Set<Line>();
   const sorted = [...lines].sort((a, b) => top(b) - top(a));
   const pick = (ordered: Line[], inBand: (line: Line) => boolean, gapAfter: (line: Line, next: Line) => number): void => {
     for (let index = 0; index < Math.min(2, ordered.length); index += 1) {
       const line = ordered[index] as Line;
-      if (!inBand(line)) return;
+      if (!inBand(line) || line.size > bodySize * 1.05) return;
       const next = ordered[index + 1];
       if (next === undefined || gapAfter(line, next) >= line.size * 1.5) result.add(line);
       else if (!inBand(next)) return;
@@ -702,15 +791,17 @@ export function layoutPage(items: readonly unknown[], options: LayoutOptions = {
   const height = Math.max(1, page.y1 - page.y0);
 
   const edgeSignatures: string[] = [];
-  const edges = edgeLines(scan.lines, page, height);
+  const edges = edgeLines(scan.lines, page, height, bodySizeOf(scan.lines));
   const isEdge = (line: Line): boolean => edges.has(line);
   let lines: Line[] = [];
   for (const line of scan.lines) {
     const edge = isEdge(line);
     const signature = edge ? edgeSignature(line.text) : '';
     if (edge && signature.length >= 2) edgeSignatures.push(signature);
-    // Page-number lines and running heads go before grouping, so they never glue onto text.
-    if (PAGE_NUMBER.test(line.text) || (edge && options.runningHeads?.has(signature) === true)) {
+    // Page-number lines and running heads go before grouping, so they never glue onto text. (A bare
+    // number elsewhere is a table cell or a figure value: the table and numeric-block rules see it.)
+    const inEdgeBand = top(line) > page.y1 - height * EDGE_BAND || bottom(line) < page.y0 + height * EDGE_BAND;
+    if ((inEdgeBand && PAGE_NUMBER.test(line.text)) || (edge && options.runningHeads?.has(signature) === true)) {
       dropped.push(...runIndices(line));
     } else {
       lines.push(line);
@@ -722,29 +813,27 @@ export function layoutPage(items: readonly unknown[], options: LayoutOptions = {
   const bodyWidth = median(bodyLines.map((line) => line.x1 - line.x0)) || (page.x1 - page.x0) * 0.4;
   const regions = geometric ? figureRegions(options.graphics ?? [], page) : [];
   if (regions.length > 0) {
-    const kept: Line[] = [];
-    for (const line of lines) {
-      if (isFigureLabel(line, regions, bodySize, bodyWidth)) dropped.push(...runIndices(line));
-      else kept.push(line);
-    }
-    lines = kept;
+    const labels = figureLabels(lines, regions, bodySize, bodyWidth);
+    for (const line of labels) dropped.push(...runIndices(line));
+    lines = lines.filter((line) => !labels.has(line));
   }
 
-  let leaves = geometric ? readingOrder(lines, bodySize || 10) : [lines];
+  let leafLines = geometric ? readingOrder(lines, bodySize || 10) : [lines];
   if (geometric) {
-    // Table rows: three or more separate cells side by side in one column. Read as text they are a
-    // list of numbers and fragments, so they are left out (the table's caption is still read).
-    leaves = leaves
+    // Table rows: three or more separate cells side by side in one column, on at least two rows in
+    // a row. Read as text they are a list of numbers and fragments, so they are left out (the
+    // table's caption is still read).
+    leafLines = leafLines
       .map((leaf) => {
-        const cells = new Set<Line>();
-        for (const band of bands(leaf)) if (band.length >= 3) for (const line of band) cells.add(line);
+        const cells = tableCells(leaf);
         for (const line of cells) dropped.push(...runIndices(line));
-        return leaf.filter((line) => !cells.has(line));
+        return cells.size === 0 ? leaf : leaf.filter((line) => !cells.has(line));
       })
       .filter((leaf) => leaf.length > 0);
   }
+  const leaves: Leaf[] = leafLines.map((leaf) => ({ lines: leaf, left: minOf(leaf, lineX0), right: maxOf(leaf, lineX1) }));
   const drops: number[] = [];
-  for (const leaf of leaves) {
+  for (const { lines: leaf } of leaves) {
     for (let index = 1; index < leaf.length; index += 1) {
       const previous = leaf[index - 1] as Line;
       const line = leaf[index] as Line;
@@ -757,8 +846,8 @@ export function layoutPage(items: readonly unknown[], options: LayoutOptions = {
   const blocks: Block[] = [];
   leaves.forEach((leaf, leafIndex) => {
     let current: Line[] = [];
-    leaf.forEach((line, index) => {
-      const previous = leaf[index - 1];
+    leaf.lines.forEach((line, index) => {
+      const previous = leaf.lines[index - 1];
       if (previous !== undefined && current.length > 0 && paragraphBreak(previous, line, leaf, pitch, bodySize || 10, current.length === 1)) {
         blocks.push({ lines: current, kind: 'body', leaf: leafIndex });
         current = [];
@@ -771,8 +860,12 @@ export function layoutPage(items: readonly unknown[], options: LayoutOptions = {
   // Blocks made only of numbers and symbols (table remnants, axis values) are not read.
   for (let index = blocks.length - 1; index >= 0; index -= 1) {
     const block = blocks[index] as Block;
-    const numeric = block.lines.filter((line) => isNumeric(line.text)).length;
-    if (block.kind !== 'caption' && numeric >= block.lines.length * 0.7) {
+    // (A sentence that happens to be full of figures ends like one, so it is kept.) A table's one
+    // or two header lines ("method error (%)") go with its rows.
+    const numeric = block.lines.filter((line) => isNumeric(line.text) && !SENTENCE_END.test(line.text)).length;
+    const others = block.lines.filter((line) => !isNumeric(line.text));
+    const headed = numeric >= 2 && others.length <= Math.min(2, numeric) && others.every((line) => wordCount(line.text) <= 8 && !SENTENCE_END.test(line.text));
+    if (block.kind !== 'caption' && (numeric >= block.lines.length * 0.7 || headed)) {
       for (const line of block.lines) dropped.push(...runIndices(line));
       blocks.splice(index, 1);
     }
@@ -793,7 +886,7 @@ export function layoutPage(items: readonly unknown[], options: LayoutOptions = {
       continue;
     }
     const previous = ordered[ordered.length - 1];
-    if (previous !== undefined && continues(previous, block)) {
+    if (previous !== undefined && continues(previous, block, leaves)) {
       previous.lines.push(...block.lines);
       continue;
     }
@@ -817,14 +910,16 @@ export function layoutPage(items: readonly unknown[], options: LayoutOptions = {
 
 /**
  * Signatures of running heads and feet: edge lines that recur on at least three pages and a
- * quarter of the document (alternating left/right heads each cover half).
+ * quarter of the document (alternating left/right heads each cover half), half of it for
+ * documents of eight pages or fewer.
  */
 export function runningHeadSignatures(pages: readonly (readonly string[])[]): Set<string> {
   const counts = new Map<string, number>();
   for (const signatures of pages) {
     for (const signature of new Set(signatures)) counts.set(signature, (counts.get(signature) ?? 0) + 1);
   }
-  const needed = Math.max(3, Math.ceil(pages.length * 0.25));
+  // Short documents need more evidence: a 6-page handout's "Lesson 3" on three pages is content.
+  const needed = Math.max(3, Math.ceil(pages.length * (pages.length <= 8 ? 0.5 : 0.25)));
   return new Set([...counts].filter(([, count]) => count >= needed).map(([signature]) => signature));
 }
 

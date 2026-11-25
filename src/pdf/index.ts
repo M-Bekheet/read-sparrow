@@ -270,7 +270,7 @@ async function show(bytes: Uint8Array, mine: number): Promise<void> {
     for (const view of built) {
       if (runningHeads.size > 0) relayout(view, runningHeads);
       const readable = view.layout.paragraphs.filter((paragraph) => paragraph.foreign !== true).length;
-      if (readable === 0) empty.push(view.number);
+      if (view.layout.paragraphs.length === 0) empty.push(view.number);
       if (view.truncated) truncated.push(view.number);
       paragraphs += view.layout.paragraphs.length;
       readableParagraphs += readable;
@@ -306,16 +306,22 @@ async function show(bytes: Uint8Array, mine: number): Promise<void> {
  * Spanish voice would be gibberish, so the reader refuses instead of guessing.
  */
 function isUnsupportedLanguage(pages: readonly PageView[]): boolean {
+  // Spread over the whole document (a long English preface must not decide for the rest), leaving
+  // out paragraphs already skipped as another script.
+  const perPage = Math.max(200, Math.min(2_000, Math.floor(20_000 / Math.max(1, pages.length))));
   let sample = '';
   for (const view of pages) {
+    let page = '';
     for (const paragraph of view.layout.paragraphs) {
-      sample += `${paragraph.text}\n`;
-      if (sample.length > 20_000) break;
+      if (paragraph.foreign === true) continue;
+      page += `${paragraph.text}\n`;
+      if (page.length >= perPage) break;
     }
-    if (sample.length > 20_000) break;
+    sample += page.slice(0, perPage);
   }
+  if (sample.split(/\s+/u).filter((word) => word.length > 0).length < 40) return false;
   const result = detectTextLanguage(sample);
-  return result.lang === 'other' && result.confidence >= 0.5;
+  return result.lang === 'other' && result.confidence >= 0.6;
 }
 
 function describePages(pages: number[]): string {

@@ -14,6 +14,7 @@
  */
 
 import {
+  AnnotationMode,
   OPS,
   RenderingCancelledException,
   TextLayer,
@@ -65,8 +66,10 @@ export async function buildPage(pdf: PDFDocumentProxy, number: number): Promise<
   // Marked content tells which text a tagged PDF marks as an Artifact (running heads, page
   // numbers, decoration); the operator list gives the boxes of figures.
   const content = await page.getTextContent({ includeMarkedContent: true });
+  // Without annotations: their appearance streams reset the transform in ways the box tracker
+  // doesn't follow, and form fields or stamps are not figures.
   const graphics = await page
-    .getOperatorList()
+    .getOperatorList({ annotationMode: AnnotationMode.DISABLE })
     .then((list) => graphicBoxes(list.fnArray, list.argsArray, OPS))
     .catch(() => []);
   const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = page.view;
@@ -103,6 +106,9 @@ export async function buildPage(pdf: PDFDocumentProxy, number: number): Promise<
   const runs = content.items.filter((item) => 'str' in item).length;
   const truncated = builder.textDivs.length < runs;
   arrangeTextLayer(textLayer, builder.textDivs, layout);
+  // Drop the operator list pdf.js cached for this page; drawing builds its own when needed. (A
+  // no-op while the page is being drawn.)
+  page.cleanup();
 
   return {
     number,

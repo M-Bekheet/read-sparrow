@@ -167,7 +167,7 @@ describe('PDF reading order (phase 3)', () => {
     const left = column('Left', 50, 700, 50).slice(0, -1);
     const items = [
       ...left,
-      run('The sentence starts in the left column and', 50, 112, { size: 10, eol: true }),
+      { ...run('The sentence starts in the left column and', 50, 112, { size: 10, eol: true }), width: 240 },
       run('Figure 2. The caption at the top of the right column.', 310, 700, { size: 9, eol: true }),
       run('continues at the top of the right column.', 310, 660, { size: 10, eol: true }),
     ];
@@ -229,6 +229,66 @@ describe('PDF reading order (phase 3)', () => {
     expect(runningHeadSignatures(signatures.slice(0, 2)).size).toBe(0);
   });
 
+  it('does not treat a title repeated on every page of a short document as a running head', () => {
+    const pageItems = (n: number) => [
+      run('Lesson Plan', 200, 780, { size: 18, eol: true }),
+      run(`Body text of page ${n} is ordinary prose for the lesson.`, 50, 700, { eol: true }),
+    ];
+    const signatures = [1, 2, 3, 4, 5, 6].map((n) => layoutPage(pageItems(n), { page }).edgeSignatures);
+    expect(runningHeadSignatures(signatures).size).toBe(0);
+    // A short document needs half of its pages: 3 of 8 is not enough, 4 of 8 is.
+    expect(runningHeadSignatures([['x y'], ['x y'], ['x y'], [], [], [], [], []]).size).toBe(0);
+    expect(runningHeadSignatures([['x y'], ['x y'], ['x y'], ['x y'], [], [], [], []]).size).toBe(1);
+  });
+
+  it('keeps the short last line of a paragraph and of a caption next to a figure', () => {
+    const graphics = [{ x0: 50, y0: 400, x1: 300, y1: 600 }];
+    const items = [
+      run('Figure 3: A plot of the loss over the whole training run, with the', 50, 380, { size: 10, eol: true }),
+      run('best model marked.', 50, 368, { size: 10, eol: true }),
+      run('A long paragraph of ordinary body text sits right under the figure and', 50, 340, { size: 10, eol: true }),
+      run('ends here.', 50, 328, { size: 10, eol: true }),
+      run('0.5', 40, 500, { size: 7, eol: true }),
+    ];
+    const read = texts(items, { graphics });
+    expect(read.join(' ')).toContain('with the best model marked.');
+    expect(read.join(' ')).toContain('figure and ends here.');
+    expect(read.join(' ')).not.toContain('0.5');
+  });
+
+  it('reads a shaded box of prose instead of dropping its short lines as figure labels', () => {
+    const graphics = [{ x0: 40, y0: 600, x1: 500, y1: 720 }];
+    const items = [
+      run('Note. This shaded box holds a few sentences of real prose for the reader.', 50, 700, { size: 10, eol: true }),
+      run('It continues on a second full line with more words to read out loud.', 50, 688, { size: 10, eol: true }),
+      run('Short end.', 50, 676, { size: 10, eol: true }),
+    ];
+    expect(texts(items, { graphics }).join(' ')).toContain('Short end.');
+  });
+
+  it('keeps a single line with three cells and blocks of words that mention numbers', () => {
+    const items = [
+      run('Name', 50, 700, { size: 10 }),
+      run('Age', 150, 700, { size: 10 }),
+      run('City', 250, 700, { size: 10, eol: true }),
+      run('In 2019 we had 12 sites, 40 staff and 3 offices across the region.', 50, 660, { size: 10, eol: true }),
+    ];
+    const read = texts(items).join(' ');
+    expect(read).toContain('Name');
+    expect(read).toContain('In 2019 we had 12 sites');
+  });
+
+  it('does not join two paragraphs when the first stops short of the column edge', () => {
+    const items = [
+      run('The first paragraph ends at the bottom of the left column and', 50, 100, { size: 10, eol: true }),
+      run('stops short', 50, 88, { size: 10, eol: true }),
+      run('A new paragraph begins at the top of the right column with text.', 320, 700, { size: 10, eol: true }),
+      run('which continues with words', 340, 688, { size: 10, eol: true }),
+    ];
+    const read = texts(items);
+    expect(read.some((text) => text.includes('stops short which'))).toBe(false);
+  });
+
   it('keeps a page that is mostly rotated text, in the file order', () => {
     const items = [
       { str: 'A landscape table title', transform: [0, 12, -12, 0, 100, 100], width: 150, height: 12, hasEOL: true },
@@ -241,7 +301,8 @@ describe('PDF reading order (phase 3)', () => {
 describe('isForeignScript', () => {
   it('flags text that is mostly not Latin letters', () => {
     expect(isForeignScript('نص عربي طويل بما يكفي')).toBe(true);
-    expect(isForeignScript('Привет, мир')).toBe(true);
+    expect(isForeignScript('Привет, дорогой мир')).toBe(true);
+    expect(isForeignScript('Привет, мир')).toBe(false); // two words: not enough
     expect(isForeignScript('The angle α is small, and β = 2α.')).toBe(false);
     expect(isForeignScript('Él está aquí, ¿verdad?')).toBe(false);
     expect(isForeignScript('12 34')).toBe(false);

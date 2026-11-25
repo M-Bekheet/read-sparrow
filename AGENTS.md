@@ -129,14 +129,18 @@ the chrome-API glue.
 - PDF reading order (`layout.ts`, pure, tested on synthetic runs and on the LaTeX fixture
   `e2e/fixtures/paper.pdf` through pdf.js in `tests/pdf-fixture-layout.test.ts`): text is fetched
   with `includeMarkedContent` (Artifact-tagged text is not read) and the operator list gives figure
-  boxes (`graphics.ts`). Not read: rotated text (unless most of the page is rotated), page numbers,
-  running heads (isolated edge lines repeated on ≥ 3 pages and ≥ 25% of them, found after all pages
-  are built, then `relayout`), short lines on/around figures, table rows (≥ 3 cells in a band),
-  number-only blocks, note marks. Order: XY-cut (columns at white-space gutters, bands grouped by
-  shared gutter; narrow cell-like columns read row-wise). Captions wait for the interrupted sentence;
-  footnotes go to the page end; a paragraph cut mid-sentence continues in the next column.
+  boxes (`graphics.ts`). Not read: rotated text (unless most of the page is rotated), page numbers
+  (bare numbers in the top/bottom 10%), running heads (isolated edge lines no larger than body text,
+  repeated on ≥ 3 pages and ≥ 25% of them, ≥ 50% for ≤ 8 pages; found after all pages are built,
+  then `relayout`), short lines on/around figures (not a paragraph's or caption's last line, not in
+  a box holding prose), table rows (bands of ≥ 3 lines beside numeric rows, or of ≥ 3 separate cells
+  beside another such row), number-only blocks (≥ 70% numeric lines, or numeric rows under ≤ 2 short
+  header lines), note marks. Order: XY-cut (columns at white-space gutters, each ≥ 8 em wide with
+  ≥ 3 words per line; bands grouped by shared gutter; tables read row-wise). Captions wait for the
+  interrupted sentence; footnotes go to the page end; a paragraph cut mid-sentence (reaching its
+  column's right edge) continues where the next column starts in lower case.
 - Languages in the reader: a PDF whose text is clearly not English or Spanish
-  (`detectTextLanguage` → `other`, confidence ≥ 0.5) and whose metadata doesn't declare en/es is
+  (`detectTextLanguage` → `other`, confidence ≥ 0.6 on ≥ 40 words sampled across all pages) and whose metadata doesn't declare en/es is
   shown with an error and not read; paragraphs mostly in another script (`foreign`) are left out of
   reading. Web pages keep the LG-4 behaviour (read with the default voice, notice once).
   Chrome minimum is 126 because pdf.js uses `URL.parse`. Firefox minimum 140 (Highlight API).

@@ -11,6 +11,7 @@ import { graphicBoxes, type DrawingOps } from '../src/pdf/graphics';
 import { layoutPage, runningHeadSignatures, type Box } from '../src/pdf/layout';
 
 let pages: string[][] = [];
+let claims: { runs: number[]; claimed: number[] }[] = [];
 
 beforeAll(async () => {
   const data = new Uint8Array(await readFile(join(__dirname, '..', 'e2e', 'fixtures', 'paper.pdf')));
@@ -28,7 +29,17 @@ beforeAll(async () => {
     });
   }
   const heads = runningHeadSignatures(prepared.map((p) => layoutPage(p.items, { page: p.page, graphics: p.graphics }).edgeSignatures));
-  pages = prepared.map((p) => layoutPage(p.items, { page: p.page, graphics: p.graphics, runningHeads: heads }).paragraphs.map((q) => q.text));
+  const layouts = prepared.map((p) => layoutPage(p.items, { page: p.page, graphics: p.graphics, runningHeads: heads }));
+  pages = layouts.map((layout) => layout.paragraphs.map((q) => q.text));
+  claims = prepared.map((p, index) => {
+    const layout = layouts[index];
+    const runs: number[] = [];
+    p.items.filter((item) => typeof item === 'object' && item !== null && 'str' in item).forEach((item, run) => {
+      if ((item as { str: string }).str !== '') runs.push(run);
+    });
+    const claimed = [...(layout?.paragraphs.flatMap((q) => q.parts.filter((part): part is number => typeof part === 'number')) ?? []), ...(layout?.dropped ?? [])];
+    return { runs, claimed };
+  });
   await pdf.cleanup();
 }, 30_000);
 
@@ -54,6 +65,13 @@ describe('reading order on a two-column LaTeX paper', () => {
     const first = pages[0] ?? [];
     expect(first.slice(-2)).toEqual(['This footnote belongs to the first page and is read after the page’s text.', 'A second note, on a later page.']);
     expect(first.some((text) => /^\d\s?Paragraph/.test(text))).toBe(false);
+  });
+
+  it('puts every non-empty run of every page in exactly one paragraph or the dropped list', () => {
+    for (const { runs, claimed } of claims) {
+      expect(new Set(claimed).size).toBe(claimed.length);
+      expect(runs.every((run) => claimed.includes(run))).toBe(true);
+    }
   });
 
   it('reads the reference list one entry at a time', () => {
