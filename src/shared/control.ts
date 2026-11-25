@@ -8,7 +8,7 @@
  * small request/response surface cannot accidentally accept a playback message.
  */
 
-import type { ModelVariant } from './model-plan';
+import type { ModelVariant } from '../engine/download';
 import type { LocalSettings } from './settings';
 
 /** Content script → service worker: open the options page (the player's settings button). */
@@ -56,22 +56,18 @@ export interface ControlRequest {
   variant?: ModelVariant;
 }
 
-/** One model variant as the options page shows it. */
+/** The model pack as the options page shows it. */
 export interface VariantInventory {
   variant: ModelVariant;
   /** Download size from the pinned revision. */
   bytes: number;
   cached: boolean;
-  /** Bytes actually stored in the Cache API for this variant's files (0 when absent). */
+  /** Bytes actually stored in the Cache API for the pack's files (0 when absent). */
   onDisk: number;
 }
 
 export interface ModelInventory {
   variants: VariantInventory[];
-  /** Voice ids present in the cache. */
-  voices: string[];
-  /** Bytes of cached voice files. */
-  voiceBytes: number;
   /** Pinned model revision (short hash shown in the UI). */
   revision: string;
   /** An options/onboarding download in progress, so a reopened page can show it. */
@@ -114,16 +110,14 @@ export function isModelDownloadEvent(value: unknown): value is ModelDownloadEven
 }
 
 function isVariant(value: unknown): value is ModelVariant {
-  return value === 'fp32' || value === 'q8' || value === 'q4';
+  return value === 'int8';
 }
 
 export interface ModelStatusResult {
   ok: true;
-  /** Device the answer refers to (`auto` resolved to the actual device). */
-  device: 'webgpu' | 'wasm';
   variant: ModelVariant;
   cached: boolean;
-  /** Bytes the variant needs when it is not cached. */
+  /** Bytes the pack needs when it is not cached. */
   bytes: number;
 }
 
@@ -137,18 +131,11 @@ export interface ControlSuccess {
 }
 
 export interface SystemInfo {
-  gpu: {
-    available: boolean;
-    vendor?: string;
-    architecture?: string;
-    description?: string;
-    shaderF16: boolean;
-    error?: string;
-  };
+  /** Cross-origin isolated playback document (SharedArrayBuffer → ORT threads). */
   isolated: boolean;
   cores: number;
+  /** ORT WASM threads the engine uses. */
   threads: number;
-  plan: { device: 'webgpu' | 'wasm'; variant: ModelVariant };
 }
 
 export interface SystemInfoResult {
@@ -159,8 +146,7 @@ export interface SystemInfoResult {
 export interface BenchmarkResult {
   ok: true;
   benchmark: {
-    device: 'webgpu' | 'wasm' | 'none';
-    dtype?: ModelVariant;
+    device: 'wasm' | 'none';
     loadMs: number;
     firstMs: number;
     audioSeconds: number;
@@ -178,7 +164,13 @@ export type ControlResponse =
   | ControlFailure;
 
 export function isSystemInfoResult(value: unknown): value is SystemInfoResult {
-  return isRecord(value) && value.ok === true && isRecord(value.system) && isRecord(value.system.gpu);
+  return (
+    isRecord(value) &&
+    value.ok === true &&
+    isRecord(value.system) &&
+    typeof value.system.isolated === 'boolean' &&
+    typeof value.system.threads === 'number'
+  );
 }
 
 export function isBenchmarkResult(value: unknown): value is BenchmarkResult {
@@ -235,8 +227,7 @@ export function isModelStatusResult(value: unknown): value is ModelStatusResult 
   return (
     isRecord(value) &&
     value.ok === true &&
-    (value.device === 'webgpu' || value.device === 'wasm') &&
-    (value.variant === 'fp32' || value.variant === 'q8' || value.variant === 'q4') &&
+    isVariant(value.variant) &&
     typeof value.cached === 'boolean' &&
     typeof value.bytes === 'number'
   );
@@ -247,8 +238,7 @@ export function isModelInventoryResult(value: unknown): value is ModelInventoryR
     isRecord(value) &&
     value.ok === true &&
     isRecord(value.inventory) &&
-    Array.isArray(value.inventory.variants) &&
-    Array.isArray(value.inventory.voices)
+    Array.isArray(value.inventory.variants)
   );
 }
 

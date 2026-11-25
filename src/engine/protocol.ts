@@ -6,12 +6,11 @@
  * download consent dialog (AC-ER-1) — plus the options-page "clear the model" request, without
  * touching the shared union. The worker accepts both the shared requests and these.
  *
- * Controller changes required:
- *   - send `{ type: 'modelStatus', sessionId, generationId, device }` after creating the worker and
- *     handle `{ type: 'modelStatus', cached, bytes }` before showing the consent/language UI;
+ * Controller contract:
+ *   - send `{ type: 'modelStatus', sessionId, generationId }` after creating the worker and handle
+ *     `{ type: 'modelStatus', cached, bytes }` before showing the consent/language UI;
  *   - for the options page, send `{ type: 'clearModel' }` and wait for `modelCleared`;
- *   - treat `error.code === 'gpu-failure'` as "reload the engine with device: 'wasm'" (ER-5) and
- *     `error.code === 'storage-quota'` as ER-4, using `error.neededBytes` in the message.
+ *   - treat `error.code === 'storage-quota'` as ER-4, using `error.neededBytes` in the message.
  */
 
 import type { EngineReadyEvent, EngineWorkerEvent, EngineWorkerRequest } from '../shared/messages';
@@ -19,31 +18,18 @@ import type { Scope } from '../shared/ids';
 import { isEngineWorkerRequest } from '../shared/messages';
 import type { ModelVariant } from './download';
 
-export type ModelDtype = 'fp32' | 'q8' | 'q4';
-
-/**
- * The shared `ready` event plus the precision the engine actually loaded. The extra field is
- * ignored by the current controller guard and can be shown in diagnostics/options later.
- */
-export interface ReadyEvent extends EngineReadyEvent {
-  dtype?: ModelDtype;
-}
+export type ReadyEvent = EngineReadyEvent;
 
 export interface ModelStatusRequest extends Scope {
   type: 'modelStatus';
-  /** `auto` resolves WebGPU availability the same way `load` does. */
-  device: 'auto' | 'webgpu' | 'wasm';
-  variant?: 'auto' | 'q8' | 'fp32';
 }
 
 export interface ModelStatusEvent extends Scope {
   type: 'modelStatus';
-  /** Variant the answer refers to (`fp32` for WebGPU, `q8` for WASM). */
+  /** The model pack the answer refers to. */
   variant: ModelVariant;
-  /** Device that variant would run on. */
-  device?: 'webgpu' | 'wasm';
   cached: boolean;
-  /** Bytes needed when not cached (92 MB for q8, 326 MB for fp32). */
+  /** Bytes needed when not cached. */
   bytes: number;
 }
 
@@ -63,12 +49,11 @@ export interface InventoryRequest extends Scope {
 
 export interface InventoryEvent extends Scope {
   type: 'inventory';
+  /** The model pack (both languages' models and voices): its size, and what is on disk. */
   variants: { variant: ModelVariant; bytes: number; cached: boolean; onDisk: number }[];
-  voices: string[];
-  voiceBytes: number;
 }
 
-/** Download a variant without loading it (onboarding / options). Progress uses `progress` events. */
+/** Download the pack without loading it (onboarding / options). Progress uses `progress` events. */
 export interface DownloadRequest extends Scope {
   type: 'download';
   variant: ModelVariant;
@@ -91,42 +76,26 @@ export interface DeleteVariantRequest extends Scope {
 /** Options page / onboarding "System check". */
 export interface SystemInfoRequest extends Scope {
   type: 'systemInfo';
-  device: 'auto' | 'webgpu' | 'wasm';
-  variant?: 'auto' | 'q8' | 'fp32';
 }
 
 export interface SystemInfoEvent extends Scope {
   type: 'systemInfo';
-  gpu: {
-    available: boolean;
-    vendor?: string;
-    architecture?: string;
-    description?: string;
-    shaderF16: boolean;
-    /** Why WebGPU is unavailable, when it is. */
-    error?: string;
-  };
   /** Cross-origin isolated (SharedArrayBuffer → ORT threads). */
   isolated: boolean;
   cores: number;
   /** ORT WASM threads the engine would use. */
   threads: number;
-  /** What the current settings would load. */
-  plan: { device: 'webgpu' | 'wasm'; variant: ModelVariant };
 }
 
 /** Loads the model if needed (never downloads) and synthesizes for ~5 s. */
 export interface BenchmarkRequest extends Scope {
   type: 'benchmark';
-  device: 'auto' | 'webgpu' | 'wasm';
-  variant?: 'auto' | 'q8' | 'fp32';
   wasmPaths?: string;
 }
 
 export interface BenchmarkEvent extends Scope {
   type: 'benchmark';
-  device: 'webgpu' | 'wasm' | 'none';
-  dtype?: ModelVariant;
+  device: 'wasm' | 'none';
   loadMs: number;
   /** First synthesis (includes warm-up), excluded from the rate. */
   firstMs: number;
@@ -137,7 +106,13 @@ export interface BenchmarkEvent extends Scope {
 }
 
 export function isSystemInfoEvent(value: unknown): value is SystemInfoEvent {
-  return isRecord(value) && value.type === 'systemInfo' && hasScope(value) && isRecord(value.gpu) && isRecord(value.plan);
+  return (
+    isRecord(value) &&
+    value.type === 'systemInfo' &&
+    hasScope(value) &&
+    typeof value.isolated === 'boolean' &&
+    typeof value.threads === 'number'
+  );
 }
 
 export function isBenchmarkEvent(value: unknown): value is BenchmarkEvent {
@@ -176,7 +151,7 @@ export type WorkerEvent =
   | BenchmarkEvent;
 
 function isVariantValue(value: unknown): value is ModelVariant {
-  return value === 'fp32' || value === 'q8' || value === 'q4';
+  return value === 'int8';
 }
 
 export function isInventoryEvent(value: unknown): value is InventoryEvent {
@@ -184,9 +159,7 @@ export function isInventoryEvent(value: unknown): value is InventoryEvent {
     isRecord(value) &&
     value.type === 'inventory' &&
     hasScope(value) &&
-    Array.isArray(value.variants) &&
-    Array.isArray(value.voices) &&
-    typeof value.voiceBytes === 'number'
+    Array.isArray(value.variants)
   );
 }
 
@@ -212,7 +185,7 @@ export function isModelStatusEvent(value: unknown): value is ModelStatusEvent {
     isRecord(value) &&
     value.type === 'modelStatus' &&
     hasScope(value) &&
-    (value.variant === 'fp32' || value.variant === 'q8' || value.variant === 'q4') &&
+    isVariantValue(value.variant) &&
     typeof value.cached === 'boolean' &&
     typeof value.bytes === 'number'
   );
@@ -229,10 +202,6 @@ export function isWorkerRequest(value: unknown): value is WorkerRequest {
   if (typeof value.sessionId !== 'string' || typeof value.generationId !== 'number') return false;
   switch (value.type) {
     case 'modelStatus':
-      return (
-        (value.device === 'auto' || value.device === 'webgpu' || value.device === 'wasm') &&
-        (value.variant === undefined || value.variant === 'auto' || value.variant === 'q8' || value.variant === 'fp32')
-      );
     case 'clearModel':
     case 'abortLoad':
     case 'inventory':
@@ -242,8 +211,9 @@ export function isWorkerRequest(value: unknown): value is WorkerRequest {
     case 'deleteVariant':
       return isVariantValue(value.variant);
     case 'systemInfo':
+      return true;
     case 'benchmark':
-      return value.device === 'auto' || value.device === 'webgpu' || value.device === 'wasm';
+      return value.wasmPaths === undefined || typeof value.wasmPaths === 'string';
     default:
       return false;
   }

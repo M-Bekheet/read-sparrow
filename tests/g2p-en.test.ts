@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  toMisakiPhonemes,
   expandCurrency,
   expandDecimal,
   expandYearLike,
@@ -107,7 +108,7 @@ describe('English text expansion', () => {
 describe('English phonemization with word alignment', () => {
   it('produces one phoneme word per source word for plain sentences', async () => {
     const text = 'The quick brown fox jumps over the lazy dog.';
-    const result = await phonemizeEnglish(text, 'en-us');
+    const result = await phonemizeEnglish(text);
     const phonemeWords = result.phonemes.split(/\s+/).filter(Boolean);
     // The final "." is punctuation and stays out of the word count.
     const words = normalizeEnglishText(text).words;
@@ -130,7 +131,7 @@ describe('English phonemization with word alignment', () => {
 
   it('aligns expansions to the source word that produced them', async () => {
     const text = 'I paid $5.99 yesterday.';
-    const result = await phonemizeEnglish(text, 'en-us');
+    const result = await phonemizeEnglish(text);
     const words = normalizeEnglishText(text).words;
     const paidIndex = 2;
     const yesterdayIndex = words.length - 1;
@@ -146,17 +147,29 @@ describe('English phonemization with word alignment', () => {
   });
 
   it('keeps punctuation in the phoneme string but not in the map', async () => {
-    const result = await phonemizeEnglish('Hello, world!', 'en-us');
+    const result = await phonemizeEnglish('Hello, world!');
     expect(result.phonemes).toContain(',');
     expect(result.phonemes).toContain('!');
     const commaIndex = result.phonemes.indexOf(',');
     expect(result.charToWord[commaIndex]).toBe(-1);
   });
 
-  it('uses the requested English locale', async () => {
-    const american = await phonemizeEnglish('schedule', 'en-us');
-    const british = await phonemizeEnglish('schedule', 'en');
-    expect(american.phonemes.length).toBeGreaterThan(0);
-    expect(british.phonemes.length).toBeGreaterThan(0);
+  it('maps eSpeak IPA to the misaki alphabet Kitten was trained on, keeping the word map', async () => {
+    const result = await phonemizeEnglish('My house is gold, John.');
+    // aɪ → I, aʊ → W, oʊ → O, dʒ → ʤ; no length marks remain.
+    expect(result.phonemes).toContain('mI');
+    expect(result.phonemes).toContain('hˈWs');
+    expect(result.phonemes).toContain('ɡˈOld');
+    expect(result.phonemes).toContain('ʤ');
+    expect(result.phonemes).not.toContain('ː');
+    expect(result.charToWord).toHaveLength(Array.from(result.phonemes).length);
+  });
+});
+
+describe('toMisakiPhonemes', () => {
+  it('rewrites sequences and inherits the word of the first character', () => {
+    const out = toMisakiPhonemes({ phonemes: 'aɪ tʃɜːɾ', charToWord: [0, 0, -1, 1, 1, 1, 1, 1], words: [] });
+    expect(out.phonemes).toBe('I ʧɜɹT');
+    expect(out.charToWord).toEqual([0, -1, 1, 1, 1, 1]);
   });
 });

@@ -1,13 +1,13 @@
 /**
- * Resumable model + voice downloader.
+ * Resumable downloader for the voice model pack.
  *
- * The model is downloaded once (the only network access the extension ever makes, together with
- * the voice files) and cached in the Cache API under exactly the URL `@huggingface/transformers`
- * will request, so `from_pretrained` never touches the network again.
+ * The pack (Kitten TTS 2 nano: one ONNX model and one voice archive per language) is downloaded
+ * once — together with the repository metadata used to verify it, the only network access the
+ * extension ever makes — and kept in the Cache API under its pinned-revision URL.
  *
- * Why a custom downloader instead of letting Transformers.js fetch the file:
+ * Why a custom downloader instead of a plain `fetch()`:
  *   - ER-3 / AC-ER-2 require an interrupted download to *resume*; a plain `fetch()` restarts.
- *   - The fp32 model is 326 MB, so progress must be reported while it streams.
+ *   - Progress must be reported while the files stream.
  *   - The pinned revision's files are verified (size + SHA-256) before publishing.
  *
  * Where the SHA-256 comes from: the huggingface.co `resolve` URL answers with a 302 whose
@@ -22,80 +22,59 @@
  * would treat it as complete and silently corrupt the file.
  */
 
+import type { Lang } from '../shared/languages';
 import { Sha256 } from './sha256';
 
-export const KOKORO_REPO = 'onnx-community/Kokoro-82M-v1.0-ONNX-timestamped';
-export const KOKORO_REVISION = 'dd4401a9add81ac692d20e240d22ec9dda82cc29';
+export const KITTEN_REPO = 'KittenML/kitten-tts-2-nano';
+export const KITTEN_REVISION = '0843ae614780b04e4260c91b601e374c4b81250d';
 export const HF_BASE = 'https://huggingface.co';
-export const TRANSFORMERS_CACHE = 'transformers-cache';
-export const VOICE_FILE_BYTES = 522240;
+export const MODEL_CACHE = 'read-sparrow-models';
 export const DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024;
 
-import type { ModelVariant } from '../shared/model-plan';
+/** Where earlier versions (Kokoro-82M through transformers.js) kept their files. */
+export const LEGACY_CACHE = 'transformers-cache';
+export const LEGACY_DOWNLOAD_DB = 'kokoro-downloads';
 
-export type { ModelVariant };
-
-/** All variants, for cleanup (and diagnostics). */
-export const MODEL_VARIANTS: readonly ModelVariant[] = ['fp32', 'q8', 'q4'];
+/** The one model pack: int8 weights (the vendor's default; its int4 export does not load in ORT). */
+export type ModelVariant = 'int8';
+export const MODEL_VARIANT: ModelVariant = 'int8';
+export const MODEL_VARIANTS: readonly ModelVariant[] = [MODEL_VARIANT];
 
 export interface ModelFileSpec {
-  /** Repo-relative path, e.g. `onnx/model.onnx`. */
+  /** Repo-relative path, e.g. `kitten_tts_2_nano_en.onnx`. */
   path: string;
-  /** Exact URL Transformers.js uses as its cache key. */
+  /** Pinned-revision URL; also the Cache API key. */
   url: string;
   /** Known size from the pinned revision; a HEAD request may refine it. */
   bytes?: number;
 }
 
 export function modelFileUrl(path: string): string {
-  return `${HF_BASE}/${KOKORO_REPO}/resolve/${KOKORO_REVISION}/${path}`;
+  return `${HF_BASE}/${KITTEN_REPO}/resolve/${KITTEN_REVISION}/${path}`;
 }
 
-export function voiceUrl(voiceId: string): string {
-  return modelFileUrl(`voices/${voiceId}.bin`);
+function spec(path: string, bytes: number): ModelFileSpec {
+  return { path, url: modelFileUrl(path), bytes };
 }
 
-export function modelVariantForDevice(device: 'webgpu' | 'wasm'): ModelVariant {
-  if (device === 'webgpu') return 'fp32';
-  // The product default is q8; `WASM_VARIANT=q4` builds exist only to measure the alternative.
-  return __WASM_VARIANT__;
+/** The ONNX model of a language (pinned revision sizes). */
+export function onnxFile(lang: Lang): ModelFileSpec {
+  return spec(`kitten_tts_2_nano_${lang}.onnx`, 17364795);
 }
 
-/** Transformers.js precision token for a variant (`q8` → `_quantized`, `q4` → `_q4`). */
-export function dtypeForVariant(variant: ModelVariant): 'fp32' | 'q8' | 'q4' {
-  return variant;
+/** The voice archive of a language: one float32 [510, 256] style table per voice. */
+export function voicesFile(lang: Lang): ModelFileSpec {
+  return spec(`voices_${lang}.npz`, lang === 'en' ? 5224846 : 2089950);
 }
 
-/** The ONNX file of a variant, with the pinned revision's size. */
-function modelFileOfVariant(variant: ModelVariant): ModelFileSpec {
-  switch (variant) {
-    case 'fp32':
-      return { path: 'onnx/model.onnx', url: modelFileUrl('onnx/model.onnx'), bytes: 325532171 };
-    case 'q4':
-      return { path: 'onnx/model_q4.onnx', url: modelFileUrl('onnx/model_q4.onnx'), bytes: 305215905 };
-    case 'q8':
-    default:
-      return {
-        path: 'onnx/model_quantized.onnx',
-        url: modelFileUrl('onnx/model_quantized.onnx'),
-        bytes: 92361055,
-      };
-  }
+/** Every file of the pack, in download order. */
+export function modelFiles(_variant: ModelVariant = MODEL_VARIANT): ModelFileSpec[] {
+  return [onnxFile('en'), voicesFile('en'), onnxFile('es'), voicesFile('es')];
 }
 
-/** Total bytes the variant needs (for the consent dialog / ER-4). */
-export function modelBytes(variant: ModelVariant): number {
+/** Total bytes the pack needs (for the consent dialog / ER-4). */
+export function modelBytes(variant: ModelVariant = MODEL_VARIANT): number {
   return modelFiles(variant).reduce((sum, file) => sum + (file.bytes ?? 0), 0);
-}
-
-/** Transformer.js file names for a variant, in download order. */
-export function modelFiles(variant: ModelVariant): ModelFileSpec[] {
-  return [
-    { path: 'config.json', url: modelFileUrl('config.json') },
-    { path: 'tokenizer.json', url: modelFileUrl('tokenizer.json') },
-    { path: 'tokenizer_config.json', url: modelFileUrl('tokenizer_config.json') },
-    modelFileOfVariant(variant),
-  ];
 }
 
 export interface DownloadProgress {
@@ -168,7 +147,7 @@ function isQuotaError(error: unknown): boolean {
 // IndexedDB store (default implementation)
 // ---------------------------------------------------------------------------------------------
 
-const DB_NAME = 'kokoro-downloads';
+const DB_NAME = 'model-downloads';
 const DB_VERSION = 1;
 const META_STORE = 'meta';
 const CHUNK_STORE = 'chunks';
@@ -292,7 +271,7 @@ function createIndexedDbStore(): DownloadStore {
 function createCacheApi(): CacheLike {
   let cachePromise: Promise<Cache> | null = null;
   const cache = (): Promise<Cache> => {
-    cachePromise ??= caches.open(TRANSFORMERS_CACHE);
+    cachePromise ??= caches.open(MODEL_CACHE);
     return cachePromise;
   };
   return {
@@ -380,7 +359,7 @@ async function probeFile(fetchImpl: FetchLike, url: string): Promise<Probe> {
 let repoTree: Promise<Map<string, RepoFileInfo>> | null = null;
 
 function repoTreeUrl(): string {
-  return `${HF_BASE}/api/models/${KOKORO_REPO}/tree/${KOKORO_REVISION}?recursive=true`;
+  return `${HF_BASE}/api/models/${KITTEN_REPO}/tree/${KITTEN_REVISION}?recursive=true`;
 }
 
 async function loadRepoTree(): Promise<Map<string, RepoFileInfo>> {
@@ -707,9 +686,9 @@ export async function downloadFile(spec: ModelFileSpec, deps: DownloadDeps = {})
 // Public API used by the engine
 // ---------------------------------------------------------------------------------------------
 
-/** True when every file of the variant is in the Cache API. Never touches the network. */
+/** True when every file of the pack is in the Cache API. Never touches the network. */
 export async function isModelCached(
-  variant: ModelVariant,
+  variant: ModelVariant = MODEL_VARIANT,
   cache: CacheLike = createCacheApi(),
 ): Promise<boolean> {
   try {
@@ -718,17 +697,6 @@ export async function isModelCached(
       if (response === undefined) return false;
     }
     return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function isVoiceCached(
-  voiceId: string,
-  cache: CacheLike = createCacheApi(),
-): Promise<boolean> {
-  try {
-    return (await cache.match(voiceUrl(voiceId))) !== undefined;
   } catch {
     return false;
   }
@@ -753,9 +721,9 @@ async function checkStorageBudget(total: number): Promise<void> {
   }
 }
 
-/** Downloads every file of `variant` (resuming partial files). */
+/** Downloads every file of the pack (resuming partial files). */
 export async function downloadModel(
-  variant: ModelVariant,
+  variant: ModelVariant = MODEL_VARIANT,
   deps: DownloadDeps = {},
 ): Promise<void> {
   const files = modelFiles(variant);
@@ -779,43 +747,25 @@ export async function downloadModel(
   }
 }
 
-/** Cached text file (tokenizer.json, config.json); throws when the model is not downloaded. */
-export async function readCachedText(
-  path: string,
+/** A cached pack file's bytes; throws when the pack is not downloaded. */
+export async function readCachedBytes(
+  file: ModelFileSpec,
   cache: CacheLike = createCacheApi(),
-): Promise<string> {
-  const response = await cache.match(modelFileUrl(path));
+): Promise<ArrayBuffer> {
+  const response = await cache.match(file.url);
   if (response === undefined) {
-    throw new DownloadError('http', `Model file ${path} is not cached`);
+    throw new DownloadError('http', `Model file ${file.path} is not cached`);
   }
-  return await response.text();
-}
-
-/** Downloads and caches one voice file, if not already present. */
-export async function ensureVoice(voiceId: string, deps: DownloadDeps = {}): Promise<void> {
-  await downloadFile(
-    { path: `voices/${voiceId}.bin`, url: voiceUrl(voiceId), bytes: VOICE_FILE_BYTES },
-    deps,
-  );
-}
-
-/** Reads a cached voice file as Float32Array (510 × 256). */
-export async function readVoice(
-  voiceId: string,
-  cache: CacheLike = createCacheApi(),
-): Promise<Float32Array | undefined> {
-  const response = await cache.match(voiceUrl(voiceId));
-  if (response === undefined) return undefined;
   const buffer = await response.arrayBuffer();
-  if (buffer.byteLength !== VOICE_FILE_BYTES) {
-    throw new DownloadError('size', `Voice ${voiceId} has an unexpected size (${buffer.byteLength})`);
+  if (file.bytes !== undefined && buffer.byteLength !== file.bytes) {
+    throw new DownloadError('size', `Model file ${file.path} has an unexpected size (${buffer.byteLength})`);
   }
-  return new Float32Array(buffer);
+  return buffer;
 }
 
-/** Bytes stored in the cache for a variant's files (0 for missing files). Never touches the network. */
+/** Bytes stored in the cache for the pack's files (0 for missing files). Never touches the network. */
 export async function cachedBytes(
-  variant: ModelVariant,
+  variant: ModelVariant = MODEL_VARIANT,
   cache: CacheLike = createCacheApi(),
 ): Promise<number> {
   let total = 0;
@@ -831,71 +781,35 @@ export async function cachedBytes(
   return total;
 }
 
-/** The subset of `voiceIds` present in the cache, and their total size. */
-export async function cachedVoices(
-  voiceIds: readonly string[],
-  cache: CacheLike = createCacheApi(),
-): Promise<{ voices: string[]; bytes: number }> {
-  const voices: string[] = [];
-  let bytes = 0;
-  for (const voiceId of voiceIds) {
-    try {
-      const response = await cache.match(voiceUrl(voiceId));
-      if (response === undefined) continue;
-      voices.push(voiceId);
-      bytes += Number(response.headers.get('content-length') ?? VOICE_FILE_BYTES) || VOICE_FILE_BYTES;
-    } catch {
-      // Ignore broken entries.
-    }
-  }
-  return { voices, bytes };
-}
-
-/**
- * Deletes one variant's ONNX file (cached and staged). The small shared files (config, tokenizer)
- * go too once no other variant is cached, so "delete everything" really frees everything.
- */
-export async function deleteVariant(
-  variant: ModelVariant,
-  deps: Pick<DownloadDeps, 'store' | 'cache'> = {},
-): Promise<void> {
+/** Removes the pack's files (cached and staged). */
+export async function clearModel(deps: Pick<DownloadDeps, 'store' | 'cache'> = {}): Promise<void> {
   const cache = deps.cache ?? createCacheApi();
   const store = deps.store ?? createIndexedDbStore();
-  const onnx = modelFileOfVariant(variant);
-  await cache.delete(onnx.url).catch(() => false);
-  await store.deleteChunks(onnx.path);
-  await store.deleteMeta(onnx.path);
-  const others = MODEL_VARIANTS.filter((other) => other !== variant);
-  const anyLeft = (
-    await Promise.all(others.map(async (other) => (await cache.match(modelFileOfVariant(other).url)) !== undefined))
-  ).some(Boolean);
-  if (anyLeft) return;
-  for (const file of modelFiles(variant)) {
-    if (file.path === onnx.path) continue;
-    await cache.delete(file.url).catch(() => false);
-  }
-}
-
-/** Removes the model files, cached voices and any partial downloads. */
-export async function clearModel(
-  deps: Pick<DownloadDeps, 'store' | 'cache'> = {},
-  voiceIds: readonly string[] = [],
-): Promise<void> {
-  const cache = deps.cache ?? createCacheApi();
-  const store = deps.store ?? createIndexedDbStore();
-  const urls = new Set<string>();
-  for (const variant of MODEL_VARIANTS) {
-    for (const file of modelFiles(variant)) urls.add(file.url);
-  }
-  for (const voiceId of voiceIds) urls.add(voiceUrl(voiceId));
-  for (const url of urls) {
+  for (const file of modelFiles()) {
     try {
-      await cache.delete(url);
+      await cache.delete(file.url);
     } catch {
       // A missing entry is fine.
     }
   }
   await store.clear();
+}
+
+/**
+ * Deletes what earlier versions downloaded (the Kokoro model, 92–326 MB, and its voices) and their
+ * staged partial downloads. Idempotent; failures are ignored (nothing depends on the old files).
+ */
+export async function removeLegacyModelFiles(): Promise<void> {
+  try {
+    if (typeof caches !== 'undefined') await caches.delete(LEGACY_CACHE);
+  } catch {
+    // Ignore: an inaccessible cache cannot be cleaned and is not used.
+  }
+  try {
+    if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase(LEGACY_DOWNLOAD_DB);
+  } catch {
+    // Ignore for the same reason.
+  }
 }
 
 /** Creates an in-memory store; used by tests and by the Node smoke script. */

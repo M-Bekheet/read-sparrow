@@ -1,55 +1,52 @@
 /**
- * M0 feasibility smoke test (dev only): runs the real Kokoro ONNX model on CPU through
- * @huggingface/transformers in Node, using the same G2P, tokenizer, model call and timing code as
- * the extension, writes WAV files to a temp folder and prints word timings plus the real-time
- * factor. Bundled and launched by `scripts/engine-smoke.mjs` (Node cannot import the extension's
- * TypeScript directly).
+ * Engine smoke test (dev only): runs the extension's real `KittenEngine` (same G2P, tokenizer,
+ * ONNX Runtime Web WASM backend, trims, time-stretch and timing code) in Node, writes WAV files and
+ * prints word timings plus the real-time factor. Bundled and launched by `scripts/engine-smoke.mjs`
+ * (Node cannot import the extension's TypeScript directly).
+ *
+ * The model files are fetched once from the pinned Hugging Face revision into a folder-backed cache
+ * (the browser uses the Cache API); later runs are offline.
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { StyleTextToSpeech2Model, Tensor, env } from '@huggingface/transformers';
-import { KOKORO_REPO, KOKORO_REVISION } from '../src/engine/download';
-import { phonemizeEnglish } from '../src/engine/g2p-en';
-import { phonemizeSpanish } from '../src/engine/g2p-es';
-import { buildTokenChunks, vocabFromTokenizerJson, type TokenChunk, type Vocab } from '../src/engine/tokenize';
-import { KOKORO_SAMPLE_RATE, wordTimingsFromDurations } from '../src/engine/timing';
-import type { Phonemes } from '../src/engine/text';
-import type { WordTiming } from '../src/engine/types';
+import { modelFiles, type CacheLike } from '../src/engine/download';
+import { KittenEngine } from '../src/engine/kitten';
+import type { Lang } from '../src/shared/languages';
 
-interface SpeechModel {
-  (inputs: Record<string, Tensor>): Promise<{ waveform?: Tensor; durations?: Tensor }>;
-  dispose?: () => Promise<void>;
-}
+declare const SMOKE_DIR: string;
 
 interface Case {
-  lang: 'en' | 'es';
+  lang: Lang;
   voice: string;
   text: string;
   speed?: number;
 }
 
 const CASES: Case[] = [
-  { lang: 'en', voice: 'af_heart', text: 'The quick brown fox jumps over the lazy dog.' },
-  { lang: 'es', voice: 'ef_dora', text: 'El rápido zorro marrón salta sobre el perro perezoso.' },
-  // Also checks that the model's native speed input scales the duration output (PRD SP-1/SP-2).
-  {
-    lang: 'en',
-    voice: 'af_heart',
-    text: 'The quick brown fox jumps over the lazy dog.',
-    speed: 1.5,
-  },
+  { lang: 'en', voice: 'eleanor', text: 'The quick brown fox jumps over the lazy dog.' },
+  { lang: 'es', voice: 'sofia', text: 'El rápido zorro marrón salta sobre el perro perezoso.' },
+  { lang: 'en', voice: 'otis', text: 'The quick brown fox jumps over the lazy dog.', speed: 2 },
 ];
 
-function numbersOf(tensor: Tensor | undefined): number[] {
-  if (tensor === undefined) return [];
-  const data = tensor.data;
-  if (data instanceof Float32Array) return Array.from(data);
-  if (data instanceof Int32Array) return Array.from(data);
-  if (data instanceof BigInt64Array) return Array.from(data, (value) => Number(value));
-  if (data instanceof Uint8Array) return Array.from(data);
-  return [];
+function fileCache(dir: string): CacheLike {
+  mkdirSync(dir, { recursive: true });
+  const pathOf = (url: string) => join(dir, encodeURIComponent(url));
+  return {
+    match: async (url) => (existsSync(pathOf(url)) ? new Response(readFileSync(pathOf(url))) : undefined),
+    put: async (url, response) => writeFileSync(pathOf(url), new Uint8Array(await response.arrayBuffer())),
+    delete: async () => false,
+  };
+}
+
+async function fill(cache: CacheLike): Promise<void> {
+  for (const file of modelFiles()) {
+    if ((await cache.match(file.url)) !== undefined) continue;
+    console.log(`Downloading ${file.path} (${((file.bytes ?? 0) / 1e6).toFixed(1)} MB)…`);
+    const response = await fetch(file.url);
+    if (!response.ok) throw new Error(`Cannot fetch ${file.path}: HTTP ${response.status}`);
+    await cache.put(file.url, response);
+  }
 }
 
 function writeWav(path: string, samples: Float32Array, sampleRate: number): void {
@@ -74,143 +71,49 @@ function writeWav(path: string, samples: Float32Array, sampleRate: number): void
   writeFileSync(path, buffer);
 }
 
-async function fetchVocab(): Promise<Vocab> {
-  const url = `https://huggingface.co/${KOKORO_REPO}/resolve/${KOKORO_REVISION}/tokenizer.json`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Cannot fetch tokenizer.json: HTTP ${response.status}`);
-  return vocabFromTokenizerJson(await response.json());
-}
-
-async function synthesize(
-  model: SpeechModel,
-  vocab: Vocab,
-  voiceData: Float32Array,
-  phonemes: Phonemes,
-  speed: number,
-): Promise<{ audio: Float32Array; durations: number[]; tokenWords: number[]; chunks: TokenChunk[] }> {
-  const chunks = buildTokenChunks(phonemes.phonemes, phonemes.charToWord, vocab);
-  const audioParts: Float32Array[] = [];
-  const durations: number[] = [];
-  const tokenWords: number[] = [];
-  for (const chunk of chunks) {
-    const tokenCount = chunk.inputIds.length;
-    const styleRow = Math.min(Math.max(tokenCount - 2, 0), 509);
-    const style = new Tensor('float32', voiceData.slice(styleRow * 256, styleRow * 256 + 256), [1, 256]);
-    const inputIds = new Tensor('int64', BigInt64Array.from(chunk.inputIds, (id) => BigInt(id)), [1, tokenCount]);
-    const speedTensor = new Tensor('float32', Float32Array.of(speed), [1]);
-    const output = await model({ input_ids: inputIds, style, speed: speedTensor });
-    const waveform = output.waveform?.data;
-    if (!(waveform instanceof Float32Array)) throw new Error('model returned no waveform');
-    audioParts.push(waveform);
-    const chunkDurations = numbersOf(output.durations);
-    if (chunkDurations.length !== tokenCount) {
-      throw new Error(`durations length ${chunkDurations.length} != token count ${tokenCount}`);
-    }
-    durations.push(...chunkDurations);
-    tokenWords.push(...chunk.tokenWords);
-  }
-  let total = 0;
-  for (const part of audioParts) total += part.length;
-  const audio = new Float32Array(total);
-  let offset = 0;
-  for (const part of audioParts) {
-    audio.set(part, offset);
-    offset += part.length;
-  }
-  return { audio, durations, tokenWords, chunks };
-}
-
 async function main(): Promise<void> {
   const startedAt = performance.now();
-  env.allowLocalModels = false;
-  env.allowRemoteModels = true;
-  env.useBrowserCache = false;
-  env.useFSCache = true;
+  console.log(`Kitten smoke test — Node ${process.version}, ONNX Runtime Web (WASM, 1 thread)`);
+  const cache = fileCache(join(SMOKE_DIR, 'models'));
+  await fill(cache);
 
-  console.log(`Kokoro smoke test — Node ${process.version}, CPU, q8`);
-  console.log('Fetching tokenizer.json…');
-  const vocab = await fetchVocab();
-  console.log(`Vocabulary: ${vocab.byChar.size} characters`);
-
-  console.log('Loading model (downloads ~92 MB on first run)…');
-  const model = (await StyleTextToSpeech2Model.from_pretrained(KOKORO_REPO, {
-    revision: KOKORO_REVISION,
-    device: 'cpu',
-    dtype: 'q8',
-    progress_callback: (info: { status?: string; file?: string; progress?: number }) => {
-      if (info.status === 'progress' && info.file !== undefined) {
-        process.stdout.write(`\r  ${info.file} ${Math.round(info.progress ?? 0)}%   `);
-      }
-    },
-  })) as unknown as SpeechModel;
-  process.stdout.write('\n');
-  const loadSeconds = (performance.now() - startedAt) / 1000;
-  console.log(`Model ready in ${loadSeconds.toFixed(1)} s`);
-
-  const outDir = join(tmpdir(), 'kokoro-read-aloud-smoke');
+  const engine = new KittenEngine({ cache });
+  await engine.load({});
+  console.log(`Model ready in ${((performance.now() - startedAt) / 1000).toFixed(1)} s`);
+  const outDir = join(SMOKE_DIR, 'wav');
   mkdirSync(outDir, { recursive: true });
   console.log(`WAV output: ${outDir}`);
 
   for (const testCase of CASES) {
-    const phonemes = testCase.lang === 'en' ? await phonemizeEnglish(testCase.text, 'en-us') : phonemizeSpanish(testCase.text);
-    const voiceUrl = `https://huggingface.co/${KOKORO_REPO}/resolve/${KOKORO_REVISION}/voices/${testCase.voice}.bin`;
-    const voiceResponse = await fetch(voiceUrl);
-    if (!voiceResponse.ok) throw new Error(`Cannot fetch voice ${testCase.voice}: HTTP ${voiceResponse.status}`);
-    const voiceData = new Float32Array(await voiceResponse.arrayBuffer());
-    if (voiceData.length !== 510 * 256) {
-      throw new Error(`Voice ${testCase.voice} has ${voiceData.length} floats, expected ${510 * 256}`);
-    }
-
     const speed = testCase.speed ?? 1;
     const synthesisStartedAt = performance.now();
-    const { audio, durations, tokenWords, chunks } = await synthesize(model, vocab, voiceData, phonemes, speed);
+    const result = await engine.synthesize({ text: testCase.text, lang: testCase.lang, voice: testCase.voice, speed });
     const synthesisSeconds = (performance.now() - synthesisStartedAt) / 1000;
-    const audioSeconds = audio.length / KOKORO_SAMPLE_RATE;
-    const durationSum = durations.reduce((sum, value) => sum + value, 0) / 40;
-
-    const words: WordTiming[] | undefined = wordTimingsFromDurations({
-      durations,
-      tokenWords,
-      words: phonemes.words,
-      sampleCount: audio.length,
-      sampleRate: KOKORO_SAMPLE_RATE,
-    });
-
+    const audioSeconds = result.audio.length / result.sampleRate;
     const suffix = speed === 1 ? '' : `-speed${speed}`;
     const wavPath = join(outDir, `${testCase.lang}-${testCase.voice}${suffix}.wav`);
-    writeWav(wavPath, audio, KOKORO_SAMPLE_RATE);
+    writeWav(wavPath, result.audio, result.sampleRate);
 
     console.log(`\n[${testCase.lang}] ${testCase.text}`);
     console.log(
-      `  voice ${testCase.voice}, speed ${speed}, ${chunks.length} model call(s), ${tokenWords.length} tokens`,
-    );
-    console.log(`  phonemes: ${phonemes.phonemes}`);
-    console.log(
-      `  audio ${audioSeconds.toFixed(2)} s, duration sum ${durationSum.toFixed(2)} s ` +
-        `(${((durationSum / audioSeconds) * 100).toFixed(1)}%), synthesis ${synthesisSeconds.toFixed(2)} s, ` +
-        `RTF ${(synthesisSeconds / audioSeconds).toFixed(2)}`,
+      `  voice ${testCase.voice}, speed ${speed}: audio ${audioSeconds.toFixed(2)} s, ` +
+        `synthesis ${synthesisSeconds.toFixed(2)} s, RTF ${(synthesisSeconds / audioSeconds).toFixed(2)}`,
     );
     console.log(`  WAV: ${wavPath}`);
-    if (words === undefined) {
+    if (result.words === undefined) {
       console.log('  WORD TIMINGS: rejected by validation (the UI would use estimated mode)');
-    } else {
-      console.log(`  ${words.length} word timings:`);
-      console.log('    #  start    end      word');
-      for (const [index, timing] of words.entries()) {
-        const word = testCase.text.slice(timing.charStart, timing.charEnd);
-        console.log(
-          `    ${String(index).padStart(2)} ${timing.start.toFixed(3)} s  ${timing.end.toFixed(3)} s  "${word}"`,
-        );
-      }
+      continue;
+    }
+    for (const [index, timing] of result.words.entries()) {
+      const word = testCase.text.slice(timing.charStart, timing.charEnd);
+      console.log(`    ${String(index).padStart(2)} ${timing.start.toFixed(3)} s  ${timing.end.toFixed(3)} s  "${word}"`);
     }
   }
-
-  const totalSeconds = (performance.now() - startedAt) / 1000;
-  console.log(`\nTotal wall time ${totalSeconds.toFixed(1)} s`);
-  await model.dispose?.();
+  console.log(`\nTotal wall time ${((performance.now() - startedAt) / 1000).toFixed(1)} s`);
+  await engine.dispose?.();
 }
 
 main().catch((error) => {
-  console.error('\nSmoke test failed:', error instanceof Error ? error.stack ?? error.message : error);
+  console.error('\nSmoke test failed:', error instanceof Error ? (error.stack ?? error.message) : error);
   process.exit(1);
 });

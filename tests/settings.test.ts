@@ -5,8 +5,6 @@ import {
   MAX_SPEED,
   MIN_SPEED,
   clampSpeed,
-  effectiveSpeed,
-  isEngineDevice,
   isLangOverride,
   normalizeLocalSettings,
   normalizeSyncSettings,
@@ -17,7 +15,7 @@ import {
 describe('settings defaults', () => {
   it('matches the storage contract', () => {
     expect(DEFAULT_SYNC_SETTINGS).toEqual({
-      voiceByLang: { en: 'af_heart', es: 'ef_dora' },
+      voiceByLang: { en: 'eleanor', es: 'sofia' },
       speed: 1,
       langOverride: 'auto',
       autoScroll: true,
@@ -25,10 +23,6 @@ describe('settings defaults', () => {
       highlightColor: '#4338ca',
     });
     expect(DEFAULT_LOCAL_SETTINGS).toEqual({
-      backend: 'auto',
-      modelVariant: 'auto',
-      gpuFailed: false,
-      lastDevice: null,
       modelDownloaded: false,
       playerPosition: null,
       idleUnloadMin: 5,
@@ -46,7 +40,7 @@ describe('settings defaults', () => {
 
   it('merges partial sync settings and repairs invalid fields', () => {
     const normalized = normalizeSyncSettings({
-      voiceByLang: { en: 'ef_dora', es: 'nope' },
+      voiceByLang: { en: 'sofia', es: 'nope' },
       speed: 9,
       langOverride: 'fr',
       autoScroll: 'yes',
@@ -54,7 +48,7 @@ describe('settings defaults', () => {
       highlightColor: 'red',
     });
     expect(normalized).toEqual({
-      voiceByLang: { en: 'af_heart', es: 'ef_dora' },
+      voiceByLang: { en: 'eleanor', es: 'sofia' },
       speed: MAX_SPEED,
       langOverride: 'auto',
       autoScroll: true,
@@ -63,17 +57,15 @@ describe('settings defaults', () => {
     });
     expect(normalizeSyncSettings({ highlightColor: '#EAB308' }).highlightColor).toBe('#eab308');
 
+    // Voices saved by 1.0.x (Kokoro ids) become the new defaults.
     expect(normalizeSyncSettings({ voiceByLang: { en: 'bf_emma', es: 'em_santa' } }).voiceByLang).toEqual({
-      en: 'bf_emma',
-      es: 'ef_dora',
+      en: 'eleanor',
+      es: 'sofia',
     });
-  });
-
-  it('caps the effective speed at 2× on WASM only (D4)', () => {
-    expect(effectiveSpeed(3, 'webgpu')).toBe(3);
-    expect(effectiveSpeed(3, 'wasm')).toBe(2);
-    expect(effectiveSpeed(1.5, 'wasm')).toBe(1.5);
-    expect(effectiveSpeed(9, 'none')).toBe(MAX_SPEED);
+    expect(normalizeSyncSettings({ voiceByLang: { en: 'danny', es: 'mateo' } }).voiceByLang).toEqual({
+      en: 'danny',
+      es: 'mateo',
+    });
   });
 
   it('keeps only known idle-unload choices', () => {
@@ -93,24 +85,13 @@ describe('settings defaults', () => {
   });
 
   it('normalizes local settings and player position', () => {
-    expect(normalizeLocalSettings({ backend: 'wasm', modelVariant: 'fp32', modelDownloaded: true })).toEqual({
-      backend: 'wasm',
-      modelVariant: 'fp32',
-      gpuFailed: false,
-      lastDevice: null,
+    // 1.0.x engine keys (backend, model variant, GPU failure) are dropped.
+    expect(normalizeLocalSettings({ backend: 'wasm', modelVariant: 'fp32', gpuFailed: true, modelDownloaded: true })).toEqual({
       modelDownloaded: true,
       playerPosition: null,
       idleUnloadMin: 5,
       successfulSessions: 0,
       ratingPromptDone: false,
-    });
-    expect(normalizeLocalSettings({ backend: 'cpu', modelVariant: 'fp16' })).toMatchObject({
-      backend: 'auto',
-      modelVariant: 'auto',
-    });
-    expect(normalizeLocalSettings({ gpuFailed: 'yes', lastDevice: 'npu' })).toMatchObject({
-      gpuFailed: false,
-      lastDevice: null,
     });
     expect(normalizeLocalSettings({ playerPosition: { x: 12, y: 8 } }).playerPosition).toEqual({ x: 12, y: 8 });
     expect(normalizeLocalSettings({ playerPosition: { x: 'left', y: 8 } }).playerPosition).toBeNull();
@@ -121,9 +102,6 @@ describe('settings defaults', () => {
     expect(isLangOverride('auto')).toBe(true);
     expect(isLangOverride('es')).toBe(true);
     expect(isLangOverride('fr')).toBe(false);
-    expect(isEngineDevice('webgpu')).toBe(true);
-    expect(isEngineDevice('wasm')).toBe(true);
-    expect(isEngineDevice('gpu')).toBe(false);
   });
 });
 
@@ -136,8 +114,8 @@ describe('setting resolution', () => {
   });
 
   it('resolves a voice per language, falling back to the default', () => {
-    const settings = { ...DEFAULT_SYNC_SETTINGS, voiceByLang: { en: 'bf_emma', es: 'bogus' } };
-    expect(resolveVoice(settings, 'en')).toBe('bf_emma');
-    expect(resolveVoice(settings, 'es')).toBe('ef_dora');
+    const settings = { ...DEFAULT_SYNC_SETTINGS, voiceByLang: { en: 'max', es: 'bogus' } };
+    expect(resolveVoice(settings, 'en')).toBe('max');
+    expect(resolveVoice(settings, 'es')).toBe('sofia');
   });
 });

@@ -2,26 +2,26 @@
  * Word timings from the model's `durations` output, plus the character-proportional estimate used
  * when timings are missing or fail validation (PRD HL-2).
  *
- * The timestamped Kokoro export returns one duration per input token in 25 ms frames (40 frames per
- * second) at any `speed`; the leading pad token has its own duration. Word time is therefore the
- * cumulative sum of the durations of the tokens before and including the word's tokens.
+ * The model returns one duration per input token, in frames, at any `speed`; the leading pad token
+ * has its own duration. Word time is therefore the cumulative sum of the durations of the tokens
+ * before and including the word's tokens. Kitten's frame length is derived from each output
+ * (samples ÷ total frames), as the vendor implementation does, instead of being a constant.
  */
 
 import type { WordTiming } from './types';
 import type { WordSpan } from './text';
 
-export const KOKORO_SAMPLE_RATE = 24000;
-/** 40 duration units per second. */
-export const FRAME_RATE = 40;
-export const FRAME_SECONDS = 1 / FRAME_RATE;
+export const SAMPLE_RATE = 24000;
 /** HeadTTS-style small negative start offset so the highlight does not lag the first phoneme. */
 export const START_OFFSET_SECONDS = 0.01;
 /** Audio length may differ from the duration sum by this fraction before timings are rejected. */
 export const DURATION_TOLERANCE = 0.1;
 
 export interface DurationTimingInput {
-  /** One duration per input token (frames at 40/s), including the pad tokens. */
+  /** One duration per input token (frames), including the pad and end tokens. */
   durations: ArrayLike<number>;
+  /** Seconds per duration frame. */
+  frameSeconds: number;
   /** Word index per input token, -1 for pads, spaces and punctuation. */
   tokenWords: readonly number[];
   /** Source span per word index. */
@@ -43,8 +43,14 @@ function round(seconds: number): number {
  */
 export function wordTimingsFromDurations(input: DurationTimingInput): WordTiming[] | undefined {
   const { durations, tokenWords, words, sampleCount } = input;
-  const sampleRate = input.sampleRate ?? KOKORO_SAMPLE_RATE;
-  if (durations.length === 0 || durations.length !== tokenWords.length || sampleCount <= 0) {
+  const sampleRate = input.sampleRate ?? SAMPLE_RATE;
+  const frameSeconds = input.frameSeconds;
+  if (
+    durations.length === 0 ||
+    durations.length !== tokenWords.length ||
+    sampleCount <= 0 ||
+    !(frameSeconds > 0)
+  ) {
     return undefined;
   }
 
@@ -54,7 +60,7 @@ export function wordTimingsFromDurations(input: DurationTimingInput): WordTiming
   for (let index = 0; index < durations.length; index += 1) {
     const frames = durations[index];
     if (frames === undefined || !Number.isFinite(frames) || frames < 0) return undefined;
-    const seconds = frames * FRAME_SECONDS;
+    const seconds = frames * frameSeconds;
     const word = tokenWords[index] ?? -1;
     if (word >= 0) {
       if (!startByWord.has(word)) startByWord.set(word, time);

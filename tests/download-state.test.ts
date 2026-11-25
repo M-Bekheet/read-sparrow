@@ -19,9 +19,9 @@ describe('download state machine', () => {
   it('absent → checking → downloading → installed', () => {
     const state = run([
       { type: 'inventory', installed: false },
-      { type: 'start', variant: 'q8' },
+      { type: 'start', variant: 'int8' },
       { type: 'space', neededBytes: 92 * MB, availableBytes: 10_000 * MB },
-      { type: 'progress', variant: 'q8', loaded: 46 * MB, total: 92 * MB, bytesPerSecond: 4 * MB },
+      { type: 'progress', variant: 'int8', loaded: 46 * MB, total: 92 * MB, bytesPerSecond: 4 * MB },
     ]);
     expect(state).toMatchObject({ kind: 'downloading', loaded: 46 * MB });
     expect(describeDownload(state)).toMatchObject({ fraction: 0.5, secondary: 'cancel' });
@@ -31,7 +31,7 @@ describe('download state machine', () => {
 
   it('warns about low space and lets the user proceed or cancel', () => {
     const low = run([
-      { type: 'start', variant: 'fp32' },
+      { type: 'start', variant: 'int8' },
       { type: 'space', neededBytes: 326 * MB, availableBytes: 400 * MB },
     ]);
     expect(low.kind).toBe('lowSpace');
@@ -42,7 +42,7 @@ describe('download state machine', () => {
 
   it('treats an unknown estimate as enough space', () => {
     const state = run([
-      { type: 'start', variant: 'q8' },
+      { type: 'start', variant: 'int8' },
       { type: 'space', neededBytes: 92 * MB, availableBytes: null },
     ]);
     expect(state.kind).toBe('downloading');
@@ -50,19 +50,19 @@ describe('download state machine', () => {
 
   it('cancel mid-download offers Resume with the bytes kept', () => {
     const state = run([
-      { type: 'start', variant: 'q8' },
+      { type: 'start', variant: 'int8' },
       { type: 'space', neededBytes: 92 * MB, availableBytes: null },
-      { type: 'progress', variant: 'q8', loaded: 30 * MB, total: 92 * MB },
+      { type: 'progress', variant: 'int8', loaded: 30 * MB, total: 92 * MB },
       { type: 'cancelled' },
     ]);
     expect(state).toMatchObject({ kind: 'cancelled', loaded: 30 * MB });
     expect(describeDownload(state).primary).toBe('resume');
     // Resume goes through the same space check.
-    expect(reduceDownload(state, { type: 'start', variant: 'q8' }).kind).toBe('checking');
+    expect(reduceDownload(state, { type: 'start', variant: 'int8' }).kind).toBe('checking');
   });
 
   it('maps failures to plain-language errors with Retry', () => {
-    const base = run([{ type: 'start', variant: 'q8' }, { type: 'space', neededBytes: 1, availableBytes: null }]);
+    const base = run([{ type: 'start', variant: 'int8' }, { type: 'space', neededBytes: 1, availableBytes: null }]);
     const offline = reduceDownload(base, { type: 'failed', code: 'offline', message: 'x' });
     expect(offline).toMatchObject({ kind: 'error', reason: 'offline' });
     expect(describeDownload(offline).text).toContain("You're offline");
@@ -72,7 +72,7 @@ describe('download state machine', () => {
   });
 
   it('an inventory answer never interrupts a running download', () => {
-    const downloading = run([{ type: 'progress', variant: 'q8', loaded: 1, total: 2 }]);
+    const downloading = run([{ type: 'progress', variant: 'int8', loaded: 1, total: 2 }]);
     expect(reduceDownload(downloading, { type: 'inventory', installed: false })).toBe(downloading);
   });
 
@@ -80,9 +80,9 @@ describe('download state machine', () => {
     const state = reduceDownload(INITIAL_DOWNLOAD_STATE, {
       type: 'inventory',
       installed: false,
-      active: { variant: 'fp32', loaded: 10, total: 100 },
+      active: { variant: 'int8', loaded: 10, total: 100 },
     });
-    expect(state).toMatchObject({ kind: 'downloading', variant: 'fp32' });
+    expect(state).toMatchObject({ kind: 'downloading', variant: 'int8' });
   });
 
   it('ignores events that do not apply', () => {

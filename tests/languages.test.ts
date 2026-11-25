@@ -10,7 +10,6 @@ import {
   isLangTagSupported,
   moreVoices,
   normalizeVoiceForLang,
-  phonemizerForVoice,
   selectableVoices,
   voiceSupportsLang,
 } from '../src/shared/languages';
@@ -52,55 +51,39 @@ describe('language data', () => {
     }
   });
 
-  it('uses af_heart and ef_dora as defaults, both selectable', () => {
-    expect(defaultVoiceFor('en')).toBe('af_heart');
-    expect(defaultVoiceFor('es')).toBe('ef_dora');
-    expect(voiceSupportsLang('af_heart', 'en')).toBe(true);
-    expect(voiceSupportsLang('ef_dora', 'es')).toBe(true);
+  it('uses the vendor defaults (Eleanor, Sofia), both selectable', () => {
+    expect(defaultVoiceFor('en')).toBe('eleanor');
+    expect(defaultVoiceFor('es')).toBe('sofia');
+    expect(voiceSupportsLang('eleanor', 'en')).toBe(true);
+    expect(voiceSupportsLang('sofia', 'es')).toBe(true);
   });
 
-  it('hides em_santa from the Spanish picker but keeps it in the data', () => {
-    expect(getVoice('em_santa')?.hidden).toBe(true);
-    expect(curatedVoices('es').map((voice) => voice.id)).toEqual(['ef_dora', 'em_alex']);
-    expect(selectableVoices('es').map((voice) => voice.id)).not.toContain('em_santa');
-    expect(LANGUAGES.es.voices.map((voice) => voice.id).sort()).toEqual(['ef_dora', 'em_alex', 'em_santa']);
-  });
-
-  it('lists English voices under curated first and "more voices" after', () => {
-    const curated = curatedVoices('en').map((voice) => voice.id);
-    const more = moreVoices('en').map((voice) => voice.id);
-    expect(curated).toEqual([
-      'af_heart',
-      'af_bella',
-      'af_nicole',
-      'am_michael',
-      'am_fenrir',
-      'bf_emma',
-      'bm_george',
+  it('offers every Kitten voice: 10 English, 4 Spanish, in the vendor order', () => {
+    expect(curatedVoices('en').map((voice) => voice.id)).toEqual([
+      'eleanor',
+      'martha',
+      'serena',
+      'iris',
+      'grace',
+      'edith',
+      'otis',
+      'vincent',
+      'max',
+      'danny',
     ]);
-    expect(selectableVoices('en').map((voice) => voice.id)).toEqual([...curated, ...more]);
-    // Full kokoro-js English list: 20 American + 8 British voices.
-    expect(LANGUAGES.en.voices).toHaveLength(28);
-    expect(more).toHaveLength(21);
-    expect(more).not.toContain('af_heart');
+    expect(curatedVoices('es').map((voice) => voice.id)).toEqual(['sofia', 'elena', 'pablo', 'mateo']);
+    expect(moreVoices('en')).toEqual([]);
+    expect(selectableVoices('es')).toHaveLength(4);
   });
 
-  it('repairs unknown, hidden and wrong-language voice ids', () => {
-    expect(normalizeVoiceForLang('af_bella', 'en')).toBe('af_bella');
-    expect(normalizeVoiceForLang('ef_dora', 'en')).toBe('af_heart');
-    expect(normalizeVoiceForLang('af_heart', 'es')).toBe('ef_dora');
-    expect(normalizeVoiceForLang('em_santa', 'es')).toBe('ef_dora');
-    expect(normalizeVoiceForLang('nope', 'en')).toBe('af_heart');
-    expect(normalizeVoiceForLang(42, 'es')).toBe('ef_dora');
-  });
-
-  it('maps voice prefixes to phonemizer locales', () => {
-    expect(phonemizerForVoice('af_heart')).toBe('en-us');
-    expect(phonemizerForVoice('am_michael')).toBe('en-us');
-    expect(phonemizerForVoice('bf_emma')).toBe('en');
-    expect(phonemizerForVoice('bm_george')).toBe('en');
-    expect(phonemizerForVoice('ef_dora')).toBe('es');
-    expect(phonemizerForVoice('em_santa')).toBe('es');
+  it('repairs unknown, old (Kokoro) and wrong-language voice ids', () => {
+    expect(normalizeVoiceForLang('martha', 'en')).toBe('martha');
+    expect(normalizeVoiceForLang('sofia', 'en')).toBe('eleanor');
+    expect(normalizeVoiceForLang('eleanor', 'es')).toBe('sofia');
+    // Voices stored by 1.0.x (Kokoro) fall back to the defaults.
+    expect(normalizeVoiceForLang('af_heart', 'en')).toBe('eleanor');
+    expect(normalizeVoiceForLang('ef_dora', 'es')).toBe('sofia');
+    expect(normalizeVoiceForLang(42, 'es')).toBe('sofia');
   });
 
   it('detects supported languages from BCP-47 tags', () => {

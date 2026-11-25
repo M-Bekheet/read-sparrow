@@ -1,7 +1,7 @@
 /**
  * Small streaming SHA-256.
  *
- * `crypto.subtle.digest` only hashes a whole buffer, and the fp32 model is 326 MB: copying it into
+ * `crypto.subtle.digest` only hashes a whole buffer; copying a large model file into
  * one ArrayBuffer just to verify its integrity would roughly double peak memory. This
  * implementation hashes chunk by chunk (chunks come from IndexedDB or the network) with a fixed
  * 64-byte block buffer, so verification costs no extra memory.

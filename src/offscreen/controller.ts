@@ -17,7 +17,7 @@
  */
 
 import type { EngineError, SynthesisResult, WordTiming } from '../engine/types';
-import { KOKORO_REVISION, modelBytes, type ModelVariant } from '../engine/download';
+import { KITTEN_REVISION, MODEL_VARIANT, type ModelVariant } from '../engine/download';
 import {
   isBenchmarkEvent,
   isDownloadedEvent,
@@ -63,14 +63,11 @@ import {
   DEFAULT_SPEED,
   DEFAULT_SYNC_SETTINGS,
   clampSpeed,
-  effectiveSpeed,
   resolveVoice,
-  type EngineDevice as SettingsDevice,
   type LangOverride,
   type LocalSettings,
   type SyncSettings,
 } from '../shared/settings';
-import { deviceOption, type DeviceOption } from '../shared/model-plan';
 import {
   BLOCK_GAP_SECONDS,
   areValidWordTimings,
@@ -194,7 +191,6 @@ export interface PlaybackControllerDeps {
 /** TEST_HOOK builds only: synthesis measurement with no page text (ids, device and numbers). */
 export interface SynthesisStats {
   device: string;
-  dtype?: 'fp32' | 'q8' | 'q4';
   lang: Lang;
   voice: string;
   /** Synthesis seconds inside the worker (look-ahead queueing excluded). */
@@ -326,7 +322,6 @@ export interface ControllerSnapshot {
   buffered: number[];
   requested: number[];
   autoplay: boolean;
-  device: DeviceOption;
   downloadSizeBytes?: number;
 }
 
@@ -340,11 +335,9 @@ const RESYNC_COMMANDS: ReadonlySet<ContentCommand['type']> = new Set<ContentComm
 ]);
 
 const ONCE_NOTICES: ReadonlySet<NoticeKind> = new Set<NoticeKind>([
-  'slowerMode',
   'languageUnsupported',
   'slowDevice',
   'engineReloaded',
-  'speedCapped',
 ]);
 
 function formatMegabytes(bytes: number | undefined): string {
@@ -387,10 +380,8 @@ export class PlaybackController {
   private engine: EnginePort | null = null;
   private engineReady = false;
   private engineDevice: string = 'none';
-  private engineDtype: 'fp32' | 'q8' | 'q4' | undefined;
-  /** Machine-local engine settings (backend, variant, learned GPU failure). */
+  /** Machine-local settings (download hint, idle unload). */
   private local: LocalSettings = { ...DEFAULT_LOCAL_SETTINGS };
-  private lastSavedDevice: SettingsDevice | null = null;
   private pendingStatus: {
     promise: Promise<ModelStatusEvent>;
     resolve: (event: ModelStatusEvent) => void;
@@ -431,7 +422,6 @@ export class PlaybackController {
 
   private jobSeq = 0;
   private sessionToken = 0;
-  private gpuFallbackUsed = false;
   private workerRecoveryUsed = false;
   private readonly noticesSent = new Set<NoticeKind>();
   private rtfSamples: number[] = [];
@@ -440,12 +430,11 @@ export class PlaybackController {
   private disposed = false;
   private lastResyncAt = -Infinity;
   /**
-   * The variant the user agreed to download in this offscreen document (retrying a failed download
-   * must not re-ask). Consent is per variant: agreeing to the 326 MB WebGPU model is not consent to
-   * the 92 MB WASM one that a GPU fallback needs.
+   * Set once the user agreed to download the model pack in this offscreen document (retrying a
+   * failed download must not re-ask).
    */
   private consentedVariant: ModelVariant | null = null;
-  /** The variant the consent prompt currently asks about. */
+  /** The pack the consent prompt currently asks about. */
   private pendingVariant: ModelVariant | null = null;
   /** True while the worker reports download progress for the load in flight. */
   private downloading = false;
@@ -488,7 +477,6 @@ export class PlaybackController {
       buffered: [...this.buffered.keys()],
       requested: [...this.requested],
       autoplay: this.machine.autoplay,
-      device: this.engineDeviceOption(),
       ...(this.machine.downloadSizeBytes === undefined
         ? {}
         : { downloadSizeBytes: this.machine.downloadSizeBytes }),
@@ -550,12 +538,6 @@ export class PlaybackController {
         break;
       case 'consentDownload':
         if (this.machine.state !== 'downloadConsent') return;
-        if (command.variant !== undefined && command.variant !== this.pendingVariant) {
-          // The user picked the smaller model: remember it so later sessions use it too.
-          this.local = { ...this.local, modelVariant: command.variant };
-          void this.settings.save({ modelVariant: command.variant });
-          this.pendingVariant = command.variant;
-        }
         this.consentedVariant = this.pendingVariant;
         this.downloadRate.reset();
         this.transition({ type: 'consent' });
@@ -587,7 +569,6 @@ export class PlaybackController {
     this.sentences = Array.isArray(command.sentences) ? command.sentences.slice() : [];
     this.index = this.clampIndex(command.startSentence);
     this.textBase = this.clampTextBase(this.index, command.startChar);
-    this.gpuFallbackUsed = false;
     this.workerRecoveryUsed = false;
     this.rtfSamples = [];
     this.slowDeviceNotified = false;
@@ -627,7 +608,7 @@ export class PlaybackController {
     try {
       status = await this.queryModelStatus();
     } catch {
-      // A recovery (GPU fallback / worker restart) replaces the worker while this wait is open;
+      // A recovery (worker restart) replaces the worker while this wait is open;
       // the recovery path already owns the next load.
       if (epoch !== this.engineEpoch) return;
       if (!this.disposed && token === this.sessionToken) {
@@ -662,18 +643,12 @@ export class PlaybackController {
       sessionId: scope.sessionId,
       generationId: scope.generationId,
       opts: {
-        device: this.engineDeviceOption(),
-        variant: this.local.modelVariant,
         wasmPaths: this.wasmPaths(),
         ...(this.consentedVariant === null ? {} : { downloadVariant: this.consentedVariant }),
       },
     };
     this.engine?.post(request);
     this.armLoadTimer();
-  }
-
-  private engineDeviceOption(): DeviceOption {
-    return deviceOption(this.local.backend, this.local.gpuFailed);
   }
 
   private ensureEngine(): void {
@@ -799,34 +774,16 @@ export class PlaybackController {
       type: 'modelStatus',
       sessionId: scope.sessionId,
       generationId: scope.generationId,
-      device: this.engineDeviceOption(),
-      variant: this.local.modelVariant,
     });
     return promise;
   }
 
-  /** Options page: engine/model variant and download status (UI-5). */
-  async modelStatus(): Promise<{
-    device: 'webgpu' | 'wasm';
-    variant: ModelVariant;
-    cached: boolean;
-    bytes: number;
-  }> {
-    // The options page may have just changed the backend or variant; never answer from a stale copy.
-    if (this.scope === null) await this.reloadLocalSettings();
+  /** Options page: model download status (UI-5). */
+  async modelStatus(): Promise<{ variant: ModelVariant; cached: boolean; bytes: number }> {
     const status = await this.queryModelStatus();
     // No session was started just for an options-page query: let the idle timer close the document.
     this.syncLifecycleTimers();
-    const device: 'webgpu' | 'wasm' = status.device ?? (status.variant === 'fp32' ? 'webgpu' : 'wasm');
-    return { device, variant: status.variant, cached: status.cached, bytes: status.bytes };
-  }
-
-  private async reloadLocalSettings(): Promise<void> {
-    try {
-      this.local = (await this.settings.load()).local;
-    } catch {
-      // Keep the last known settings.
-    }
+    return { variant: status.variant, cached: status.cached, bytes: status.bytes };
   }
 
   // --- download manager (options page / onboarding) ----------------------------------------------
@@ -863,7 +820,7 @@ export class PlaybackController {
     });
   }
 
-  /** What is installed: variants with sizes on disk, cached voices, the pinned revision. */
+  /** What is installed: the pack's size on disk and the pinned revision. */
   async modelInventory(): Promise<ModelInventory> {
     const event = await this.requestWorker<InventoryEvent>(
       { type: 'inventory', ...CONTROL_SCOPE },
@@ -872,9 +829,7 @@ export class PlaybackController {
     this.syncLifecycleTimers();
     return {
       variants: event.variants,
-      voices: event.voices,
-      voiceBytes: event.voiceBytes,
-      revision: KOKORO_REVISION,
+      revision: KITTEN_REVISION,
       activeDownload: this.controlDownload === null ? null : { ...this.controlDownload },
     };
   }
@@ -889,7 +844,7 @@ export class PlaybackController {
       if (this.controlDownload.variant === variant) return;
       throw new Error('Another model is downloading. Cancel it first.');
     }
-    // Best effort: ask Chrome not to evict hundreds of megabytes under storage pressure.
+    // Best effort: ask the browser not to evict the model under storage pressure.
     await this.persistStorage().catch(() => false);
     this.ensureEngine();
     const engine = this.engine;
@@ -917,15 +872,14 @@ export class PlaybackController {
     this.syncLifecycleTimers();
   }
 
-  /** System check: WebGPU adapter, isolation/threads, and what the current settings would load. */
+  /** System check: isolation and the threads the engine gets. */
   async systemInfo(): Promise<SystemInfo> {
-    if (this.scope === null) await this.reloadLocalSettings();
     const event = await this.requestWorker<SystemInfoEvent>(
-      { type: 'systemInfo', ...CONTROL_SCOPE, device: this.engineDeviceOption(), variant: this.local.modelVariant },
+      { type: 'systemInfo', ...CONTROL_SCOPE },
       isSystemInfoEvent,
     );
     this.syncLifecycleTimers();
-    return { gpu: event.gpu, isolated: event.isolated, cores: event.cores, threads: event.threads, plan: event.plan };
+    return { isolated: event.isolated, cores: event.cores, threads: event.threads };
   }
 
   /**
@@ -937,17 +891,10 @@ export class PlaybackController {
       throw new Error('Stop reading first, then run the benchmark.');
     }
     if (this.scope !== null) this.stopSession();
-    await this.reloadLocalSettings();
     let event: BenchmarkEvent;
     try {
       event = await this.requestWorker<BenchmarkEvent>(
-        {
-          type: 'benchmark',
-          ...CONTROL_SCOPE,
-          device: this.engineDeviceOption(),
-          variant: this.local.modelVariant,
-          wasmPaths: this.wasmPaths(),
-        },
+        { type: 'benchmark', ...CONTROL_SCOPE, wasmPaths: this.wasmPaths() },
         isBenchmarkEvent,
         this.config.loadTimeoutMs,
       );
@@ -963,7 +910,6 @@ export class PlaybackController {
     // The benchmark left a loaded engine in the worker; the next session reuses it.
     return {
       device: event.device,
-      ...(event.dtype === undefined ? {} : { dtype: event.dtype }),
       loadMs: event.loadMs,
       firstMs: event.firstMs,
       audioSeconds: event.audioSeconds,
@@ -1120,22 +1066,19 @@ export class PlaybackController {
     this.downloading = false;
     this.engineReady = true;
     this.engineDevice = event.device;
-    this.engineDtype = event.dtype;
-    if (event.device === 'webgpu' || event.device === 'wasm') {
-      void this.persistDevice(event.device);
-    }
+    if (event.device === 'wasm') void this.rememberDownloaded();
     if (this.scope === null) return;
     this.transition({ type: 'ready' });
     this.requestLookAhead();
   }
 
-  private async persistDevice(device: SettingsDevice): Promise<void> {
-    if (this.lastSavedDevice === device) return;
-    this.lastSavedDevice = device;
+  private async rememberDownloaded(): Promise<void> {
+    if (this.local.modelDownloaded) return;
+    this.local = { ...this.local, modelDownloaded: true };
     try {
-      await this.settings.save({ lastDevice: device, modelDownloaded: true });
+      await this.settings.save({ modelDownloaded: true });
     } catch {
-      // Remembering the device must never break playback.
+      // A missing hint must never break playback.
     }
   }
 
@@ -1204,7 +1147,6 @@ export class PlaybackController {
           : wall;
       this.onSynthesisStats?.({
         device: this.engineDevice,
-        ...(this.engineDtype === undefined ? {} : { dtype: this.engineDtype }),
         lang,
         voice: this.voiceFor(lang),
         wallSeconds: measured,
@@ -1240,15 +1182,12 @@ export class PlaybackController {
     }
 
     switch (error.code) {
-      case 'gpu-failure':
-        this.fallbackToWasm();
-        return;
       case 'download-required':
-        // B2: another variant is needed (typically the WASM model after a GPU failure). Ask again
-        // with the real size instead of downloading behind the user's back.
+        // B2: the pack is missing (deleted from the options page, or evicted). Ask again with the
+        // real size instead of downloading behind the user's back.
         this.clearLoadTimer();
         this.engineReady = false;
-        this.pendingVariant = error.variant ?? null;
+        this.pendingVariant = MODEL_VARIANT;
         if (error.neededBytes !== undefined) this.downloadBytes = error.neededBytes;
         this.transition({ type: 'needDownload', sizeBytes: this.downloadBytes ?? 0 });
         return;
@@ -1283,29 +1222,6 @@ export class PlaybackController {
         this.fail('engine', error.message || 'The voice engine failed. Press play to retry.');
         return;
     }
-  }
-
-  /** ER-5: reload on WASM once, continue from the current sentence, one-time notice. */
-  private fallbackToWasm(): void {
-    if (this.scope === null) return;
-    const option = this.engineDeviceOption();
-    if (option === 'wasm' || this.gpuFallbackUsed) {
-      this.fail('engine', 'The voice engine failed. Press play to try again.');
-      return;
-    }
-    if (option === 'webgpu') {
-      // WebGPU was forced in settings (troubleshooting): report it instead of silently overriding.
-      this.fail('engine', 'WebGPU failed. Set the backend to Auto in Settings to use WASM instead.');
-      return;
-    }
-    this.gpuFallbackUsed = true;
-    this.lastSavedDevice = null;
-    // Remembered so later sessions start on WASM instead of failing on the GPU again; the options
-    // page's "Try WebGPU again" clears it.
-    this.local = { ...this.local, gpuFailed: true };
-    this.emitNotice('slowerMode');
-    void this.settings.save({ gpuFailed: true });
-    this.reloadEngine();
   }
 
   /** ER-8: recreate the worker once, reload from cache and resume the current sentence. */
@@ -1403,11 +1319,9 @@ export class PlaybackController {
     this.armSynthesisWatchdog();
   }
 
-  /** The requested speed, capped at 2× on WASM (it cannot synthesize 3× in real time; D4). */
+  /** The requested speed; the engine decides how to produce it (see `src/engine/kitten.ts`). */
   private synthesisSpeed(): number {
-    const speed = effectiveSpeed(this.speed, this.engineDevice);
-    if (speed < this.speed) this.emitNotice('speedCapped');
-    return speed;
+    return this.speed;
   }
 
   /** Coalesces a burst of interruptions into one synthesis request for the final target. */
@@ -1692,7 +1606,6 @@ export class PlaybackController {
   }
 
   private retry(): void {
-    this.gpuFallbackUsed = false;
     this.workerRecoveryUsed = false;
     this.rtfSamples = [];
     this.textBase = 0;
@@ -1945,9 +1858,6 @@ export class PlaybackController {
     }
     if (this.machine.state === 'downloadConsent' && this.machine.downloadSizeBytes !== undefined) {
       message.downloadSizeBytes = this.machine.downloadSizeBytes;
-      if (this.pendingVariant === 'fp32') {
-        message.downloadAlternative = { variant: 'q8', bytes: modelBytes('q8') };
-      }
     }
     this.emitEvent(message);
   }
@@ -2015,7 +1925,7 @@ export class PlaybackController {
 
   /**
    * Memory and lifecycle: a paused session stops after 10 minutes, and an idle/finished/error
-   * offscreen document asks the service worker to close it after 5 minutes (frees GPU memory; the
+   * offscreen document asks the service worker to close it after 5 minutes (frees the model's memory; the
    * next play recreates the document and reloads the model from cache).
    */
   private syncLifecycleTimers(): void {

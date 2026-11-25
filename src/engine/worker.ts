@@ -12,7 +12,6 @@
  */
 
 import { FakeEngine } from './fake';
-import { GpuFailure } from './errors';
 import {
   isWorkerRequest,
   type BenchmarkEvent,
@@ -28,17 +27,16 @@ import {
 } from './protocol';
 import {
   DownloadError,
+  MODEL_VARIANT,
   cachedBytes,
-  cachedVoices,
   clearModel,
-  deleteVariant,
   downloadModel,
   isModelCached,
   modelBytes,
-  type ModelVariant,
+  onnxFile,
 } from './download';
-import { KokoroEngine, resolveModelPlan } from './kokoro';
-import type { EngineDevice, EngineError, EngineProgress, TtsEngine } from './types';
+import { KittenEngine, wasmThreads } from './kitten';
+import type { EngineError, EngineProgress, TtsEngine } from './types';
 import type {
   EngineCancelRequest,
   EngineLoadRequest,
@@ -48,7 +46,7 @@ import type {
 } from '../shared/messages';
 import { isEngineWorkerRequest } from '../shared/messages';
 import type { Scope } from '../shared/ids';
-import { LANGUAGES } from '../shared/languages';
+import { defaultVoiceFor } from '../shared/languages';
 
 const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -66,8 +64,6 @@ let draining = false;
  * "clear downloaded model" can be exercised end to end without network access.
  */
 let fakeModelPresent = true;
-/** Fake build only: variants other than q8 that the simulated download has "stored". */
-const fakeExtraVariants = new Set<ModelVariant>();
 /** Aborts the download of the load in progress (`abortLoad`). */
 let loadAbort: AbortController | null = null;
 
@@ -81,12 +77,11 @@ async function fakeDownload(
   signal: AbortSignal,
 ): Promise<void> {
   if (fakeModelPresent) return;
-  const total = modelBytes('q8');
-  if (request.opts.downloadVariant !== 'q8') {
-    throw Object.assign(new Error('The q8 model is not downloaded yet'), {
+  const total = modelBytes();
+  if (request.opts.downloadVariant !== MODEL_VARIANT) {
+    throw Object.assign(new Error('The voice model is not downloaded yet'), {
       code: 'download-required',
       neededBytes: total,
-      variant: 'q8',
     });
   }
   for (let step = 1; step <= FAKE_DOWNLOAD_STEPS; step += 1) {
@@ -95,7 +90,7 @@ async function fakeDownload(
     postProgress(scope, {
       loaded: Math.round((total * step) / FAKE_DOWNLOAD_STEPS),
       total,
-      file: 'onnx/model_quantized.onnx',
+      file: onnxFile('en').path,
       phase: 'download',
     });
   }
@@ -120,11 +115,11 @@ function postProgress(scope: Scope, progress: EngineProgress): void {
 }
 
 function createEngine(): TtsEngine {
-  return __FAKE_ENGINE__ ? new FakeEngine() : new KokoroEngine();
+  return __FAKE_ENGINE__ ? new FakeEngine() : new KittenEngine();
 }
 
 function loadKey(options: EngineLoadRequest['opts']): string {
-  return [__FAKE_ENGINE__ ? 'fake' : 'kokoro', options.device, options.variant ?? 'auto', options.wasmPaths ?? ''].join('|');
+  return [__FAKE_ENGINE__ ? 'fake' : 'kitten', options.wasmPaths ?? ''].join('|');
 }
 
 /** A message is stale when its session ended or a newer generation superseded it. */
@@ -164,8 +159,7 @@ async function loadEngine(request: EngineLoadRequest): Promise<TtsEngine | null>
   const key = loadKey(request.opts);
   if (engine !== null && loadedKey === key) return engine;
 
-  // A new load supersedes everything queued or in flight, and frees the previous model (the
-  // controller reloads on WASM after a GPU failure, so holding both would double GPU memory).
+  // A new load supersedes everything queued or in flight, and frees the previous model.
   dropAllJobs();
   const previous = engine;
   engine = null;
@@ -187,12 +181,10 @@ async function loadEngine(request: EngineLoadRequest): Promise<TtsEngine | null>
   try {
     if (__FAKE_ENGINE__) await fakeDownload(scope, request, abort.signal);
     await nextEngine.load({
-      device: request.opts.device,
       ...(request.opts.wasmPaths === undefined ? {} : { wasmPaths: request.opts.wasmPaths }),
       ...(request.opts.downloadVariant === undefined
         ? {}
         : { downloadVariant: request.opts.downloadVariant }),
-      ...(request.opts.variant === undefined ? {} : { variant: request.opts.variant }),
       signal: abort.signal,
       onProgress: (progress) => postProgress(scope, progress),
     });
@@ -212,43 +204,11 @@ async function loadEngine(request: EngineLoadRequest): Promise<TtsEngine | null>
 
 // --- system check ------------------------------------------------------------------------------
 
-interface GpuAdapterLike {
-  info?: { vendor?: string; architecture?: string; device?: string; description?: string };
-  features?: { has(name: string): boolean };
-}
-
-async function handleSystemInfo(request: Extract<WorkerRequest, { type: 'systemInfo' }>): Promise<void> {
+function handleSystemInfo(request: Extract<WorkerRequest, { type: 'systemInfo' }>): void {
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
-  let adapter: GpuAdapterLike | null = null;
-  let gpuError: string | undefined;
-  try {
-    const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<GpuAdapterLike | null> } }).gpu;
-    if (gpu === undefined) gpuError = 'navigator.gpu is not available in this browser';
-    else adapter = await gpu.requestAdapter();
-    if (gpu !== undefined && adapter === null) gpuError = 'No WebGPU adapter (GPU blocklisted or hardware acceleration off)';
-  } catch (error) {
-    gpuError = error instanceof Error ? error.message : String(error);
-  }
   const isolated = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
   const cores = navigator.hardwareConcurrency ?? 1;
-  const plan = await resolveModelPlan(request.device, request.variant ?? 'auto');
-  const info = adapter?.info;
-  const event: SystemInfoEvent = {
-    type: 'systemInfo',
-    ...scope,
-    gpu: {
-      available: adapter !== null,
-      ...(info?.vendor ? { vendor: info.vendor } : {}),
-      ...(info?.architecture ? { architecture: info.architecture } : {}),
-      ...(info?.description ? { description: info.description } : {}),
-      shaderF16: adapter?.features?.has('shader-f16') ?? false,
-      ...(gpuError === undefined ? {} : { error: gpuError }),
-    },
-    isolated,
-    cores,
-    threads: isolated ? Math.max(1, Math.min(4, cores - 1)) : 1,
-    plan,
-  };
+  const event: SystemInfoEvent = { type: 'systemInfo', ...scope, isolated, cores, threads: wasmThreads(isolated, cores) };
   post(event);
 }
 
@@ -267,11 +227,7 @@ async function handleBenchmark(request: Extract<WorkerRequest, { type: 'benchmar
     const loaded = await loadEngine({
       type: 'load',
       ...scope,
-      opts: {
-        device: request.device,
-        variant: request.variant ?? 'auto',
-        ...(request.wasmPaths === undefined ? {} : { wasmPaths: request.wasmPaths }),
-      },
+      opts: request.wasmPaths === undefined ? {} : { wasmPaths: request.wasmPaths },
     });
     if (loaded === null) throw new Error('The benchmark was interrupted');
     const loadMs = performance.now() - loadStarted;
@@ -282,10 +238,10 @@ async function handleBenchmark(request: Extract<WorkerRequest, { type: 'benchmar
     while (wallMs < BENCHMARK_BUDGET_MS && runs < 30) {
       const text = BENCHMARK_TEXT[runs % BENCHMARK_TEXT.length] ?? '';
       const started = performance.now();
-      const result = await loaded.synthesize({ text, lang: 'en', voice: 'af_heart', speed: 1 });
+      const result = await loaded.synthesize({ text, lang: 'en', voice: defaultVoiceFor('en'), speed: 1 });
       const elapsed = performance.now() - started;
       if (runs === 0) firstMs = elapsed;
-      // The first run includes shader/kernel warm-up; it is reported separately, not in the rate.
+      // The first run includes warm-up; it is reported separately, not in the rate.
       if (runs > 0) {
         wallMs += elapsed;
         audioSeconds += result.audio.length / result.sampleRate;
@@ -297,7 +253,6 @@ async function handleBenchmark(request: Extract<WorkerRequest, { type: 'benchmar
       type: 'benchmark',
       ...scope,
       device: loaded.kind === 'fake' ? 'none' : (loaded.device ?? 'none'),
-      ...(loaded.dtype === undefined ? {} : { dtype: loaded.dtype }),
       loadMs: Math.round(loadMs),
       firstMs: Math.round(firstMs),
       audioSeconds,
@@ -330,14 +285,9 @@ function postReady(request: EngineLoadRequest, loaded: TtsEngine): void {
     sessionId: request.sessionId,
     generationId: request.generationId,
     engine: loaded.kind,
-    device: loaded.kind === 'fake' ? 'none' : (loaded.device ?? requestedDevice(request)),
-    ...(loaded.dtype === undefined ? {} : { dtype: loaded.dtype }),
+    device: loaded.kind === 'fake' ? 'none' : (loaded.device ?? 'wasm'),
   };
   post(event);
-}
-
-function requestedDevice(request: EngineLoadRequest): EngineDevice {
-  return request.opts.device === 'auto' ? 'wasm' : request.opts.device;
 }
 
 function dropAllJobs(): void {
@@ -377,28 +327,14 @@ function handleCancel(request: EngineCancelRequest): void {
 async function handleModelStatus(request: Extract<WorkerRequest, { type: 'modelStatus' }>): Promise<void> {
   observe(request);
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
-  if (__FAKE_ENGINE__) {
-    const event: ModelStatusEvent = {
-      type: 'modelStatus',
-      ...scope,
-      variant: 'q8',
-      cached: fakeModelPresent,
-      bytes: fakeModelPresent ? 0 : modelBytes('q8'),
-    };
-    post(event);
-    return;
-  }
   try {
-    const plan = await resolveModelPlan(request.device, request.variant ?? 'auto');
-    const variant: ModelVariant = plan.variant;
-    const cached = await isModelCached(variant);
+    const cached = __FAKE_ENGINE__ ? fakeModelPresent : await isModelCached();
     const event: ModelStatusEvent = {
       type: 'modelStatus',
       ...scope,
-      variant,
-      device: plan.device,
+      variant: MODEL_VARIANT,
       cached,
-      bytes: modelBytes(variant),
+      bytes: modelBytes(),
     };
     post(event);
   } catch (error) {
@@ -406,37 +342,16 @@ async function handleModelStatus(request: Extract<WorkerRequest, { type: 'modelS
   }
 }
 
-/** Variants the UI offers (q4 exists for measurement builds only). */
-const OFFERED_VARIANTS: readonly ModelVariant[] = ['q8', 'fp32'];
-
 async function handleInventory(request: Extract<WorkerRequest, { type: 'inventory' }>): Promise<void> {
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
-  const voiceIds = Object.values(LANGUAGES).flatMap((language) => language.voices.map((voice) => voice.id));
   try {
-    if (__FAKE_ENGINE__) {
-      const event: InventoryEvent = {
-        type: 'inventory',
-        ...scope,
-        variants: OFFERED_VARIANTS.map((variant) => {
-          const cached = variant === 'q8' ? fakeModelPresent : fakeExtraVariants.has(variant);
-          return { variant, bytes: modelBytes(variant), cached, onDisk: cached ? modelBytes(variant) : 0 };
-        }),
-        voices: fakeModelPresent ? ['af_heart'] : [],
-        voiceBytes: fakeModelPresent ? 522240 : 0,
-      };
-      post(event);
-      return;
-    }
-    const variants = await Promise.all(
-      OFFERED_VARIANTS.map(async (variant) => ({
-        variant,
-        bytes: modelBytes(variant),
-        cached: await isModelCached(variant),
-        onDisk: await cachedBytes(variant),
-      })),
-    );
-    const voices = await cachedVoices(voiceIds);
-    const event: InventoryEvent = { type: 'inventory', ...scope, variants, voices: voices.voices, voiceBytes: voices.bytes };
+    const cached = __FAKE_ENGINE__ ? fakeModelPresent : await isModelCached();
+    const onDisk = __FAKE_ENGINE__ ? (fakeModelPresent ? modelBytes() : 0) : await cachedBytes();
+    const event: InventoryEvent = {
+      type: 'inventory',
+      ...scope,
+      variants: [{ variant: MODEL_VARIANT, bytes: modelBytes(), cached, onDisk }],
+    };
     post(event);
   } catch (error) {
     postError(scope, toEngineError(error));
@@ -445,7 +360,7 @@ async function handleInventory(request: Extract<WorkerRequest, { type: 'inventor
 
 let downloadAbort: AbortController | null = null;
 
-/** Downloads a variant without loading it; progress goes out as `progress` events on its scope. */
+/** Downloads the pack without loading it; progress goes out as `progress` events on its scope. */
 async function handleDownload(request: Extract<WorkerRequest, { type: 'download' }>): Promise<void> {
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
   downloadAbort?.abort();
@@ -453,14 +368,13 @@ async function handleDownload(request: Extract<WorkerRequest, { type: 'download'
   downloadAbort = abort;
   try {
     if (__FAKE_ENGINE__) {
-      const total = modelBytes(request.variant);
+      const total = modelBytes();
       for (let step = 1; step <= FAKE_DOWNLOAD_STEPS; step += 1) {
         await new Promise((resolve) => setTimeout(resolve, FAKE_DOWNLOAD_STEP_MS));
         if (abort.signal.aborted) throw new DOMException('Aborted', 'AbortError');
         postProgress(scope, { loaded: Math.round((total * step) / FAKE_DOWNLOAD_STEPS), total, phase: 'download' });
       }
-      if (request.variant === 'q8') fakeModelPresent = true;
-      else fakeExtraVariants.add(request.variant);
+      fakeModelPresent = true;
     } else {
       await downloadModel(request.variant, {
         signal: abort.signal,
@@ -498,20 +412,21 @@ function handleAbortDownload(): void {
   downloadAbort = null;
 }
 
+/** Releases the loaded engine and deletes the pack (cached and staged files). */
+async function removeModel(): Promise<void> {
+  // The loaded engine holds sessions created from the files being deleted; the next play reloads.
+  dropAllJobs();
+  await engine?.dispose?.();
+  engine = null;
+  loadedKey = null;
+  if (__FAKE_ENGINE__) fakeModelPresent = false;
+  else await clearModel();
+}
+
 async function handleDeleteVariant(request: Extract<WorkerRequest, { type: 'deleteVariant' }>): Promise<void> {
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
   try {
-    // The loaded engine may be using the file being deleted; release it (the next play reloads).
-    dropAllJobs();
-    await engine?.dispose?.();
-    engine = null;
-    loadedKey = null;
-    if (__FAKE_ENGINE__) {
-      if (request.variant === 'q8') fakeModelPresent = false;
-      else fakeExtraVariants.delete(request.variant);
-    } else {
-      await deleteVariant(request.variant);
-    }
+    await removeModel();
     const event: VariantDeletedEvent = { type: 'variantDeleted', ...scope, variant: request.variant };
     post(event);
   } catch (error) {
@@ -523,18 +438,7 @@ async function handleClearModel(request: Extract<WorkerRequest, { type: 'clearMo
   observe(request);
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
   try {
-    dropAllJobs();
-    await engine?.dispose?.();
-    engine = null;
-    loadedKey = null;
-    if (__FAKE_ENGINE__) {
-      fakeModelPresent = false;
-      fakeExtraVariants.clear();
-    }
-    const voiceIds = Object.values(LANGUAGES).flatMap((language) =>
-      language.voices.map((voice) => voice.id),
-    );
-    await clearModel({}, voiceIds);
+    await removeModel();
     const event: ModelClearedEvent = { type: 'modelCleared', ...scope };
     post(event);
   } catch (error) {
@@ -584,9 +488,6 @@ async function drain(): Promise<void> {
 }
 
 function toEngineError(error: unknown): EngineError {
-  if (error instanceof GpuFailure) {
-    return { code: 'gpu-failure', message: error.message };
-  }
   if (error instanceof Error) {
     const code = (error as Error & { code?: unknown }).code;
     const needed = (error as Error & { neededBytes?: unknown }).neededBytes;
@@ -596,13 +497,11 @@ function toEngineError(error: unknown): EngineError {
       'synthesis-failed',
       'cancelled',
       'voice-mismatch',
-      'gpu-failure',
       'download-failed',
       'storage-quota',
       'download-required',
       'unknown',
     ];
-    const variant = (error as Error & { variant?: unknown }).variant;
     return {
       code:
         typeof code === 'string' && (known as string[]).includes(code)
@@ -610,7 +509,6 @@ function toEngineError(error: unknown): EngineError {
           : 'unknown',
       message: error.message,
       ...(typeof needed === 'number' ? { neededBytes: needed } : {}),
-      ...(variant === 'fp32' || variant === 'q8' || variant === 'q4' ? { variant } : {}),
     };
   }
   return { code: 'unknown', message: String(error) };
@@ -653,7 +551,7 @@ workerScope.addEventListener('message', (message: MessageEvent<unknown>) => {
         void handleDeleteVariant(request);
         break;
       case 'systemInfo':
-        void handleSystemInfo(request);
+        handleSystemInfo(request);
         break;
       case 'benchmark':
         void handleBenchmark(request);

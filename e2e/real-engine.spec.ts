@@ -1,8 +1,8 @@
 /**
- * M0 feasibility gate — the REAL Kokoro engine inside Chrome.
+ * Real-engine gate — the REAL Kitten engine (ONNX Runtime Web, WASM) inside Chrome.
  *
- * Opt-in (`REAL_ENGINE=1`) and headed: the point is a real WebGPU adapter and a real
- * `AudioContext` inside the offscreen document. Automation cannot grant `activeTab`, so the
+ * Opt-in (`REAL_ENGINE=1`) and headed: the point is a real multi-threaded WASM backend (cross-origin
+ * isolation) and a real `AudioContext` inside the offscreen document. Automation cannot grant `activeTab`, so the
  * content script is loaded as a page script on an extension page whose `<body>` is replaced with a
  * fixture article — the same harness as the other e2e specs. Everything below the content script
  * (port, service-worker relay, offscreen controller, module worker, ONNX Runtime, audio) is real.
@@ -17,11 +17,10 @@
  * no hook at all (`__TEST_HOOK__` is folded to false).
  *
  * Phases, in one browser profile:
- *   1. English, default device (WebGPU/fp32), first-run consent + download.
+ *   1. English, first-run consent + download of the whole pack (both languages), isolation checks.
  *   2. English again after Stop → Play on the same page (warm engine, no download).
- *   3. Spanish fixture: real `es` voice (`ef_dora`), timed words, no reload.
- *   4. English forced to WASM/q8 (new variant download).
- *   5. Browser restart with huggingface.co blocked: model must load from the Cache API and play
+ *   3. Spanish fixture: real `es` voice (`sofia`), timed words, no consent and no download.
+ *   4. Browser restart with huggingface.co blocked: model must load from the Cache API and play
  *      (AC-ER-5). Every request in every phase is checked for page text and foreign hosts
  *      (AC-PR-1) and every context's console is checked for errors.
  */
@@ -44,11 +43,11 @@ const DOWNLOAD_TIMEOUT = 10 * 60_000;
 /** Playback of a whole fixture (WASM can be slower than real time). */
 const PLAYBACK_TIMEOUT = 4 * 60_000;
 
-const CACHE_NAME = 'transformers-cache';
-const MODEL_FILES = [
-  'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX-timestamped/resolve/dd4401a9add81ac692d20e240d22ec9dda82cc29/onnx/model.onnx',
-  'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX-timestamped/resolve/dd4401a9add81ac692d20e240d22ec9dda82cc29/onnx/model_quantized.onnx',
-];
+const CACHE_NAME = 'read-sparrow-models';
+const MODEL_BASE = 'https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d';
+const MODEL_PATHS = ['kitten_tts_2_nano_en.onnx', 'voices_en.npz', 'kitten_tts_2_nano_es.onnx', 'voices_es.npz'];
+const MODEL_FILES = MODEL_PATHS.map((path) => `${MODEL_BASE}/${path}`);
+const MODEL_FILE_PATTERN = /\/(kitten_tts_2_nano_(en|es)\.onnx|voices_(en|es)\.npz)$/;
 
 // ---------------------------------------------------------------------------------------------
 // Hook shapes (TEST_HOOK build; see src/content/index.ts)
@@ -73,7 +72,6 @@ interface HookEvent {
 
 interface HookStats {
   device?: string;
-  dtype?: string;
   lang?: string;
   voice?: string;
   wallSeconds?: number;
@@ -340,7 +338,7 @@ async function launch(userDataDir: string, extraArgs: string[] = []): Promise<Ha
   const port = await freePort();
   const context = await chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium',
-    // WebGPU and a running AudioContext: headed Chromium on a machine with a GPU.
+    // A running AudioContext in the offscreen document needs headed Chromium.
     headless: false,
     args: [
       `--disable-extensions-except=${DIST}`,
@@ -537,7 +535,6 @@ async function waitForFinished(page: Page, label: string, timeoutMs: number): Pr
 interface PhaseMetrics {
   label: string;
   device: string;
-  dtype: string;
   /** Consent click → first audio (cold start, download included). */
   ttfaSeconds: number;
   /** Last model-file download → first audio (engine initialization only). */
@@ -573,19 +570,8 @@ function modelDownloads(events: readonly HookEvent[]): Array<HookEvent & { file:
       event.type === 'downloadProgress' &&
       typeof event.file === 'string' &&
       typeof event.total === 'number' &&
-      (event.file.startsWith('onnx/') || event.file.startsWith('voices/')),
+      /\.(onnx|npz)$/.test(event.file),
   );
-}
-
-/**
- * The model files and a voice download are separate transfers minutes apart (the voice is fetched
- * on the first synthesis), so report the model group when there is one and the voice otherwise.
- */
-function downloadGroup(
-  downloads: Array<HookEvent & { file: string; total: number }>,
-): Array<HookEvent & { file: string; total: number }> {
-  const model = downloads.filter((event) => event.file.startsWith('onnx/'));
-  return model.length > 0 ? model : downloads.filter((event) => event.file.startsWith('voices/'));
 }
 
 function summarize(
@@ -594,7 +580,7 @@ function summarize(
   stats: readonly HookStats[],
   timing: { startedAt: number; playingAt: number },
 ): PhaseMetrics {
-  const downloads = downloadGroup(modelDownloads(events));
+  const downloads = modelDownloads(events);
   const firstDownload = downloads[0];
   const lastDownload = [...downloads].reverse().find((event) => event.loaded === event.total);
   const downloadSeconds =
@@ -623,7 +609,6 @@ function summarize(
   return {
     label,
     device: stats.find((entry) => typeof entry.device === 'string')?.device ?? 'unknown',
-    dtype: stats.find((entry) => typeof entry.dtype === 'string')?.dtype ?? 'unknown',
     ttfaSeconds: (timing.playingAt - timing.startedAt) / 1000,
     afterDownloadSeconds,
     downloadSeconds,
@@ -666,7 +651,6 @@ function formatTable(rows: readonly PhaseMetrics[]): string {
   const header = [
     'phase',
     'device',
-    'dtype',
     'download',
     'TTFA',
     'after DL',
@@ -679,7 +663,6 @@ function formatTable(rows: readonly PhaseMetrics[]): string {
   const cells = rows.map((row) => [
     row.label,
     row.device,
-    row.dtype,
     row.downloadSeconds === null
       ? '—'
       : `${row.downloadSeconds.toFixed(1)}s/${(row.downloadMegabytes ?? 0).toFixed(0)}MB`,
@@ -774,10 +757,10 @@ function distinctiveWords(html: string): string[] {
 // The gate
 // ---------------------------------------------------------------------------------------------
 
-test.describe('real Kokoro engine (M0 feasibility gate)', () => {
+test.describe('real Kitten engine (real-engine gate)', () => {
   test.skip(!REAL_ENGINE, 'Set REAL_ENGINE=1 and build with `npm run build:real` to run the real engine.');
 
-  test('WebGPU + WASM, English + Spanish, offline reload with no page text on the wire', async () => {
+  test('WASM, English + Spanish, offline reload with no page text on the wire', async () => {
     test.setTimeout(20 * 60_000);
 
     await expect(readFile(join(DIST, 'manifest.json'), 'utf8')).resolves.toContain('Read Sparrow');
@@ -792,7 +775,7 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
     const spanishFixture = await readFile(join(FIXTURES, 'spanish-article.html'), 'utf8');
     const fixtureWords = [...distinctiveWords(englishFixture), ...distinctiveWords(spanishFixture)];
 
-    const userDataDir = await mkdtemp(join(tmpdir(), 'kokoro-real-engine-'));
+    const userDataDir = await mkdtemp(join(tmpdir(), 'read-sparrow-real-engine-'));
     const rows: PhaseMetrics[] = [];
     let harness: Harness | null = null;
     let extensionId: string | null;
@@ -803,29 +786,42 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       extensionId = harness.extensionId;
       onlineStartedAt = Date.now();
 
-      // --- Phase 1: English, default device (WebGPU), first-run download -----------------------
+      // --- Phase 1: English, first-run download of the pack ------------------------------------
       const cold = await openArticle(harness, 'article.html', 'en-cold');
       const coldStart = await startReading(cold.page, {
-        label: 'en webgpu cold',
+        label: 'en cold',
         afterSeq: 0,
         allowConsent: true,
         timeoutMs: DOWNLOAD_TIMEOUT,
       });
       expect(coldStart.consentAt, 'a fresh profile must ask for the download').not.toBeNull();
+      // ORT's WASM thread pool needs SharedArrayBuffer: both the offscreen document (COOP/COEP
+      // manifest keys) and the worker it spawns must be cross-origin isolated.
+      const workerDebug = (await harness.cdp.evaluateMatching(
+        (target) => target.url.endsWith('/engine-worker.js'),
+        'globalThis.__kittenEngineDebug',
+      )) as { isolated?: boolean; numThreads?: number } | undefined;
+      const offscreenIsolated = await harness.cdp.evaluateMatching(
+        (target) => target.type === 'other' || target.url.includes('/offscreen.html'),
+        'crossOriginIsolated',
+      );
+      expect(offscreenIsolated, 'the offscreen document must be cross-origin isolated').toBe(true);
+      expect(workerDebug?.isolated, 'the engine worker must be cross-origin isolated').toBe(true);
+      expect(workerDebug?.numThreads, 'ORT must run with a thread pool').toBeGreaterThan(1);
 
-      await waitForFinished(cold.page, 'en webgpu cold', PLAYBACK_TIMEOUT);
+      await waitForFinished(cold.page, 'en cold', PLAYBACK_TIMEOUT);
       const coldEvents = await readEvents(cold.page);
       const coldStats = await readStats(cold.page);
-      const coldMetrics = summarize('en webgpu (cold)', coldEvents, coldStats, {
+      const coldMetrics = summarize('en (cold)', coldEvents, coldStats, {
         startedAt: coldStart.consentAt ?? cold.injectedAt,
         playingAt: coldStart.playingAt,
       });
       rows.push(coldMetrics);
 
-      expect(coldMetrics.device, 'the default device must be WebGPU').toBe('webgpu');
-      expect(coldMetrics.dtype).toBe('fp32');
+      expect(coldMetrics.device).toBe('wasm');
+      expect(coldStats.every((entry) => entry.isolated === true)).toBe(true);
       expect(coldStats.length, 'sentences must have been synthesized').toBeGreaterThan(2);
-      expect(coldMetrics.voices).toContain('af_heart');
+      expect(coldMetrics.voices).toContain('eleanor');
       expect(coldMetrics.timedPercent ?? 0, 'most sentences must have model timings').toBeGreaterThanOrEqual(80);
       expect(coldMetrics.timedWordPercent ?? 0, 'most words must be timed').toBeGreaterThanOrEqual(80);
       const coldWords = wordProgression(coldEvents);
@@ -845,7 +841,7 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       await expect.poll(() => readSnapshot(cold.page).then((s) => s === null || !s.active), { timeout: 20_000 }).toBe(true);
       await cold.page.evaluate(() => window.__readAloudTest?.toggle());
       const warmStart2 = await startReading(cold.page, {
-        label: 'en webgpu warm',
+        label: 'en warm',
         afterSeq: warmEventBase,
         allowConsent: false,
         timeoutMs: 60_000,
@@ -856,96 +852,52 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       );
       const warmStats = await readStats(cold.page);
       const warmMetrics = summarize(
-        'en webgpu (warm)',
+        'en (warm)',
         warmEvents,
         warmStats.slice(coldStats.length),
         { startedAt: warmStart, playingAt: warmStart2.playingAt },
       );
       rows.push(warmMetrics);
-      expect(warmMetrics.device).toBe('webgpu');
+      expect(warmMetrics.device).toBe('wasm');
       // Warm start: no model download, first audio quickly.
       expect(warmMetrics.downloadSeconds).toBeNull();
       expect(warmMetrics.ttfaSeconds, 'warm start must not wait for the model').toBeLessThan(20);
       await cold.page.evaluate(() => window.__readAloudTest?.stop());
       await cold.page.close();
 
-      // --- Phase 3: Spanish, same WebGPU engine -------------------------------------------------
+      // --- Phase 3: Spanish, same engine (the pack includes it) ---------------------------------
       const spanish = await openArticle(harness, 'spanish-article.html', 'es', 'es');
       const spanishStart = await startReading(spanish.page, {
-        label: 'es webgpu',
+        label: 'es',
         afterSeq: 0,
         allowConsent: false,
         timeoutMs: 120_000,
       });
-      expect(spanishStart.consentAt, 'the English model is cached; Spanish only downloads a voice').toBeNull();
-      await waitForFinished(spanish.page, 'es webgpu', PLAYBACK_TIMEOUT);
+      expect(spanishStart.consentAt, 'the pack includes Spanish: no second consent').toBeNull();
+      await waitForFinished(spanish.page, 'es', PLAYBACK_TIMEOUT);
       const spanishEvents = await readEvents(spanish.page);
       const spanishStats = await readStats(spanish.page);
-      const spanishMetrics = summarize('es webgpu', spanishEvents, spanishStats, {
+      const spanishMetrics = summarize('es', spanishEvents, spanishStats, {
         startedAt: spanish.injectedAt,
         playingAt: spanishStart.playingAt,
       });
       rows.push(spanishMetrics);
-      expect(spanishMetrics.device).toBe('webgpu');
+      expect(spanishMetrics.device).toBe('wasm');
+      expect(modelDownloads(spanishEvents), 'Spanish must not download anything').toEqual([]);
       expect(spanishStats.length, 'Spanish sentences must be synthesized').toBeGreaterThan(2);
       expect(spanishStats.every((entry) => entry.lang === 'es')).toBe(true);
-      expect(spanishMetrics.voices, 'Spanish must use the ef_dora voice').toEqual(['ef_dora']);
+      expect(spanishMetrics.voices, 'Spanish must use the sofia voice').toEqual(['sofia']);
       expect(spanishMetrics.timedWordPercent ?? 0, 'most Spanish words must be timed').toBeGreaterThanOrEqual(80);
       expect(wordProgression(spanishEvents).distinctWords).toBeGreaterThan(10);
       await spanish.page.evaluate(() => window.__readAloudTest?.stop());
       await spanish.page.close();
 
-      // --- Phase 4: English forced to WASM/q8 ---------------------------------------------------
-      await harness.worker.evaluate(async () => chrome.storage.local.set({ backend: 'wasm' }));
-      const wasm = await openArticle(harness, 'article.html', 'en-wasm');
-      const wasmStart = await startReading(wasm.page, {
-        label: 'en wasm',
-        afterSeq: 0,
-        allowConsent: true,
-        timeoutMs: DOWNLOAD_TIMEOUT,
-      });
-      // ORT's WASM thread pool needs SharedArrayBuffer: both the offscreen document (COOP/COEP
-      // manifest keys) and the worker it spawns must be cross-origin isolated.
-      const workerDebug = (await harness.cdp.evaluateMatching(
-        (target) => target.url.endsWith('/engine-worker.js'),
-        'globalThis.__kokoroEngineDebug',
-      )) as { isolated?: boolean; numThreads?: number; cores?: number } | undefined;
-      const offscreenIsolated = await harness.cdp.evaluateMatching(
-        (target) => target.type === 'other' || target.url.includes('/offscreen.html'),
-        'crossOriginIsolated',
-      );
-      expect(offscreenIsolated, 'the offscreen document must be cross-origin isolated').toBe(true);
-      expect(workerDebug?.isolated, 'the engine worker must be cross-origin isolated').toBe(true);
-      expect(workerDebug?.numThreads, 'ORT must run with a thread pool').toBeGreaterThan(1);
-      console.log(
-        `isolation: offscreen=true worker=true numThreads=${workerDebug?.numThreads} cores=${workerDebug?.cores}`,
-      );
-
-      await waitForFinished(wasm.page, 'en wasm', PLAYBACK_TIMEOUT);
-      const wasmEvents = await readEvents(wasm.page);
-      const wasmStats = await readStats(wasm.page);
-      const wasmMetrics = summarize('en wasm', wasmEvents, wasmStats, {
-        startedAt: wasmStart.consentAt ?? wasm.injectedAt,
-        playingAt: wasmStart.playingAt,
-      });
-      rows.push(wasmMetrics);
-      expect(wasmMetrics.device, 'the engine setting must force WASM').toBe('wasm');
-      expect(wasmMetrics.dtype).toBe('q8');
-      expect(wasmStats.every((entry) => entry.isolated === true)).toBe(true);
-      expect(wasmStats.length).toBeGreaterThan(2);
-      expect(wasmMetrics.timedWordPercent ?? 0, 'WASM must still produce timings').toBeGreaterThanOrEqual(80);
-      expect(wordProgression(wasmEvents).distinctWords).toBeGreaterThan(10);
-      await wasm.page.evaluate(() => window.__readAloudTest?.stop());
-      await wasm.page.close();
-
-      // Both variants and both voices are now in the Cache API under the Transformers.js keys.
+      // The whole pack is in the Cache API under its pinned-revision URLs.
       const cached = await harness.worker.evaluate(async (cacheName) => {
         const cache = await caches.open(cacheName);
         return (await cache.keys()).map((request) => request.url);
       }, CACHE_NAME);
       for (const url of MODEL_FILES) expect(cached).toContain(url);
-      expect(cached.some((url) => url.endsWith('/voices/af_heart.bin'))).toBe(true);
-      expect(cached.some((url) => url.endsWith('/voices/ef_dora.bin'))).toBe(true);
 
       const onlineRequestsStart = onlineStartedAt;
       assertOnlyModelTraffic(harness.cdp, onlineRequestsStart, fixtureWords);
@@ -953,17 +905,16 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       // AC-PR-1 is only meaningful if the collector really saw the model traffic and every
       // extension context: assert the observation worked, not just that nothing was found.
       const onlinePaths = harness.cdp.requests.map((request) => new URL(request.url).pathname);
-      expect(onlinePaths.filter((path) => path.endsWith('/onnx/model.onnx')).length).toBeGreaterThan(0);
-      expect(onlinePaths.filter((path) => path.endsWith('/onnx/model_quantized.onnx')).length).toBeGreaterThan(0);
-      expect(onlinePaths.some((path) => path.endsWith('/voices/af_heart.bin'))).toBe(true);
-      expect(onlinePaths.some((path) => path.endsWith('/voices/ef_dora.bin'))).toBe(true);
+      for (const path of MODEL_PATHS) {
+        expect(onlinePaths.some((observed) => observed.endsWith(`/${path}`)), `${path} must have been fetched`).toBe(true);
+      }
       const onlineTargets = harness.cdp.observedTargets;
       expect(onlineTargets.some((target) => target.endsWith('/background.js'))).toBe(true);
       expect(onlineTargets.some((target) => target.endsWith('/engine-worker.js'))).toBe(true);
       // Offscreen documents are type `other` and may report an empty URL.
       expect(onlineTargets.some((target) => target.startsWith('other:'))).toBe(true);
 
-      // --- Phase 5: restart the browser with huggingface.co blocked (AC-ER-5) ------------------
+      // --- Phase 4: restart the browser with huggingface.co blocked (AC-ER-5) ------------------
       const onlineCdp = harness.cdp;
       console.log(`online contexts: ${onlineTargets.join(', ')}`);
       await harness.context.close();
@@ -1018,10 +969,9 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       });
       rows.push(offlineMetrics);
 
-      console.log(`\nM0 real-engine summary\n\n${formatTable(rows)}\n`);
+      console.log(`\nReal-engine summary\n\n${formatTable(rows)}\n`);
 
       expect(offlineMetrics.device).toBe('wasm');
-      expect(offlineMetrics.dtype).toBe('q8');
       expect(modelDownloads(offlineEvents), 'a cached model must not download').toEqual([]);
       expect(offlineMetrics.timedWordPercent ?? 0).toBeGreaterThanOrEqual(80);
       expect(offlineStats.length).toBeGreaterThan(2);
@@ -1029,7 +979,7 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
         (request) =>
           request.at >= offlineRequestsStart &&
           isExtensionTarget(request) &&
-          /huggingface\.co|\/onnx\/|\/voices\//.test(request.url),
+          (/huggingface\.co/.test(request.url) || MODEL_FILE_PATTERN.test(request.url)),
       );
       expect(
         offlineModelRequests.map((request) => request.url),
@@ -1045,9 +995,7 @@ test.describe('real Kokoro engine (M0 feasibility gate)', () => {
       assertNoConsoleErrors(harness.cdp);
 
       const fetched = new Set(
-        onlinePaths.filter((path) =>
-          /\/(onnx\/model(_quantized)?\.onnx|voices\/[a-z]{2}_[a-z]+\.bin)$/.test(path),
-        ),
+        onlinePaths.filter((path) => MODEL_FILE_PATTERN.test(path)),
       );
       console.log(`model/voice fetches observed: ${[...fetched].sort().join(', ')}`);
       console.log(`offline contexts: ${harness.cdp.observedTargets.join(', ')}`);

@@ -1,6 +1,6 @@
 /**
  * Typed settings over `chrome.storage.sync` (small, follows the user) and `chrome.storage.local`
- * (machine-specific: selected engine, download state, player position).
+ * (machine-specific: download state, player position, idle unload).
  *
  * The pure `normalize*` functions are the single place where stored data is validated; a
  * corrupted or outdated value must never crash a context.
@@ -8,25 +8,17 @@
 
 import { DEFAULT_HIGHLIGHT_COLOR, normalizeHighlightColor } from './highlight-colors';
 import { isLang, normalizeVoiceForLang, type Lang } from './languages';
-import {
-  isBackendPreference,
-  isVariantPreference,
-  type BackendPreference,
-  type VariantPreference,
-} from './model-plan';
 
 export type LangOverride = 'auto' | Lang;
 
 export const LANG_OVERRIDES: readonly LangOverride[] = ['auto', 'en', 'es'];
 
-/** A device the engine actually ran on. */
-export type EngineDevice = 'webgpu' | 'wasm';
-
 export const MIN_SPEED = 0.5;
-/** Highest speed the slider offers. Above `MAX_WASM_SPEED` it needs WebGPU (D4). */
+/**
+ * Highest speed the slider offers. Synthesis time scales with the audio produced, so a faster
+ * speed does not make the engine fall behind (measured: the real-time factor is unchanged).
+ */
 export const MAX_SPEED = 3;
-/** WASM synthesizes at about real time, so faster requests are capped here on WASM. */
-export const MAX_WASM_SPEED = 2;
 export const SPEED_STEP = 0.1;
 export const DEFAULT_SPEED = 1;
 
@@ -55,14 +47,7 @@ export interface SyncSettings {
 }
 
 export interface LocalSettings {
-  /** Forced backend (troubleshooting); `auto` prefers WebGPU. */
-  backend: BackendPreference;
-  /** "Smaller / faster" (q8) vs "Best quality" (fp32); `auto` follows the backend. */
-  modelVariant: VariantPreference;
-  /** WebGPU failed at runtime (ER-5); `auto` uses WASM until the user retries WebGPU. */
-  gpuFailed: boolean;
-  /** Device the engine last loaded on (diagnostics). */
-  lastDevice: EngineDevice | null;
+  /** The voice model pack is downloaded (a hint for onboarding; the cache is the source of truth). */
   modelDownloaded: boolean;
   playerPosition: PlayerPosition | null;
   idleUnloadMin: IdleUnloadMinutes;
@@ -74,8 +59,8 @@ export interface LocalSettings {
 
 export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
   voiceByLang: {
-    en: 'af_heart',
-    es: 'ef_dora',
+    en: 'eleanor',
+    es: 'sofia',
   },
   speed: DEFAULT_SPEED,
   langOverride: 'auto',
@@ -84,11 +69,13 @@ export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
   highlightColor: DEFAULT_HIGHLIGHT_COLOR,
 };
 
+/**
+ * `chrome.storage.local` keys of earlier versions (Kokoro on WebGPU or WASM): the backend and
+ * model-variant choices, the learned GPU failure and the last device. Removed on update.
+ */
+export const LEGACY_LOCAL_KEYS: readonly string[] = ['backend', 'modelVariant', 'gpuFailed', 'lastDevice'];
+
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
-  backend: 'auto',
-  modelVariant: 'auto',
-  gpuFailed: false,
-  lastDevice: null,
   modelDownloaded: false,
   playerPosition: null,
   idleUnloadMin: 5,
@@ -102,12 +89,6 @@ export function clampSpeed(value: number): number {
   return Math.round(clamped * 10) / 10;
 }
 
-/** The speed the engine can actually produce on a device (WASM tops out at 2×). */
-export function effectiveSpeed(speed: number, device: EngineDevice | 'none' | string): number {
-  const clamped = clampSpeed(speed);
-  return device === 'wasm' ? Math.min(clamped, MAX_WASM_SPEED) : clamped;
-}
-
 export function isHighlightStyle(value: unknown): value is HighlightStyle {
   return value === 'word' || value === 'sentence' || value === 'off';
 }
@@ -118,10 +99,6 @@ function isIdleUnload(value: unknown): value is IdleUnloadMinutes {
 
 export function isLangOverride(value: unknown): value is LangOverride {
   return value === 'auto' || isLang(value);
-}
-
-export function isEngineDevice(value: unknown): value is EngineDevice {
-  return value === 'webgpu' || value === 'wasm';
 }
 
 function isPlayerPosition(value: unknown): value is PlayerPosition {
@@ -158,12 +135,6 @@ export function normalizeSyncSettings(raw: unknown): SyncSettings {
 export function normalizeLocalSettings(raw: unknown): LocalSettings {
   const source = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
   return {
-    backend: isBackendPreference(source.backend) ? source.backend : DEFAULT_LOCAL_SETTINGS.backend,
-    modelVariant: isVariantPreference(source.modelVariant)
-      ? source.modelVariant
-      : DEFAULT_LOCAL_SETTINGS.modelVariant,
-    gpuFailed: typeof source.gpuFailed === 'boolean' ? source.gpuFailed : false,
-    lastDevice: isEngineDevice(source.lastDevice) ? source.lastDevice : null,
     modelDownloaded:
       typeof source.modelDownloaded === 'boolean'
         ? source.modelDownloaded

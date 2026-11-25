@@ -1,6 +1,6 @@
 /**
  * Language support is data, not code: each language declares its locale, the locale used to split
- * sentences, the phonemizer locale, the curated voice list (with the labels and grades shown in the
+ * sentences, the phonemizer locale, the curated voice list (with the labels and descriptions shown in the
  * UI) and the voices hidden behind "More voices".
  *
  * Only English and Spanish are supported in v1. See docs/PRD.md "Languages and voices".
@@ -12,19 +12,19 @@ export type Lang = (typeof SUPPORTED_LANGS)[number];
 
 export type VoiceGender = 'female' | 'male';
 
-export type VoiceAccent = 'US' | 'GB' | 'ES';
+export type VoiceAccent = 'US' | 'ES';
 
-/** Phonemizer locale names used by the engine (eSpeak-NG style). */
-export type PhonemizerLocale = 'en-us' | 'en' | 'es';
+/** eSpeak NG locale names used by the engine's phonemizers. */
+export type PhonemizerLocale = 'en-us' | 'es';
 
 export interface VoiceInfo {
-  /** Kokoro voice id, also the voice `.bin` file name. */
+  /** Kitten TTS voice key (the array name inside `voices_<lang>.npz`). */
   id: string;
   lang: Lang;
-  /** Human label shown in the voice picker, e.g. "Heart". */
+  /** Human label shown in the voice picker, e.g. "Eleanor". */
   label: string;
-  /** Upstream quality grade where one exists (English only). */
-  grade?: string;
+  /** Upstream description, e.g. "Somber historian". */
+  description: string;
   gender: VoiceGender;
   accent: VoiceAccent;
   /** Curated voices are shown first; the rest live under "More voices". */
@@ -41,7 +41,7 @@ export interface LanguageInfo {
   locale: string;
   /** Locale handed to `Intl.Segmenter` when splitting sentences. */
   splitterLocale: string;
-  /** Default phonemizer locale for the language. English voices refine this by id prefix. */
+  /** eSpeak NG locale of the language's phonemizer. */
   phonemizerLocale: PhonemizerLocale;
   /** Voice id remembered for this language until the user picks another one. */
   defaultVoice: string;
@@ -57,59 +57,36 @@ function voice(
   id: string,
   lang: Lang,
   label: string,
+  description: string,
   gender: VoiceGender,
   accent: VoiceAccent,
-  grade: string | undefined,
-  curated: boolean,
-  hidden = false,
+  curated = true,
 ): VoiceInfo {
-  return { id, lang, label, gender, accent, grade, curated, hidden };
+  return { id, lang, label, description, gender, accent, curated, hidden: false };
 }
 
 /**
- * American English voices (`a*` → en-us), from the kokoro-js voice list. Grades are the upstream
- * Kokoro v1.0 grades; curated voices keep the grades published in the PRD.
+ * Kitten TTS 2 nano voices (KittenML/kitten-tts-2-nano `config.json`, pinned revision), in the
+ * vendor's order. English voices are American English.
  */
-const EN_US_VOICES: readonly VoiceInfo[] = [
-  voice('af_heart', 'en', 'Heart', 'female', 'US', 'A', true),
-  voice('af_bella', 'en', 'Bella', 'female', 'US', 'A-', true),
-  voice('af_nicole', 'en', 'Nicole', 'female', 'US', 'B-', true),
-  voice('am_michael', 'en', 'Michael', 'male', 'US', 'C+', true),
-  voice('am_fenrir', 'en', 'Fenrir', 'male', 'US', 'C+', true),
-  voice('af_alloy', 'en', 'Alloy', 'female', 'US', 'B', false),
-  voice('af_aoede', 'en', 'Aoede', 'female', 'US', 'C+', false),
-  voice('af_jessica', 'en', 'Jessica', 'female', 'US', 'C+', false),
-  voice('af_kore', 'en', 'Kore', 'female', 'US', 'C+', false),
-  voice('af_nova', 'en', 'Nova', 'female', 'US', 'C', false),
-  voice('af_river', 'en', 'River', 'female', 'US', 'C', false),
-  voice('af_sarah', 'en', 'Sarah', 'female', 'US', 'C+', false),
-  voice('af_sky', 'en', 'Sky', 'female', 'US', 'C-', false),
-  voice('am_adam', 'en', 'Adam', 'male', 'US', 'C-', false),
-  voice('am_echo', 'en', 'Echo', 'male', 'US', 'C', false),
-  voice('am_eric', 'en', 'Eric', 'male', 'US', 'C', false),
-  voice('am_liam', 'en', 'Liam', 'male', 'US', 'C+', false),
-  voice('am_onyx', 'en', 'Onyx', 'male', 'US', 'C-', false),
-  voice('am_puck', 'en', 'Puck', 'male', 'US', 'C+', false),
-  voice('am_santa', 'en', 'Santa', 'male', 'US', 'C-', false),
+const EN_VOICES: readonly VoiceInfo[] = [
+  voice('eleanor', 'en', 'Eleanor', 'Somber historian', 'female', 'US'),
+  voice('martha', 'en', 'Martha', 'Weathered radio journalist', 'female', 'US'),
+  voice('serena', 'en', 'Serena', 'Gentle yoga instructor', 'female', 'US'),
+  voice('iris', 'en', 'Iris', 'Hushed museum guide', 'female', 'US'),
+  voice('grace', 'en', 'Grace', 'Soothing nurse', 'female', 'US'),
+  voice('edith', 'en', 'Edith', 'Elderly grandmother, soft', 'female', 'US'),
+  voice('otis', 'en', 'Otis', 'Rumbling blues musician', 'male', 'US'),
+  voice('vincent', 'en', 'Vincent', 'Hushed museum guide', 'male', 'US'),
+  voice('max', 'en', 'Max', 'Energetic sports announcer', 'male', 'US'),
+  voice('danny', 'en', 'Danny', 'Cheerful podcast host', 'male', 'US'),
 ];
 
-/** British English voices (`b*` → en). */
-const EN_GB_VOICES: readonly VoiceInfo[] = [
-  voice('bf_emma', 'en', 'Emma', 'female', 'GB', 'B-', true),
-  voice('bm_george', 'en', 'George', 'male', 'GB', 'C', true),
-  voice('bf_alice', 'en', 'Alice', 'female', 'GB', 'C', false),
-  voice('bf_isabella', 'en', 'Isabella', 'female', 'GB', 'C', false),
-  voice('bf_lily', 'en', 'Lily', 'female', 'GB', 'C', false),
-  voice('bm_daniel', 'en', 'Daniel', 'male', 'GB', 'C', false),
-  voice('bm_fable', 'en', 'Fable', 'male', 'GB', 'C', false),
-  voice('bm_lewis', 'en', 'Lewis', 'male', 'GB', 'C', false),
-];
-
-/** Spanish voices. Upstream ships no grades for these; em_santa is a novelty voice. */
 const ES_VOICES: readonly VoiceInfo[] = [
-  voice('ef_dora', 'es', 'Dora', 'female', 'ES', undefined, true),
-  voice('em_alex', 'es', 'Alex', 'male', 'ES', undefined, true),
-  voice('em_santa', 'es', 'Santa', 'male', 'ES', undefined, false, true),
+  voice('sofia', 'es', 'Sofia', 'Female voice', 'female', 'ES'),
+  voice('elena', 'es', 'Elena', 'Female voice', 'female', 'ES'),
+  voice('pablo', 'es', 'Pablo', 'Male voice', 'male', 'ES'),
+  voice('mateo', 'es', 'Mateo', 'Male voice', 'male', 'ES'),
 ];
 
 export const LANGUAGES: Record<Lang, LanguageInfo> = {
@@ -118,11 +95,11 @@ export const LANGUAGES: Record<Lang, LanguageInfo> = {
     label: 'English',
     locale: 'en',
     splitterLocale: 'en',
-    phonemizerLocale: 'en',
-    defaultVoice: 'af_heart',
-    curatedVoices: ['af_heart', 'af_bella', 'af_nicole', 'am_michael', 'am_fenrir', 'bf_emma', 'bm_george'],
+    phonemizerLocale: 'en-us',
+    defaultVoice: 'eleanor',
+    curatedVoices: EN_VOICES.map((v) => v.id),
     hiddenVoices: [],
-    voices: [...EN_US_VOICES, ...EN_GB_VOICES],
+    voices: EN_VOICES,
   },
   es: {
     lang: 'es',
@@ -130,10 +107,10 @@ export const LANGUAGES: Record<Lang, LanguageInfo> = {
     locale: 'es',
     splitterLocale: 'es',
     phonemizerLocale: 'es',
-    defaultVoice: 'ef_dora',
-    curatedVoices: ['ef_dora', 'em_alex'],
-    hiddenVoices: ['em_santa'],
-    voices: [...ES_VOICES],
+    defaultVoice: 'sofia',
+    curatedVoices: ES_VOICES.map((v) => v.id),
+    hiddenVoices: [],
+    voices: ES_VOICES,
   },
 };
 
@@ -183,13 +160,6 @@ export function voiceSupportsLang(id: string, lang: Lang): boolean {
 /** Falls back to the language default for unknown, hidden or wrong-language voices. */
 export function normalizeVoiceForLang(id: unknown, lang: Lang): string {
   return typeof id === 'string' && voiceSupportsLang(id, lang) ? id : defaultVoiceFor(lang);
-}
-
-/** English voices use en-us for `a*` and en for `b*`; everything else is Spanish. */
-export function phonemizerForVoice(voiceId: string): PhonemizerLocale {
-  if (voiceId.startsWith('a')) return 'en-us';
-  if (voiceId.startsWith('b')) return 'en';
-  return 'es';
 }
 
 /**

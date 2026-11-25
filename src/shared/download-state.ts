@@ -11,7 +11,7 @@
  * The worker does the real work (resumable, verified); this module only decides what to render.
  */
 
-import type { ModelVariant } from './model-plan';
+import type { ModelVariant } from '../engine/download';
 
 export type DownloadErrorReason = 'offline' | 'quota' | 'network' | 'integrity' | 'unknown';
 

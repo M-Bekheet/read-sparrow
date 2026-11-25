@@ -53,7 +53,7 @@ const controller = new PlaybackController({
     });
   },
   closeOffscreen: () => {
-    // Free GPU memory after 5 minutes without playback; the next play recreates this document and
+    // Free the model's memory after the idle time without playback; the next play recreates this document and
     // reloads the model from the Cache API.
     void sendRuntimeMessage({ channel: CONTROL_CHANNEL, action: 'closeOffscreen' }).catch(() => {});
   },

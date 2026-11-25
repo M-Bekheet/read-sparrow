@@ -29,7 +29,7 @@ import {
   setSyncSettings,
   type IdleUnloadMinutes,
 } from '../shared/settings';
-import { backendLabel } from '../shared/system-check';
+import { engineLabel } from '../shared/system-check';
 import {
   HIGHLIGHT_COLOR_PRESETS,
   highlightColorLabel,
@@ -102,8 +102,7 @@ function fillVoiceSelect(select: HTMLSelectElement, lang: Lang): void {
   const main = el('optgroup', { label: 'Recommended' });
   const more = el('optgroup', { label: 'More voices' });
   for (const voice of selectableVoices(lang)) {
-    const accent = voice.accent === 'GB' ? 'British' : voice.accent === 'US' ? 'American' : 'Spain';
-    const option = el('option', { value: voice.id, text: `${voice.label} (${voice.gender}, ${accent})` });
+    const option = el('option', { value: voice.id, text: `${voice.label} (${voice.description})` });
     (curated.has(voice.id) ? main : more).append(option);
   }
   select.replaceChildren(main, ...(more.children.length > 0 ? [more] : []));
@@ -282,10 +281,7 @@ async function diagnostics(): Promise<{ version: string; browser: string; backen
   const version = chrome.runtime.getManifest().version;
   const browser = browserVersion(navigator as Navigator & { userAgentData?: { brands?: { brand: string; version: string }[] } });
   const response = await requestControl('systemInfo');
-  const backend =
-    response.ok && 'system' in response
-      ? `${backendLabel(response.system)}, ${response.system.plan.variant}`
-      : 'unknown';
+  const backend = response.ok && 'system' in response ? engineLabel(response.system) : 'unknown';
   return { version, browser, backend };
 }
 
@@ -350,7 +346,7 @@ function wireData(refreshModels: () => Promise<void>): void {
     void (async () => {
       await Promise.all([
         setSyncSettings({ ...DEFAULT_SYNC_SETTINGS, voiceByLang: { ...DEFAULT_SYNC_SETTINGS.voiceByLang } }),
-        setLocalSettings({ backend: 'auto', modelVariant: 'auto', gpuFailed: false, playerPosition: null, idleUnloadMin: 5 }),
+        setLocalSettings({ playerPosition: null, idleUnloadMin: 5 }),
       ]);
       announce('Preferences reset. The downloaded model was kept.');
       await renderReading();
@@ -369,14 +365,9 @@ function main(): void {
 
   const systemRoot = byId('system-panel');
   const modelsRoot = byId('models-panel');
-  const system = systemRoot === null ? null : mountSystemPanel(systemRoot, { advanced: true, announce, onPlanChange: () => void refreshModels() });
-  const models =
-    modelsRoot === null
-      ? null
-      : mountModelsPanel(modelsRoot, {
-          announce,
-          recommended: async () => (await system?.refresh())?.plan.device ?? null,
-        });
+  const system = systemRoot === null ? null : mountSystemPanel(systemRoot, { announce });
+  void system?.refresh();
+  const models = modelsRoot === null ? null : mountModelsPanel(modelsRoot, { announce });
 
   async function refreshModels(): Promise<void> {
     await models?.refresh();

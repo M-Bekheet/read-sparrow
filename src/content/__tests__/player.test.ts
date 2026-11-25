@@ -17,7 +17,7 @@ const baseInput: PlayerViewInput = {
   noContent: false,
   lang: 'en',
   langOverride: 'auto',
-  voiceByLang: { en: 'af_heart', es: 'ef_dora' },
+  voiceByLang: { en: 'eleanor', es: 'sofia' },
   speed: 1,
   autoScrollPaused: false,
   theme: 'light',
@@ -84,7 +84,7 @@ describe('Player', () => {
       'Previous paragraph',
       'Play',
       'Next paragraph',
-      'Voice and language: English, Heart',
+      'Voice and language: English, Eleanor',
       'Speed: 1.0x',
       'Settings',
       'Stop reading',
@@ -218,30 +218,31 @@ describe('Player', () => {
       [...player.shadowRoot.querySelectorAll<HTMLElement>('[data-voice]')].map(
         (item) => item.dataset['voice'],
       );
+    // Every Kitten voice is curated, so the full list shows and "More voices" is hidden.
     expect(visibleVoices()).toEqual([
-      'af_heart',
-      'af_bella',
-      'af_nicole',
-      'am_michael',
-      'am_fenrir',
-      'bf_emma',
-      'bm_george',
+      'eleanor',
+      'martha',
+      'serena',
+      'iris',
+      'grace',
+      'edith',
+      'otis',
+      'vincent',
+      'max',
+      'danny',
     ]);
+    expect(player.shadowRoot.querySelector<HTMLElement>('[data-role="more"]')?.hidden).toBe(true);
 
-    click(page, player.shadowRoot.querySelector('[data-role="more"]'));
-    expect(visibleVoices().length).toBeGreaterThan(7);
-    expect(visibleVoices()).toContain('af_sky');
-
-    click(page, player.shadowRoot.querySelector('[data-voice="af_bella"]'));
-    expect(actions).toEqual([{ type: 'setVoice', voice: 'af_bella' }]);
+    click(page, player.shadowRoot.querySelector('[data-voice="martha"]'));
+    expect(actions).toEqual([{ type: 'setVoice', voice: 'martha' }]);
     expect(menu?.hidden).toBe(false);
 
     // The session re-renders with the new voice; the menu stays open and marks the selection.
-    player.render(view({ voiceByLang: { en: 'af_bella', es: 'ef_dora' } }));
+    player.render(view({ voiceByLang: { en: 'martha', es: 'sofia' } }));
     expect(menu?.hidden).toBe(false);
     expect(
       player.shadowRoot
-        .querySelector('[data-voice="af_bella"]')
+        .querySelector('[data-voice="martha"]')
         ?.getAttribute('aria-checked'),
     ).toBe('true');
   });
@@ -255,8 +256,8 @@ describe('Player', () => {
     const voices = [...player.shadowRoot.querySelectorAll<HTMLElement>('[data-voice]')].map(
       (item) => item.dataset['voice'],
     );
-    expect(voices).toEqual(['ef_dora', 'em_alex']);
-    expect(textOf(toolbarButtons()[3] ?? null)).toBe('ES · Dora');
+    expect(voices).toEqual(['sofia', 'elena', 'pablo', 'mateo']);
+    expect(textOf(toolbarButtons()[3] ?? null)).toBe('ES · Sofia');
   });
 
   it('debounces speed changes and sends only the final value (AC-SP-2)', () => {

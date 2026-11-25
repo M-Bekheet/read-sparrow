@@ -604,14 +604,14 @@ describe('Session player areas and settings', () => {
     const shadow = harness.shadow();
 
     click(page, shadow.querySelector('[data-action="voice"]'));
-    click(page, shadow.querySelector('[data-voice="af_bella"]'));
-    expect(harness.lastCommand()).toMatchObject({ type: 'setVoice', voice: 'af_bella' });
+    click(page, shadow.querySelector('[data-voice="martha"]'));
+    expect(harness.lastCommand()).toMatchObject({ type: 'setVoice', voice: 'martha' });
     expect(harness.saveSync).toHaveBeenCalledWith({
-      voiceByLang: { en: 'af_bella', es: 'ef_dora' },
+      voiceByLang: { en: 'martha', es: 'sofia' },
     });
     expect(shadow.querySelector('[data-menu="voice"]')?.hasAttribute('hidden')).toBe(false);
     const notice = shadow.querySelector('[data-area="notice"]');
-    expect(notice?.textContent).toBe('Voice changed to Bella');
+    expect(notice?.textContent).toBe('Voice changed to Martha');
     vi.advanceTimersByTime(4000);
     expect((notice as HTMLElement).hidden).toBe(true);
 

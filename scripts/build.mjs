@@ -2,7 +2,7 @@
 /**
  * Builds the unpacked extension into `dist/`.
  *
- *   npm run build          production bundle (real Kokoro engine)
+ *   npm run build          production bundle (real Kitten engine)
  *   npm run build:fake     same bundle with the deterministic fake engine (--fake --out=dist-fake)
  *   npm run build:real     real engine plus the e2e observability hook (--test-hook --out=dist-test)
  *   npm run watch          rebuild on change
@@ -14,7 +14,7 @@
  * `__BROWSER__` is folded at compile time so each bundle contains only its browser's branches.
  *
  * `__FAKE_ENGINE__` and `__TEST_HOOK__` are compile-time booleans; the engine worker picks
- * FakeEngine or KokoroEngine from the first and the unused branch is eliminated. The test hook
+ * FakeEngine or KittenEngine from the first and the unused branch is eliminated. The test hook
  * (content-script `window.__readAloudTest` plus synthesis stats) is never part of a normal build.
  */
 
@@ -47,18 +47,17 @@ const WATCH = process.argv.includes('--watch');
 const LICENSES_MD = process.argv.includes('--licenses-md');
 const FAKE_ENGINE = flag('fake') || process.env.FAKE_ENGINE === '1' || process.env.FAKE_ENGINE === 'true';
 const TEST_HOOK = flag('test-hook') || process.env.TEST_HOOK === '1' || process.env.TEST_HOOK === 'true';
-/** WASM model variant; q8 is the product default, q4 is measurable but not enabled by default. */
-const WASM_VARIANT = process.env.WASM_VARIANT === 'q4' ? 'q4' : 'q8';
-
 /**
- * ONNX Runtime files loaded by @huggingface/transformers 3.8.1 at runtime. Its bundled `ort` build
- * requests exactly these two names, by URL derived from `env.backends.onnx.wasm.wasmPaths`:
+ * ONNX Runtime Web files loaded at runtime by `onnxruntime-web/wasm` (CPU-only build, no WebGPU/JSEP).
+ * The engine imports that entry with the `onnxruntime-web-use-extern-wasm` condition, so the JS
+ * bundle does not inline the Emscripten factory; ORT requests these two names by URL derived from
+ * `env.backends.onnx.wasm.wasmPaths` (the extension's own `ort/` folder):
  *   - the `.mjs` Emscripten factory (also bootstraps pthread workers),
- *   - the `.wasm` binary (JSEP build = WASM + WebGPU).
+ *   - the `.wasm` binary.
  * They are copied from the same package as the JS so version skew is impossible.
  */
-const ORT_DIR = join(ROOT, 'node_modules', '@huggingface', 'transformers', 'dist');
-const ORT_FILES = ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm'];
+const ORT_DIR = join(ROOT, 'node_modules', 'onnxruntime-web', 'dist');
+const ORT_FILES = ['ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm'];
 
 const SHARED = {
   bundle: true,
@@ -67,13 +66,14 @@ const SHARED = {
   define: {
     __FAKE_ENGINE__: FAKE_ENGINE ? 'true' : 'false',
     __TEST_HOOK__: TEST_HOOK ? 'true' : 'false',
-    __WASM_VARIANT__: JSON.stringify(WASM_VARIANT),
     __BROWSER__: JSON.stringify(BROWSER),
   },
   // Fold the `__FAKE_ENGINE__` / `__TEST_HOOK__` branches so a normal build contains no test-only
-  // code (e.g. the content script's e2e hook) and the fake build contains no Kokoro references.
+  // code (e.g. the content script's e2e hook) and the fake build contains no ONNX Runtime.
   minifySyntax: true,
   logLevel: 'warning',
+  // Resolve `onnxruntime-web/wasm` to the build that loads its WASM factory from `wasmPaths`.
+  conditions: ['onnxruntime-web-use-extern-wasm'],
   // Keep license comments (Apache-2.0 attribution) in the bundled output.
   legalComments: 'eof',
 };
@@ -81,7 +81,7 @@ const SHARED = {
 /**
  * Code CDNs. MV3 forbids remotely hosted code, and the Chrome Web Store review scans bundles for
  * these hosts. Nothing here is ever fetched (all JS and WASM ship in the package), but a URL left
- * in a library default is exactly what a reviewer flags, so the build strips the known one and then
+ * in a library default is exactly what a reviewer flags, so the build
  * refuses to produce a bundle containing any of these hosts.
  */
 const FORBIDDEN_CODE_HOSTS = [
@@ -92,24 +92,6 @@ const FORBIDDEN_CODE_HOSTS = [
   'cdn.skypack.dev',
   'ajax.googleapis.com',
 ];
-
-/**
- * Transformers.js sets `env.backends.onnx.wasm.wasmPaths` to a jsDelivr URL by default. The engine
- * always overrides it with the extension's own `dist/ort/` URL before loading, so the default is
- * dead; replace it with an empty string so the bundle carries no CDN URL at all.
- */
-function stripRemoteDefaultsPlugin() {
-  return {
-    name: 'strip-remote-defaults',
-    setup(build) {
-      build.onLoad({ filter: /@huggingface[\\/]transformers[\\/]dist[\\/].*\.js$/ }, async (args) => {
-        const source = await readFile(args.path, 'utf8');
-        const pattern = /`https:\/\/cdn\.jsdelivr\.net\/npm\/@huggingface\/transformers@\$\{[^}]+\}\/dist\/`/g;
-        return { contents: source.replace(pattern, "''"), loader: 'js' };
-      });
-    },
-  };
-}
 
 async function listFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -268,7 +250,7 @@ async function copyOrt() {
     const source = join(ORT_DIR, file);
     if (!existsSync(source)) {
       throw new Error(
-        `Missing ONNX Runtime asset ${file} in @huggingface/transformers. ` +
+        `Missing ONNX Runtime asset ${file} in onnxruntime-web. ` +
           'Run npm install, or update ORT_FILES in scripts/build.mjs if the package changed.',
       );
     }
@@ -313,7 +295,7 @@ function buildOptions(entry, outfile, format) {
     sourcemap: WATCH ? 'inline' : false,
     metafile: !WATCH,
     alias: PDFJS_ALIAS,
-    plugins: [stripRemoteDefaultsPlugin(), copyAssetsPlugin()],
+    plugins: [copyAssetsPlugin()],
   };
 }
 
@@ -332,9 +314,8 @@ async function summarize() {
 }
 
 async function main() {
-  const engine = FAKE_ENGINE ? 'FAKE engine' : TEST_HOOK ? 'Kokoro engine + test hook' : 'Kokoro engine';
+  const engine = FAKE_ENGINE ? 'FAKE engine' : TEST_HOOK ? 'Kitten engine + test hook' : 'Kitten engine';
   const mode = `${BROWSER}, ${engine}`;
-  console.log(`WASM model: ${WASM_VARIANT}`);
   console.log(`${WATCH ? 'Watching' : 'Building'} Read Sparrow (${mode})${WATCH ? '' : ` → ${DIST}`}`);
 
   await checkManifest();
@@ -370,7 +351,21 @@ async function main() {
   await writeLicenseFiles(ROOT, DIST, packages, manifest.name);
   if (LICENSES_MD) await writeMarkdown(ROOT, packages);
   await assertNoRemoteCodeHosts();
+  if (!FAKE_ENGINE) await assertOrtRuntimeBundled();
   await summarize();
+}
+
+/**
+ * The worker must contain ONNX Runtime Web's WASM backend, which loads `ort/<factory>.mjs` by name.
+ * Resolving `onnxruntime-web/wasm` to anything else (e.g. onnxruntime-common through a tsconfig
+ * `paths` entry, which esbuild honours) still bundles and typechecks but fails at runtime with
+ * "[wasm] backend not found".
+ */
+async function assertOrtRuntimeBundled() {
+  const worker = await readFile(join(DIST, 'engine-worker.js'), 'utf8');
+  if (!worker.includes(ORT_FILES[0])) {
+    throw new Error(`dist/engine-worker.js does not reference ${ORT_FILES[0]}: the ONNX Runtime WASM backend is missing.`);
+  }
 }
 
 main().catch((error) => {

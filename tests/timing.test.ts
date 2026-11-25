@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   DURATION_TOLERANCE,
-  FRAME_SECONDS,
   START_OFFSET_SECONDS,
   estimateWordTimings,
   splitHighlightWords,
   wordTimingsFromDurations,
 } from '../src/engine/timing';
+
+/** Kokoro-like 25 ms frames; Kitten derives the frame length from each output. */
+const FRAME_SECONDS = 0.025;
 
 const WORDS = [
   { charStart: 0, charEnd: 2 },
@@ -18,6 +20,7 @@ describe('wordTimingsFromDurations', () => {
     // Token 0 is the leading pad, 1–2 belong to word 0, 3 to word 1, 4 is the trailing pad.
     const durations = [1, 2, 2, 4, 1];
     const result = wordTimingsFromDurations({
+      frameSeconds: FRAME_SECONDS,
       durations,
       tokenWords: [-1, 0, 0, 1, -1],
       words: WORDS,
@@ -39,6 +42,7 @@ describe('wordTimingsFromDurations', () => {
     const durations = [10, 10];
     const expected = 20 * FRAME_SECONDS;
     const inside = wordTimingsFromDurations({
+      frameSeconds: FRAME_SECONDS,
       durations,
       tokenWords: [0, -1],
       words: WORDS,
@@ -46,6 +50,7 @@ describe('wordTimingsFromDurations', () => {
     });
     expect(inside).toBeDefined();
     const outside = wordTimingsFromDurations({
+      frameSeconds: FRAME_SECONDS,
       durations,
       tokenWords: [0, -1],
       words: WORDS,
@@ -56,6 +61,7 @@ describe('wordTimingsFromDurations', () => {
 
   it('rejects unusable duration output', () => {
     const base = {
+      frameSeconds: FRAME_SECONDS,
       tokenWords: [-1, 0, 0, 1, -1],
       words: WORDS.slice(0, 1),
       sampleCount: 6000,
@@ -66,6 +72,7 @@ describe('wordTimingsFromDurations', () => {
     expect(wordTimingsFromDurations({ ...base, durations: [1, NaN, 2, 4, 1] })).toBeUndefined();
     expect(
       wordTimingsFromDurations({
+      frameSeconds: FRAME_SECONDS,
         durations: [0, 0, 0, 0, 0],
         tokenWords: base.tokenWords,
         words: base.words,
@@ -74,6 +81,7 @@ describe('wordTimingsFromDurations', () => {
     ).toBeUndefined();
     expect(
       wordTimingsFromDurations({
+      frameSeconds: FRAME_SECONDS,
         durations: [],
         tokenWords: [],
         words: [],
@@ -84,6 +92,7 @@ describe('wordTimingsFromDurations', () => {
 
   it('skips words that produced no tokens', () => {
     const result = wordTimingsFromDurations({
+      frameSeconds: FRAME_SECONDS,
       durations: [1, 4, 1],
       tokenWords: [-1, 1, -1],
       words: WORDS,
@@ -95,6 +104,7 @@ describe('wordTimingsFromDurations', () => {
 
   it('never overlaps and stays monotonic', () => {
     const result = wordTimingsFromDurations({
+      frameSeconds: FRAME_SECONDS,
       durations: [1, 3, 1, 5, 1],
       tokenWords: [-1, 0, -1, 1, -1],
       words: WORDS,
@@ -137,5 +147,25 @@ describe('estimateWordTimings', () => {
     expect(estimateWordTimings('', 1)).toEqual([]);
     expect(estimateWordTimings('hola', 0)).toEqual([]);
     expect(estimateWordTimings('!!!', 1)).toEqual([]);
+  });
+});
+
+describe('wordTimingsFromDurations frame length', () => {
+  it('uses the frame length it is given (Kitten: samples per frame from the output)', () => {
+    const frameSeconds = 300 / 24000;
+    const result = wordTimingsFromDurations({
+      durations: [2, 4, 4, 2],
+      frameSeconds,
+      tokenWords: [-1, 0, 1, -1],
+      words: WORDS,
+      sampleCount: 12 * 300,
+    });
+    expect(result?.[1]?.end).toBeCloseTo(10 * frameSeconds, 3);
+  });
+
+  it('rejects a non-positive frame length', () => {
+    expect(
+      wordTimingsFromDurations({ durations: [1, 2], frameSeconds: 0, tokenWords: [-1, 0], words: WORDS, sampleCount: 100 }),
+    ).toBeUndefined();
   });
 });

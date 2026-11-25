@@ -16,6 +16,7 @@
  *     options-page model status / clear-model relay.
  */
 
+import { migrateAfterUpdate } from './migrate';
 import { classifyPageUrl, injectionFailedMessage } from '../shared/restricted';
 import { READER_PAGE, isReaderUrl, readerUrl } from '../shared/pdf-reader';
 import { prunePdfHandoffs } from '../shared/pdf-handoff';
@@ -186,6 +187,10 @@ void prunePdfHandoffs().catch(() => {});
 
 // Onboarding: once, right after installation (not on updates or browser restarts).
 chrome.runtime.onInstalled.addListener((details) => {
+  if (details.reason === 'update') {
+    void migrateAfterUpdate();
+    return;
+  }
   if (details.reason !== 'install') return;
   void chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(() => {});
 });

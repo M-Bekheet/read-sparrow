@@ -5,7 +5,7 @@ import { clampSpeed } from '../shared/settings';
  *
  * It produces a quiet tone whose length and word timings are derived from the input text, with no
  * randomness, so e2e tests can assert playback positions. Timings are real (not estimated) so the
- * whole position/highlight path can be exercised without the 92 MB model.
+ * whole position/highlight path can be exercised without the real model.
  */
 
 import type {

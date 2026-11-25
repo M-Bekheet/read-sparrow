@@ -1,18 +1,18 @@
 /**
  * English text normalization and phonemization with word alignment.
  *
- * The phonemization pipeline is a port of kokoro-js 1.2.1 (`src/phonemize.js`), Apache-2.0,
- * Copyright 2025 the Transformers.js authors — which is what the Kokoro English voices were
- * trained with. This module only changes *how* the normalization is applied: kokoro-js rewrites
- * the whole string and loses the link between output words and source words, while we tokenize the
- * sentence, expand each token on its own and keep that link so the model's duration output can be
- * turned into word timings.
+ * The normalization and eSpeak NG phonemization are a port of kokoro-js 1.2.1 (`src/phonemize.js`),
+ * Apache-2.0, Copyright 2025 the Transformers.js authors. This module only changes *how* the
+ * normalization is applied: kokoro-js rewrites the whole string and loses the link between output
+ * words and source words, while we tokenize the sentence, expand each token on its own and keep that
+ * link so the model's duration output can be turned into word timings. The eSpeak output is then
+ * mapped to misaki's alphabet, which the Kitten TTS English voices were trained on
+ * (`toMisakiPhonemes`).
  *
- * Only the phonemizer's English build is used: `en-us` for `a*` voices, `en` for `b*` voices.
+ * Only the phonemizer's American English (`en-us`) build is used.
  */
 
 import { phonemize } from 'phonemizer';
-import type { PhonemizerLocale } from '../shared/languages';
 import {
   buildNormalizedText,
   phonemizeNormalized,
@@ -257,10 +257,6 @@ export function normalizeEnglishText(text: string): NormalizedText {
 // Phonemization
 // ---------------------------------------------------------------------------------------------
 
-function phonemizerLocale(locale: PhonemizerLocale): 'en-us' | 'en' {
-  return locale === 'en-us' ? 'en-us' : 'en';
-}
-
 /** Post-replacements applied by kokoro-js after phonemization, in the same order. */
 export function postProcessEnglish(result: Phonemes, locale: 'en-us' | 'en'): Phonemes {
   let out = replacePhonemes(result, 'kəkˈoːɹoʊ', 'kˈoʊkəɹoʊ');
@@ -278,17 +274,74 @@ export function postProcessEnglish(result: Phonemes, locale: 'en-us' | 'en'): Ph
 }
 
 /**
- * Phonemizes English text, returning the phoneme string plus the source word spans it maps to.
- * `locale` selects the espeak voice: `en-us` for `a*` Kokoro voices, `en` for `b*`.
+ * eSpeak IPA → misaki's phoneme alphabet, which Kitten TTS's English model was trained on.
+ *
+ * The rules are misaki's own `EspeakFallback.E2M` table (misaki 0.9.4 `espeak.py`, Apache-2.0,
+ * https://github.com/hexgrad/misaki) — the mapping the Kitten training data went through for the
+ * words its lexicon lacked — applied without eSpeak's tie character: our phonemizer prints
+ * diphthongs as plain letter pairs, and each word is phonemized on its own, so a pair never spans
+ * two words. Longest sequences first, as misaki sorts them.
+ *
+ * Measured on a 30-sentence corpus (Whisper-small): raw eSpeak IPA gives 20.6% WER with Kitten,
+ * this mapping 1.2%, the same as the vendor's lexicon + neural G2P pipeline.
  */
-export async function phonemizeEnglish(
-  text: string,
-  locale: PhonemizerLocale = 'en-us',
-): Promise<Phonemes> {
+const MISAKI_E2M: ReadonlyArray<readonly [string, string]> = (
+  [
+    ['ʔˌn\u0329', 'ʔn'],
+    ['ʔn\u0329', 'ʔn'],
+    ['aɪ', 'I'],
+    ['aʊ', 'W'],
+    ['dʒ', 'ʤ'],
+    ['eɪ', 'A'],
+    ['e', 'A'],
+    ['tʃ', 'ʧ'],
+    ['ɔɪ', 'Y'],
+    ['əl', 'ᵊl'],
+    ['ʲo', 'jo'],
+    ['ʲə', 'jə'],
+    ['ʲ', ''],
+    ['ɚ', 'əɹ'],
+    ['r', 'ɹ'],
+    ['x', 'k'],
+    ['ç', 'k'],
+    ['ɐ', 'ə'],
+    ['ɬ', 'l'],
+    ['\u0303', ''],
+  ] as const
+)
+  .map(([from, to]) => [from, to] as const)
+  .sort((a, b) => Array.from(b[0]).length - Array.from(a[0]).length);
+
+/** American-English replacements misaki applies after the table (`british=False`). */
+const MISAKI_US_AFTER: ReadonlyArray<readonly [string, string]> = [
+  ['oʊ', 'O'],
+  ['ɜːɹ', 'ɜɹ'],
+  ['ɜː', 'ɜɹ'],
+  ['ɪə', 'iə'],
+  ['ː', ''],
+  ['o', 'ɔ'],
+  ['ɾ', 'T'],
+  ['ʔ', 't'],
+];
+
+/** Converts kokoro-js-style eSpeak output to misaki symbols, keeping the word map. */
+export function toMisakiPhonemes(result: Phonemes): Phonemes {
+  let out = result;
+  for (const [from, to] of MISAKI_E2M) out = replacePhonemes(out, from, to);
+  // A syllabic consonant becomes schwa + consonant (`n̩` → `ᵊn`).
+  out = replacePhonemesPattern(out, /(\S)\u0329/gu, (match) => `ᵊ${match.slice(0, -1)}`);
+  for (const [from, to] of MISAKI_US_AFTER) out = replacePhonemes(out, from, to);
+  return out;
+}
+
+/**
+ * Phonemizes English text, returning misaki-alphabet phonemes plus the source word spans they map
+ * to. Kitten's English voices are American, so the eSpeak voice is always `en-us`.
+ */
+export async function phonemizeEnglish(text: string): Promise<Phonemes> {
   const normalized = normalizeEnglishText(text);
-  const voice = phonemizerLocale(locale);
   const result = await phonemizeNormalized(normalized, {
-    phonemize: (chunk) => phonemize(chunk, voice),
+    phonemize: (chunk) => phonemize(chunk, 'en-us'),
   });
-  return postProcessEnglish(result, voice);
+  return toMisakiPhonemes(postProcessEnglish(result, 'en-us'));
 }

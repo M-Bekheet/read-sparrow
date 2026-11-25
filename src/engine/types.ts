@@ -6,9 +6,9 @@
 
 import type { Lang } from '../shared/languages';
 
-export type EngineKind = 'fake' | 'kokoro';
+export type EngineKind = 'fake' | 'kitten';
 
-export type EngineDevice = 'webgpu' | 'wasm' | 'none';
+export type EngineDevice = 'wasm' | 'none';
 
 export type EngineErrorCode =
   | 'not-implemented'
@@ -17,13 +17,11 @@ export type EngineErrorCode =
   | 'cancelled'
   /** The requested voice does not belong to the requested language. */
   | 'voice-mismatch'
-  /** WebGPU failed at runtime; the controller should reload on WASM (ER-5). */
-  | 'gpu-failure'
   /** The model or a voice file could not be downloaded (ER-3). */
   | 'download-failed'
   /** Not enough storage for the model download (ER-4). */
   | 'storage-quota'
-  /** The variant needed is not cached and the user has not agreed to download it. */
+  /** The model is not cached and the user has not agreed to download it. */
   | 'download-required'
   | 'unknown';
 
@@ -32,8 +30,6 @@ export interface EngineError {
   message: string;
   /** For `storage-quota` and `download-required`: bytes the model needs (ER-4). */
   neededBytes?: number;
-  /** For `download-required`: the variant that needs the download. */
-  variant?: 'fp32' | 'q8' | 'q4';
 }
 
 export interface EngineProgress {
@@ -43,21 +39,17 @@ export interface EngineProgress {
   total: number;
   /** File currently being fetched, when known. */
   file?: string;
-  /** `download` while fetching model files, `load` while initializing ONNX/tokenizer. */
+  /** `download` while fetching model files, `load` while initializing the ONNX sessions. */
   phase?: 'download' | 'load';
 }
 
 export interface LoadOptions {
-  /** `auto` lets the engine pick WebGPU when available and fall back to WASM. */
-  device: 'auto' | 'webgpu' | 'wasm';
   /** Extension URL of the directory holding the bundled ONNX Runtime assets (ends with `/`). */
   wasmPaths?: string;
   /** Called while the model downloads or initializes. */
   onProgress?: (progress: EngineProgress) => void;
-  /** "Smaller / faster" (q8) vs "Best quality" (fp32); `auto` follows the device. */
-  variant?: 'auto' | 'q8' | 'fp32';
-  /** The only variant that may be downloaded during this load (see `WorkerLoadOptions`). */
-  downloadVariant?: 'fp32' | 'q8' | 'q4';
+  /** Set when the user agreed to download the model pack during this load (see `WorkerLoadOptions`). */
+  downloadVariant?: 'int8';
   /** Aborts an in-flight download; staged chunks are kept for a later resume. */
   signal?: AbortSignal;
 }
@@ -76,9 +68,9 @@ export interface WordTiming {
 export interface SynthesizeRequest {
   text: string;
   lang: Lang;
-  /** Kokoro voice id, e.g. `af_heart`. */
+  /** Voice id, e.g. `eleanor`. */
   voice: string;
-  /** 0.5 – 2.0. */
+  /** 0.5 – 3.0. */
   speed: number;
 }
 
@@ -97,8 +89,6 @@ export interface TtsEngine {
   readonly kind: EngineKind;
   /** Device the engine is actually running on once loaded (`none` for the fake engine). */
   readonly device?: EngineDevice;
-  /** Model precision actually loaded (`fp32` on WebGPU, `q8` on WASM). */
-  readonly dtype?: 'fp32' | 'q8' | 'q4';
   /** Loads the model (or fake engine state). Resolves when `synthesize` can be called. */
   load(options: LoadOptions): Promise<void>;
   /** Resolves with PCM plus optional word timings. Serialized by the worker. */

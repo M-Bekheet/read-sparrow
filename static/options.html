@@ -76,7 +76,7 @@
             <div class="field">
               <label class="field-label" for="speed">Speed <output id="speed-value" for="speed">1.0×</output></label>
               <input id="speed" type="range" min="0.5" max="3" step="0.1" aria-describedby="speed-hint" />
-              <p class="hint" id="speed-hint">Above 2× needs WebGPU. On WASM, reading stays at 2×.</p>
+              <p class="hint" id="speed-hint">From 0.5× to 3×. The voice keeps its pitch at every speed.</p>
             </div>
           </div>
 
@@ -126,7 +126,7 @@
           <header class="page-head">
             <h1 id="models-heading" tabindex="-1">Voice model</h1>
             <p class="page-intro">
-              Kokoro-82M runs on this computer, so it is downloaded once from Hugging Face and kept
+              Kitten TTS runs on this computer, so it is downloaded once from Hugging Face and kept
               on disk. After that, reading works offline.
             </p>
           </header>
@@ -178,7 +178,7 @@
           <header class="page-head">
             <h1 id="feedback-heading" tabindex="-1">Help and feedback</h1>
             <p class="page-intro">
-              Bug reports include only the extension version, browser version and engine backend,
+              Bug reports include only the extension version, browser version and CPU thread count,
               never page content.
             </p>
           </header>
@@ -212,8 +212,8 @@
           <div class="panel">
             <dl class="facts">
               <div><dt>Version</dt><dd id="version">—</dd></div>
-              <div><dt>Privacy</dt><dd>No analytics, no accounts. The only network requests download the model and voices from huggingface.co.</dd></div>
-              <div><dt>Voice model</dt><dd>Kokoro-82M by hexgrad, Apache License 2.0.</dd></div>
+              <div><dt>Privacy</dt><dd>No analytics, no accounts. The only network requests download the voice model from huggingface.co (and, in the PDF reader, the PDF you open from its own site).</dd></div>
+              <div><dt>Voice model</dt><dd>Kitten TTS 2 nano by KittenML, Apache License 2.0.</dd></div>
               <div><dt>License</dt><dd>GPL-3.0-or-later (includes eSpeak NG for English pronunciation).</dd></div>
             </dl>
             <p class="links">

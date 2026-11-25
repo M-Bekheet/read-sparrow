@@ -121,25 +121,19 @@ export function toggleIntent(
 }
 
 const ONCE_NOTICES: ReadonlySet<NoticeKind> = new Set<NoticeKind>([
-  'slowerMode',
   'languageUnsupported',
   'slowDevice',
   'engineReloaded',
-  'speedCapped',
 ]);
 
 export function noticeText(kind: NoticeKind, message?: string): string | null {
   switch (kind) {
-    case 'slowerMode':
-      return 'Slower mode: this device has no GPU acceleration.';
     case 'languageUnsupported':
       return 'Language not supported, reading as English.';
     case 'slowDevice':
       return 'This device may read slower than real time.';
     case 'engineReloaded':
       return 'Voice engine reloaded.';
-    case 'speedCapped':
-      return 'Speeds above 2× need WebGPU; reading at 2×.';
     case 'sessionReplaced':
       return 'Stopped';
     case 'downloadStarted':
@@ -203,7 +197,6 @@ export class Session {
   private listenedMs = 0;
   private sessionCounted = false;
   private ratingPrompt = false;
-  private downloadAlternative: { variant: 'q8'; bytes: number } | undefined;
   private error: PlaybackError | null = null;
   private notice: string | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -424,7 +417,6 @@ export class Session {
     if (message.downloadSizeBytes !== undefined && message.downloadSizeBytes > 0) {
       this.downloadSizeBytes = message.downloadSizeBytes;
     }
-    if (message.state === 'downloadConsent') this.downloadAlternative = message.downloadAlternative;
 
     switch (message.state) {
       case 'finished':
@@ -614,13 +606,6 @@ export class Session {
         this.consent = false;
         this.consentAnswered = true;
         this.send({ type: 'consentDownload' });
-        this.render();
-        break;
-      case 'consentSmaller':
-        this.consent = false;
-        this.consentAnswered = true;
-        if (this.downloadAlternative !== undefined) this.downloadSizeBytes = this.downloadAlternative.bytes;
-        this.send({ type: 'consentDownload', variant: 'q8' });
         this.render();
         break;
       case 'decline':
@@ -1054,7 +1039,6 @@ export class Session {
       state: this.state,
       showConsent: this.consent,
       downloadSizeBytes: this.downloadSizeBytes,
-      downloadAlternativeBytes: this.downloadAlternative?.bytes,
       download: this.download,
       notice: this.notice,
       error: this.error,

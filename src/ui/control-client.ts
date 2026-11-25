@@ -15,7 +15,7 @@ import {
   type ControlResponse,
   type ModelDownloadEvent,
 } from '../shared/control';
-import type { ModelVariant } from '../shared/model-plan';
+import type { ModelVariant } from '../engine/download';
 import { sendRuntimeMessage } from '../shared/messaging';
 
 const DEFAULT_TIMEOUT_MS = 20_000;

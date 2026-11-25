@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { adapterLabel, backendLabel, describeRtf, rtfVerdict, verdictText } from '../src/shared/system-check';
+import { describeRtf, engineLabel, rtfVerdict, verdictText } from '../src/shared/system-check';
 
 describe('system check copy', () => {
   it('describes the real-time factor as a minute of speech', () => {
@@ -9,18 +9,16 @@ describe('system check copy', () => {
     expect(describeRtf(0)).toContain('faster');
   });
 
-  it('grades speed', () => {
+  it('grades speed with the look-ahead in mind (near real time already stalls)', () => {
     expect(rtfVerdict(0.3)).toBe('fast');
-    expect(rtfVerdict(0.9)).toBe('ok');
-    expect(rtfVerdict(1.2)).toBe('slow');
-    expect(verdictText('slow')).toContain('smaller model');
+    expect(rtfVerdict(0.6)).toBe('ok');
+    expect(rtfVerdict(0.9)).toBe('slow');
+    expect(verdictText('slow')).toContain('pauses');
+    expect(verdictText('slow')).not.toMatch(/slow(er)? speed|smaller model|WebGPU/i);
   });
 
-  it('labels the backend and adapter', () => {
-    expect(backendLabel({ plan: { device: 'webgpu', variant: 'fp32' }, threads: 4, isolated: true })).toBe('WebGPU');
-    expect(backendLabel({ plan: { device: 'wasm', variant: 'q8' }, threads: 4, isolated: true })).toBe('WASM + 4 threads');
-    expect(backendLabel({ plan: { device: 'wasm', variant: 'q8' }, threads: 1, isolated: false })).toBe('WASM, single thread');
-    expect(adapterLabel({ available: false, shaderF16: false })).toBe('Not available');
-    expect(adapterLabel({ available: true, vendor: 'apple', architecture: 'metal-3', shaderF16: true })).toBe('Available (apple · metal-3)');
+  it('labels the engine', () => {
+    expect(engineLabel({ threads: 4 })).toBe('CPU, 4 threads');
+    expect(engineLabel({ threads: 1 })).toBe('CPU, single thread');
   });
 });

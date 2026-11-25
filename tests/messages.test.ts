@@ -67,7 +67,7 @@ describe('content command guards', () => {
   it('guards commands with payloads', () => {
     expect(isContentCommand({ type: 'seek', ...scope, sentenceId: 's1', charOffset: 7 })).toBe(true);
     expect(isContentCommand({ type: 'seek', ...scope, sentenceId: 's1' })).toBe(false);
-    expect(isContentCommand({ type: 'setVoice', ...scope, voice: 'af_bella' })).toBe(true);
+    expect(isContentCommand({ type: 'setVoice', ...scope, voice: 'martha' })).toBe(true);
     expect(isContentCommand({ type: 'setVoice', ...scope, voice: 3 })).toBe(false);
     expect(isContentCommand({ type: 'setSpeed', ...scope, speed: 1.4 })).toBe(true);
     expect(isContentCommand({ type: 'setSpeed', ...scope, speed: 'fast' })).toBe(false);
@@ -132,15 +132,15 @@ describe('offscreen event guards', () => {
 describe('engine worker guards', () => {
   it('guards worker requests', () => {
     expect(
-      isEngineWorkerRequest({ type: 'load', ...scope, opts: { device: 'auto', wasmPaths: 'x/' } }),
+      isEngineWorkerRequest({ type: 'load', ...scope, opts: { wasmPaths: 'x/' } }),
     ).toBe(true);
-    expect(isEngineWorkerRequest({ type: 'load', ...scope, opts: { device: 'gpu' } })).toBe(false);
+    expect(isEngineWorkerRequest({ type: 'load', ...scope, opts: { downloadVariant: 'q8' } })).toBe(false);
     expect(
       isEngineWorkerRequest({
         type: 'synthesize',
         ...scope,
         jobId: 'job-1',
-        request: { text: 'hola', lang: 'es', voice: 'ef_dora', speed: 1 },
+        request: { text: 'hola', lang: 'es', voice: 'sofia', speed: 1 },
       }),
     ).toBe(true);
     expect(
@@ -148,7 +148,7 @@ describe('engine worker guards', () => {
         type: 'synthesize',
         ...scope,
         jobId: 'job-1',
-        request: { text: 'hola', lang: 'fr', voice: 'ef_dora', speed: 1 },
+        request: { text: 'hola', lang: 'fr', voice: 'sofia', speed: 1 },
       }),
     ).toBe(false);
     expect(isEngineWorkerRequest({ type: 'cancel', ...scope })).toBe(true);

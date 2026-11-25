@@ -49,6 +49,7 @@ function main(): void {
   const systemRoot = byId('system-panel');
   const modelsRoot = byId('models-panel');
   const system = systemRoot === null ? null : mountSystemPanel(systemRoot, { announce });
+  void system?.refresh();
   const next = byId<HTMLButtonElement>('step2-next');
   const skipHint = byId('skip-hint');
   const models =
@@ -57,7 +58,6 @@ function main(): void {
       : mountModelsPanel(modelsRoot, {
           compact: true,
           announce,
-          recommended: async () => (await system?.refresh())?.plan.device ?? null,
           onChange: (installed) => {
             if (next !== null) next.textContent = installed ? 'Next' : 'Skip for now';
             if (skipHint !== null) skipHint.hidden = installed;

@@ -25,7 +25,7 @@ function request(type: 'synthesize', jobId: string, generationId: number): Recor
     type,
     ...scope(generationId),
     jobId,
-    request: { text: 'Hola mundo.', lang: 'es', voice: 'ef_dora', speed: 1 },
+    request: { text: 'Hola mundo.', lang: 'es', voice: 'sofia', speed: 1 },
   };
 }
 
@@ -135,10 +135,10 @@ describe('engine worker (fake engine)', () => {
   });
 
   it('answers modelStatus for the fake engine without downloading anything', async () => {
-    harness.send({ type: 'modelStatus', ...scope(1), device: 'auto' });
+    harness.send({ type: 'modelStatus', ...scope(1) });
     await flush();
     const status = harness.posted.find((entry) => entry.event.type === 'modelStatus');
-    expect(status?.event).toMatchObject({ cached: true, bytes: 0, type: 'modelStatus' });
+    expect(status?.event).toMatchObject({ cached: true, variant: 'int8', type: 'modelStatus' });
   });
 
   it('ignores malformed and unrelated messages', async () => {
@@ -151,18 +151,18 @@ describe('engine worker (fake engine)', () => {
 });
 
 describe('engine worker: system check and download manager (fake engine)', () => {
-  it('reports system info with the plan for the given preferences', async () => {
-    harness.send({ type: 'systemInfo', ...scope(0), device: 'wasm', variant: 'auto' });
+  it('reports system info: isolation, cores and the WASM thread count', async () => {
+    harness.send({ type: 'systemInfo', ...scope(0) });
     await flush();
     const info = harness.posted.map((entry) => entry.event).find((event) => event.type === 'systemInfo') as
-      | { plan: { device: string; variant: string }; threads: number; gpu: { available: boolean } }
+      | { isolated: boolean; cores: number; threads: number }
       | undefined;
-    expect(info?.plan).toEqual({ device: 'wasm', variant: 'q8' });
+    expect(typeof info?.isolated).toBe('boolean');
     expect(info?.threads).toBeGreaterThanOrEqual(1);
   });
 
   it('runs a benchmark and reports a real-time factor', async () => {
-    harness.send({ type: 'benchmark', ...scope(0), device: 'wasm', variant: 'auto' });
+    harness.send({ type: 'benchmark', ...scope(0) });
     await flush(200);
     const result = harness.posted.map((entry) => entry.event).find((event) => event.type === 'benchmark') as
       | { rtf: number; audioSeconds: number; firstMs: number }
@@ -172,19 +172,19 @@ describe('engine worker: system check and download manager (fake engine)', () =>
     expect(result?.rtf).toBeGreaterThanOrEqual(0);
   });
 
-  it('reports inventory, deletes and re-downloads a variant', async () => {
+  it('reports inventory, deletes and re-downloads the pack', async () => {
     harness.send({ type: 'inventory', ...scope(0) });
     await flush();
     const first = harness.posted.map((entry) => entry.event).filter((event) => event.type === 'inventory').at(-1) as
       | { variants: Array<{ variant: string; cached: boolean }> }
       | undefined;
-    expect(first?.variants.find((entry) => entry.variant === 'q8')?.cached).toBe(true);
+    expect(first?.variants.find((entry) => entry.variant === 'int8')?.cached).toBe(true);
 
-    harness.send({ type: 'deleteVariant', ...scope(0), variant: 'q8' });
+    harness.send({ type: 'deleteVariant', ...scope(0), variant: 'int8' });
     await flush();
     expect(harness.posted.some((entry) => entry.event.type === 'variantDeleted')).toBe(true);
 
-    harness.send({ type: 'download', ...scope(0), variant: 'q8' });
+    harness.send({ type: 'download', ...scope(0), variant: 'int8' });
     await new Promise((resolve) => setTimeout(resolve, 1_300));
     await flush();
     expect(harness.posted.some((entry) => entry.event.type === 'downloaded')).toBe(true);

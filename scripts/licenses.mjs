@@ -37,13 +37,6 @@ SOFTWARE.`;
 /** Components that are not separate npm inputs to esbuild. */
 const EXTRA = [
   {
-    name: '@huggingface/jinja',
-    how: 'Bundled inside the @huggingface/transformers distribution.',
-    license: 'MIT',
-    url: 'https://github.com/huggingface/huggingface.js/tree/main/packages/jinja',
-    textFrom: 'node_modules/@huggingface/jinja/LICENSE',
-  },
-  {
     name: 'eSpeak NG',
     how:
       'Compiled to WebAssembly inside the phonemizer package (English pronunciation only). ' +
@@ -58,20 +51,20 @@ const EXTRA = [
   },
   {
     name: 'ONNX Runtime Web (WASM binaries in ort/)',
-    how: 'ort-wasm-simd-threaded.jsep.{mjs,wasm}, copied from the @huggingface/transformers package.',
+    how: 'ort-wasm-simd-threaded.{mjs,wasm} (CPU build), copied from the onnxruntime-web package.',
     license: 'MIT',
     url: 'https://github.com/microsoft/onnxruntime',
     text: MIT_MICROSOFT,
   },
   {
-    name: 'Kokoro-82M model weights and voices (downloaded at runtime, not bundled)',
+    name: 'Kitten TTS 2 nano model weights and voices (downloaded at runtime, not bundled)',
     how:
-      'onnx-community/Kokoro-82M-v1.0-ONNX-timestamped (ONNX export) and voices from ' +
-      'onnx-community/Kokoro-82M-v1.0-ONNX, based on hexgrad/Kokoro-82M.',
+      'KittenML/kitten-tts-2-nano: kitten_tts_2_nano_{en,es}.onnx and voices_{en,es}.npz, ' +
+      'fetched from huggingface.co at a pinned revision after the user agrees to the download.',
     license: 'Apache-2.0',
-    url: 'https://huggingface.co/hexgrad/Kokoro-82M',
-    textFrom: 'node_modules/@huggingface/transformers/LICENSE',
-    note: 'Apache License 2.0 (same text as above).',
+    url: 'https://huggingface.co/KittenML/kitten-tts-2-nano',
+    textFrom: 'node_modules/phonemizer/LICENSE',
+    note: 'Apache License 2.0 (same text as the phonemizer entry above).',
   },
 ];
 

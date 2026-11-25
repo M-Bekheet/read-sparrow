@@ -66,7 +66,11 @@ const server = createServer(async (req, res) => {
 }).listen(0);
 const httpPort = server.address().port;
 
-const ff = spawn(FIREFOX, ['--remote-debugging-port', String(PORT), '--profile', profile, '--no-remote', ...(HEADED ? [] : ['--headless'])], { stdio: ['ignore', 'pipe', 'pipe'] });
+const ff = spawn(FIREFOX, ['--remote-debugging-port', String(PORT), '--profile', profile, '--no-remote', ...(HEADED ? [] : ['--headless'])], {
+  stdio: ['ignore', 'pipe', 'pipe'],
+  // Firefox >= 160 gates BiDi access to privileged (extension) contexts behind this variable.
+  env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' },
+});
 let stderr = '';
 ff.stderr.on('data', (d) => { stderr += d; });
 const ready = new Promise((r) => ff.stderr.on('data', (d) => { if (String(d).includes('WebDriver BiDi listening')) r(); }));
@@ -221,7 +225,7 @@ if (args.includes('--control')) {
 }
 if (args.includes('--download')) {
   await evaluate(control, () => { window.__dl = []; browser.runtime.onMessage.addListener((m) => { if (m?.channel === 'read-aloud:model-download') window.__dl.push(m); }); return true; });
-  log.push('[probe] download ' + await evaluate(control, (variant) => browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'downloadModel', variant }).then((r) => JSON.stringify(r)), option('variant', 'q8')));
+  log.push('[probe] download ' + await evaluate(control, (variant) => browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'downloadModel', variant }).then((r) => JSON.stringify(r)), option('variant', 'int8')));
   for (let i = 0; i < 400; i += 1) {
     await new Promise((r) => setTimeout(r, 2000));
     const status = await evaluate(control, async () => JSON.stringify(await browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'modelStatus' })));

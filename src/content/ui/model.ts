@@ -18,8 +18,6 @@ export interface PlayerViewInput {
   /** First-run consent is visible (cleared optimistically when the user answers). */
   showConsent: boolean;
   downloadSizeBytes?: number | undefined;
-  /** Size of the smaller model the prompt can offer instead, when there is one. */
-  downloadAlternativeBytes?: number | undefined;
   download: { loaded: number; total: number; bytesPerSecond?: number } | null;
   notice: string | null;
   error: PlaybackError | null;
@@ -45,8 +43,6 @@ export interface PlayerView {
   primaryLabel: string;
   showConsent: boolean;
   consentText: string;
-  /** Label of the "smaller model" button, or null when there is no alternative. */
-  consentAlternativeLabel: string | null;
   downloadText: string | null;
   downloadFraction: number | null;
   notice: string | null;
@@ -160,10 +156,6 @@ export function buildPlayerView(input: PlayerViewInput): PlayerView {
     primaryLabel: playing ? 'Pause' : 'Play',
     showConsent: input.showConsent,
     consentText: consentPrompt(input.downloadSizeBytes),
-    consentAlternativeLabel:
-      input.downloadAlternativeBytes !== undefined && input.downloadAlternativeBytes > 0
-        ? `Smaller (${formatMegabytes(input.downloadAlternativeBytes)})`
-        : null,
     downloadText,
     downloadFraction,
     notice: input.notice,

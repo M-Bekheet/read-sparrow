@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import {
+  END_ID,
   MAX_PHONEME_TOKENS,
   buildTokenChunks,
+  kittenVocab,
   splitTokens,
   tokenizePhonemes,
-  vocabFromTokenizerJson,
+  unknownPhonemes,
   type Vocab,
 } from '../src/engine/tokenize';
 
-/** A miniature vocabulary with the same shape as Kokoro's tokenizer.json. */
+/** A miniature vocabulary (ids are not contiguous, like the real one). */
 function tinyVocab(entries: Record<string, number>): Vocab {
-  return vocabFromTokenizerJson({ model: { vocab: entries } });
+  return { byChar: new Map(Object.entries(entries)) };
 }
 
 const VOCAB = tinyVocab({
@@ -27,24 +27,26 @@ const VOCAB = tinyVocab({
   z: 177,
 });
 
-describe('vocabFromTokenizerJson', () => {
-  it('reads the real Kokoro vocabulary', () => {
-    const json = JSON.parse(
-      readFileSync(resolve(__dirname, '../src/engine/__fixtures__/kokoro-tokenizer.json'), 'utf8'),
-    );
-    const vocab = vocabFromTokenizerJson(json);
-    expect(vocab.byChar.size).toBe(115);
-    expect(vocab.byChar.get('$')).toBe(0);
+describe('kittenVocab', () => {
+  it('is the Kitten TTS 2 nano vocabulary', () => {
+    const vocab = kittenVocab();
     expect(vocab.byChar.get(' ')).toBe(16);
-    expect(vocab.byChar.get('ˈ')).toBe(156);
-    expect(vocab.byChar.get('θ')).toBeDefined();
-    expect(vocab.byChar.get('ɣ')).toBeDefined();
+    expect(vocab.byChar.get('…')).toBe(END_ID);
+    expect(vocab.byChar.get('ˈ')).toBeDefined();
+    // misaki's single-letter diphthongs and affricates.
+    for (const symbol of ['I', 'W', 'A', 'O', 'Y', 'ʤ', 'ʧ', 'ᵊ', 'T']) expect(vocab.byChar.has(symbol), symbol).toBe(true);
+    // Spanish symbols.
+    for (const symbol of ['θ', 'ɣ', 'β', 'ð', 'ɲ', 'ʎ', 'x', 'ɾ', 'r']) expect(vocab.byChar.has(symbol), symbol).toBe(true);
   });
 
-  it('returns an empty vocabulary for malformed JSON', () => {
-    expect(vocabFromTokenizerJson(null).byChar.size).toBe(0);
-    expect(vocabFromTokenizerJson({ model: {} }).byChar.size).toBe(0);
-    expect(vocabFromTokenizerJson({ model: { vocab: { a: 'x' } } }).byChar.size).toBe(0);
+  it('reads parentheses as commas, like the vendor', () => {
+    const vocab = kittenVocab();
+    expect(vocab.byChar.get('(')).toBe(vocab.byChar.get(','));
+    expect(vocab.byChar.get(')')).toBe(vocab.byChar.get(','));
+  });
+
+  it('reports symbols it cannot represent', () => {
+    expect(unknownPhonemes('aɝb', kittenVocab())).toEqual(['ɝ']);
   });
 });
 
@@ -63,11 +65,11 @@ describe('tokenizePhonemes', () => {
 });
 
 describe('splitTokens', () => {
-  it('adds pad tokens around every chunk', () => {
+  it('frames every chunk as [pad, ...ids, end, pad]', () => {
     const chunks = splitTokens([40, 40, 41], [0, 0, 1], VOCAB, 10);
     expect(chunks).toHaveLength(1);
-    expect(chunks[0]?.inputIds).toEqual([0, 40, 40, 41, 0]);
-    expect(chunks[0]?.tokenWords).toEqual([-1, 0, 0, 1, -1]);
+    expect(chunks[0]?.inputIds).toEqual([0, 40, 40, 41, END_ID, 0]);
+    expect(chunks[0]?.tokenWords).toEqual([-1, 0, 0, 1, -1, -1]);
   });
 
   it('splits long inputs at word boundaries and prefers punctuation', () => {
@@ -89,16 +91,16 @@ describe('splitTokens', () => {
     expect(chunks.length).toBeGreaterThan(1);
     for (const chunk of chunks) {
       expect(chunk.inputIds[0]).toBe(0);
-      expect(chunk.inputIds[chunk.inputIds.length - 1]).toBe(0);
-      expect(chunk.inputIds.length).toBeLessThanOrEqual(8 + 2);
+      expect(chunk.inputIds.slice(-2)).toEqual([END_ID, 0]);
+      expect(chunk.inputIds.length).toBeLessThanOrEqual(8 + 3);
       expect(chunk.tokenWords.length).toBe(chunk.inputIds.length);
     }
     // Every word survives exactly once and in order.
-    const rebuilt = chunks.flatMap((chunk) => chunk.tokenWords.slice(1, -1));
+    const rebuilt = chunks.flatMap((chunk) => chunk.tokenWords.slice(1, -2));
     expect(rebuilt).toEqual(words);
     // The first cut happens after the comma, not in the middle of a word.
     const first = chunks[0];
-    expect(first?.inputIds[first.inputIds.length - 2]).toBe(3);
+    expect(first?.inputIds[first.inputIds.length - 3]).toBe(3);
   });
 
   it('hard-splits a single word longer than the limit', () => {
@@ -106,8 +108,8 @@ describe('splitTokens', () => {
     const words = Array.from({ length: 25 }, () => 7);
     const chunks = splitTokens(ids, words, VOCAB, 10);
     expect(chunks).toHaveLength(3);
-    expect(chunks.every((chunk) => chunk.inputIds.length <= 12)).toBe(true);
-    expect(chunks.flatMap((chunk) => chunk.tokenWords.slice(1, -1))).toEqual(words);
+    expect(chunks.every((chunk) => chunk.inputIds.length <= 13)).toBe(true);
+    expect(chunks.flatMap((chunk) => chunk.tokenWords.slice(1, -2))).toEqual(words);
   });
 
   it('builds chunks from real phonemes', () => {
@@ -115,7 +117,8 @@ describe('splitTokens', () => {
     const charToWord = Array.from({ length: Array.from(long).length }, () => 0);
     const chunks = buildTokenChunks(long, charToWord, VOCAB, MAX_PHONEME_TOKENS);
     expect(chunks.length).toBeGreaterThan(0);
-    const tokenCount = chunks.reduce((sum, chunk) => sum + chunk.inputIds.length - 2, 0);
+    expect(chunks.every((chunk) => chunk.inputIds.length <= MAX_PHONEME_TOKENS + 3)).toBe(true);
+    const tokenCount = chunks.reduce((sum, chunk) => sum + chunk.inputIds.length - 3, 0);
     expect(tokenCount).toBe(
       Array.from(long).filter((char) => char === 'a' || char === 'b' || char === ' ' || char === ',').length,
     );

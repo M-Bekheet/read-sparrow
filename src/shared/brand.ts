@@ -9,4 +9,4 @@ export const PRIVACY_URL = 'https://m-bekheet.github.io/read-sparrow/privacy.htm
 export const CONTACT_URL = 'https://bekheet.vercel.app/contact';
 export const PORTFOLIO_URL = 'https://bekheet.vercel.app';
 export const COFFEE_URL = 'https://buymeacoffee.com/read-sparrow';
-export const MODEL_CARD_URL = 'https://huggingface.co/hexgrad/Kokoro-82M';
+export const MODEL_CARD_URL = 'https://huggingface.co/KittenML/kitten-tts-2-nano';

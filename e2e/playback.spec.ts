@@ -338,7 +338,7 @@ test('first-run consent: download, cancel mid-way, resume to playback (B2/B3)', 
   }
 });
 
-test('onboarding opens on install; the model downloads only after the click', async () => {
+test('onboarding opens on install and recognizes an installed model', async () => {
   const harness = await launch();
   try {
     await expect
@@ -349,11 +349,7 @@ test('onboarding opens on install; the model downloads only after the click', as
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
     await page.locator('[data-step="1"] [data-go="2"]').click();
-    // Make the automatic choice resolve to the smaller model, which the fake build lists as installed;
-    // then pick best quality, which is not installed, and download it.
-    await page.locator('input[name="model-variant"][value="fp32"]').check();
-    await expect(page.locator('#step2-next')).toHaveText('Skip for now', { timeout: 10_000 });
-    await page.locator('[data-role="download-primary"]').click();
+    // The fake build starts with the pack installed; the download path is covered by the options test.
     await expect(page.locator('#step2-next')).toHaveText('Next', { timeout: 20_000 });
     await page.locator('#step2-next').click();
     await expect(page.locator('#step3-title')).toBeVisible();
@@ -370,16 +366,16 @@ test('options models panel: download with progress, delete, system check benchma
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
     await page.goto(`chrome-extension://${harness.extensionId}/options.html#models`);
-    const fp32Row = page.locator('.variant-row').nth(1);
-    await expect(fp32Row).toContainText('Not downloaded', { timeout: 20_000 });
+    const row = page.locator('.variant-row').first();
+    await expect(row).toContainText('Installed', { timeout: 20_000 });
 
-    await page.locator('[data-variant-action="download-fp32"]').click();
+    await page.locator('[data-variant-action="delete-int8"]').click();
+    await page.locator('[data-variant-action="delete-int8"]').click(); // two-step confirmation
+    await expect(row).toContainText('Not downloaded', { timeout: 20_000 });
+
+    await page.locator('[data-variant-action="download-int8"]').click();
     await expect(page.locator('.download-status')).toContainText('Downloading', { timeout: 10_000 });
-    await expect(fp32Row).toContainText('Installed', { timeout: 20_000 });
-
-    await page.locator('[data-variant-action="delete-fp32"]').click();
-    await page.locator('[data-variant-action="delete-fp32"]').click();
-    await expect(fp32Row).toContainText('Not downloaded', { timeout: 20_000 });
+    await expect(row).toContainText('Installed', { timeout: 20_000 });
 
     await page.locator('[data-page-link="system"]').click();
     await expect(page.locator('#system-heading')).toBeFocused();
@@ -405,7 +401,7 @@ test('options page shows download status, persists preferences, resets and clear
     await expect(page.locator('[data-page-link="models"]')).toHaveAttribute('aria-current', 'page');
 
     await page.locator('[data-page-link="reading"]').click();
-    await expect(page.locator('#voices')).toContainText('Heart');
+    await expect(page.locator('#voices')).toContainText('Eleanor');
     await expect(page.locator('#autoscroll')).toBeChecked();
 
     await page.locator('#autoscroll').uncheck();
@@ -425,12 +421,6 @@ test('options page shows download status, persists preferences, resets and clear
     await page.locator('[data-page-link="reading"]').click();
     await expect(page.locator('#autoscroll')).toBeChecked();
     await expect(page.locator('input[name="highlight-color"][value="#4338ca"]')).toBeChecked();
-
-    await page.locator('[data-page-link="system"]').click();
-    await page.locator('input[name="backend"][value="wasm"]').check();
-    await expect
-      .poll(async () => harness.worker.evaluate(async () => (await chrome.storage.local.get('backend')).backend))
-      .toBe('wasm');
 
     await page.locator('[data-page-link="about"]').click();
     await page.locator('#clear-model').click();

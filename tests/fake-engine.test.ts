@@ -49,24 +49,24 @@ describe('FakeEngine', () => {
   it('loads, reports progress and synthesizes deterministic audio', async () => {
     const engine = new FakeEngine();
     const onProgress = vi.fn();
-    await engine.load({ device: 'auto', onProgress });
+    await engine.load({ onProgress });
     expect(onProgress).toHaveBeenCalledTimes(1);
     expect(engine.kind).toBe('fake');
 
-    const first = await engine.synthesize({ text: 'Hola mundo', lang: 'es', voice: 'ef_dora', speed: 1 });
+    const first = await engine.synthesize({ text: 'Hola mundo', lang: 'es', voice: 'sofia', speed: 1 });
     expect(first.sampleRate).toBe(24000);
     expect(first.audio.length).toBeGreaterThan(0);
     expect(first.words).toHaveLength(2);
 
-    const second = await engine.synthesize({ text: 'Hola mundo', lang: 'es', voice: 'ef_dora', speed: 1 });
+    const second = await engine.synthesize({ text: 'Hola mundo', lang: 'es', voice: 'sofia', speed: 1 });
     expect(second.audio).toEqual(first.audio);
     expect(second.words).toEqual(first.words);
   });
 
   it('drops work when cancelled', async () => {
     const engine = new FakeEngine();
-    await engine.load({ device: 'auto' });
-    const pending = engine.synthesize({ text: 'one two', lang: 'en', voice: 'af_heart', speed: 1 });
+    await engine.load({});
+    const pending = engine.synthesize({ text: 'one two', lang: 'en', voice: 'eleanor', speed: 1 });
     engine.cancel();
     await expect(pending).rejects.toMatchObject({ code: 'cancelled' });
   });

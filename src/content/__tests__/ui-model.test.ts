@@ -25,7 +25,7 @@ const baseInput: PlayerViewInput = {
   noContent: false,
   lang: 'en',
   langOverride: 'auto',
-  voiceByLang: { en: 'af_heart', es: 'ef_dora' },
+  voiceByLang: { en: 'eleanor', es: 'sofia' },
   speed: 1,
   autoScrollPaused: false,
   theme: 'light',
@@ -37,14 +37,6 @@ function color(value: string): { r: number; g: number; b: number } {
   return parsed;
 }
 
-describe('consent alternative', () => {
-  it('labels the smaller model only when one is offered', () => {
-    expect(buildPlayerView({ ...baseInput, showConsent: true }).consentAlternativeLabel).toBeNull();
-    expect(
-      buildPlayerView({ ...baseInput, showConsent: true, downloadAlternativeBytes: 92 * 1_000_000 }).consentAlternativeLabel,
-    ).toBe('Smaller (92 MB)');
-  });
-});
 
 describe('formatting', () => {
   it('formats speed with one decimal and clamps the range', () => {
@@ -74,8 +66,8 @@ describe('formatting', () => {
   });
 
   it('labels voices as language plus voice name', () => {
-    expect(voiceLabelOf('en', 'af_heart')).toBe('EN · Heart');
-    expect(voiceLabelOf('es', 'ef_dora')).toBe('ES · Dora');
+    expect(voiceLabelOf('en', 'eleanor')).toBe('EN · Eleanor');
+    expect(voiceLabelOf('es', 'sofia')).toBe('ES · Sofia');
     expect(voiceLabelOf('en', 'unknown_voice')).toBe('EN · unknown_voice');
   });
 
@@ -129,7 +121,7 @@ describe('buildPlayerView', () => {
     expect(view.downloadFraction).toBeCloseTo(0.5, 5);
     expect(view.backToReading).toBe(true);
     expect(view.notice).toBe('Slower mode');
-    expect(view.voiceLabel).toBe('ES · Dora');
+    expect(view.voiceLabel).toBe('ES · Sofia');
     expect(view.speedLabel).toBe('1.3x');
     expect(view.theme).toBe('dark');
   });

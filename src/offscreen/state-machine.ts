@@ -33,7 +33,7 @@ export type MachineEvent =
   | { type: 'decline' }
   /** The engine finished loading. */
   | { type: 'ready' }
-  /** The engine is being reloaded after a GPU fallback or worker crash; keep the play intent. */
+  /** The engine is being reloaded after a worker crash; keep the play intent. */
   | { type: 'reload' }
   /** Audio for the playhead sentence is scheduled (or was already playing). */
   | { type: 'audioReady' }

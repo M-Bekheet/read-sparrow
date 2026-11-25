@@ -34,7 +34,7 @@ interface PostedRequest {
   generationId?: number;
   jobId?: string;
   request?: { text: string; lang: string; voice: string; speed: number };
-  opts?: { device: string; downloadVariant?: string };
+  opts?: { wasmPaths?: string; downloadVariant?: string };
 }
 
 class FakeBuffer implements AudioBufferLike {
@@ -121,8 +121,8 @@ class FakeEnginePort implements EnginePort {
   terminated = false;
   cached = true;
   bytes = 92_000_000;
-  device: 'none' | 'webgpu' | 'wasm' = 'wasm';
-  kind: 'fake' | 'kokoro' = 'fake';
+  device: 'none' | 'wasm' = 'wasm';
+  kind: 'fake' | 'kitten' = 'fake';
   /** When true, `load` gets no answer (a download in progress); use `send` to drive it. */
   holdLoad = false;
   /** When true, synthesis results are held until `deliver`. */
@@ -140,7 +140,7 @@ class FakeEnginePort implements EnginePort {
         type: 'modelStatus',
         sessionId: request.sessionId ?? '',
         generationId: request.generationId ?? 0,
-        variant: 'q8',
+        variant: 'int8',
         cached: this.cached,
         bytes: this.bytes,
       });
@@ -258,7 +258,7 @@ interface Harness {
   start(options?: { sentences?: SessionSentence[]; startSentence?: number; startChar?: number; sessionId?: string }): Promise<void>;
   advance(seconds: number): Promise<void>;
   closeCalls(): number;
-  settings: { sync: ControllerSettings['sync']; engine: 'webgpu' | 'wasm' };
+  settings: { sync: ControllerSettings['sync'] };
 }
 
 let closed = 0;
@@ -266,7 +266,6 @@ let closed = 0;
 async function createHarness(
   options: {
     sync?: Partial<ControllerSettings['sync']>;
-    engine?: 'webgpu' | 'wasm';
     cached?: boolean;
     sentences?: SessionSentence[];
     config?: Partial<typeof DEFAULT_CONTROLLER_CONFIG>;
@@ -280,7 +279,7 @@ async function createHarness(
   const saved: Harness['saved'] = [];
   const settingsState = {
     sync: {
-      voiceByLang: { en: 'af_heart', es: 'ef_dora' },
+      voiceByLang: { en: 'eleanor', es: 'sofia' },
       speed: 1,
       langOverride: 'auto' as const,
       autoScroll: true,
@@ -288,15 +287,11 @@ async function createHarness(
       highlightColor: '#4338ca',
       ...options.sync,
     },
-    engine: options.engine ?? ('wasm' as 'webgpu' | 'wasm'),
   };
   const settings: SettingsPort = {
     load: async () => ({
       sync: { ...settingsState.sync, voiceByLang: { ...settingsState.sync.voiceByLang } },
-      local: {
-        ...DEFAULT_LOCAL_SETTINGS,
-        backend: settingsState.engine === 'wasm' ? ('wasm' as const) : ('auto' as const),
-      },
+      local: { ...DEFAULT_LOCAL_SETTINGS },
     }),
     save: async (patch) => {
       saved.push(patch);
@@ -410,17 +405,11 @@ describe('controller: start and look-ahead', () => {
     expect(h.controller.snapshot().index).toBe(0);
   });
 
-  it('caps 3× at 2× on WASM with a one-time notice, but not on WebGPU (D4)', async () => {
+  it('passes 3× to the engine unchanged, with no notice', async () => {
     const h = await createHarness({ sync: { speed: 3 } });
     await h.start();
-    expect(synthesizeRequests(h.engine())[0]?.request?.speed).toBe(2);
-    expect(h.notices().filter((kind) => kind === 'speedCapped')).toHaveLength(1);
-
-    const gpu = await createHarness({ sync: { speed: 3 }, engine: 'webgpu' });
-    gpu.engine().device = 'webgpu';
-    await gpu.start();
-    expect(synthesizeRequests(gpu.engine())[0]?.request?.speed).toBe(3);
-    expect(gpu.notices()).not.toContain('speedCapped');
+    expect(synthesizeRequests(h.engine())[0]?.request?.speed).toBe(3);
+    expect(h.notices()).toEqual([]);
   });
 
   it('requests the current sentence plus two look-ahead sentences (PB-4)', async () => {
@@ -474,26 +463,23 @@ describe('controller: model consent', () => {
     h.command({ type: 'consentDownload' });
     await h.flush();
     const load = h.engine().posted.find((message) => message.type === 'load');
-    expect(load?.opts?.downloadVariant).toBe('q8');
+    expect(load?.opts?.downloadVariant).toBe('int8');
   });
 
-  it('asks again when a GPU fallback needs a variant that is not downloaded (B2)', async () => {
-    const h = await createHarness({ engine: 'webgpu' });
-    h.engine().loadErrors.push(
-      { code: 'gpu-failure', message: 'device lost' },
-      { code: 'download-required', message: 'q8 missing', neededBytes: 92_361_055, variant: 'q8' },
-    );
+  it('asks again when the load finds the model missing after a cached status (B2)', async () => {
+    const h = await createHarness();
+    h.engine().loadErrors.push({ code: 'download-required', message: 'missing', neededBytes: 42_044_386 });
     await h.start();
     await h.flush();
 
     expect(h.lastState()).toBe('downloadConsent');
-    expect(h.stateMessages().at(-1)?.downloadSizeBytes).toBe(92_361_055);
+    expect(h.stateMessages().at(-1)?.downloadSizeBytes).toBe(42_044_386);
     const loads = h.engine().posted.filter((message) => message.type === 'load');
     expect(loads.every((message) => message.opts?.downloadVariant === undefined)).toBe(true);
 
     h.command({ type: 'consentDownload' });
     await h.flush();
-    expect(h.engine().posted.filter((message) => message.type === 'load').at(-1)?.opts?.downloadVariant).toBe('q8');
+    expect(h.engine().posted.filter((message) => message.type === 'load').at(-1)?.opts?.downloadVariant).toBe('int8');
     expect(h.lastState()).toBe('playing');
   });
 
@@ -542,7 +528,7 @@ describe('controller: model consent', () => {
     h.engine().holdLoad = false;
     h.command({ type: 'consentDownload' });
     await h.flush();
-    expect(h.engine().posted.filter((message) => message.type === 'load').at(-1)?.opts?.downloadVariant).toBe('q8');
+    expect(h.engine().posted.filter((message) => message.type === 'load').at(-1)?.opts?.downloadVariant).toBe('int8');
     expect(h.lastState()).toBe('playing');
   });
 
@@ -564,38 +550,6 @@ describe('controller: model consent', () => {
     const progress = h.events.filter((event) => event.type === 'downloadProgress');
     expect(progress).toHaveLength(1);
     expect(progress[0]).not.toHaveProperty('bytesPerSecond');
-  });
-
-  it('offers the smaller q8 model when the prompt is for fp32, and remembers the choice', async () => {
-    const h = await createHarness({ cached: false });
-    const port = h.engine();
-    // Make the status probe answer for the WebGPU model.
-    const original = port.post.bind(port);
-    port.post = (message: unknown) => {
-      const request = message as PostedRequest;
-      if (request.type === 'modelStatus') {
-        port.send({ type: 'modelStatus', sessionId: request.sessionId, generationId: request.generationId, variant: 'fp32', device: 'webgpu', cached: false, bytes: 325_532_171 });
-        port.posted.push(request);
-        return;
-      }
-      original(message);
-    };
-    await h.start();
-    const consent = h.stateMessages().at(-1);
-    expect(consent?.state).toBe('downloadConsent');
-    expect(consent?.downloadAlternative).toEqual({ variant: 'q8', bytes: 92_361_055 });
-
-    h.command({ type: 'consentDownload', variant: 'q8' });
-    await h.flush();
-    const load = port.posted.filter((message) => message.type === 'load').at(-1) as { opts?: { downloadVariant?: string; variant?: string } };
-    expect(load.opts).toMatchObject({ downloadVariant: 'q8', variant: 'q8' });
-    expect(h.saved.some((patch) => patch.modelVariant === 'q8')).toBe(true);
-  });
-
-  it('offers no alternative when the prompt is already for q8', async () => {
-    const h = await createHarness({ cached: false });
-    await h.start();
-    expect(h.stateMessages().at(-1)?.downloadAlternative).toBeUndefined();
   });
 
   it('returns to idle with a message on declineDownload', async () => {
@@ -637,13 +591,11 @@ describe('controller: download manager (options / onboarding)', () => {
       type: 'inventory',
       sessionId: request?.sessionId,
       generationId: 0,
-      variants: [{ variant: 'q8', bytes: 92, cached: true, onDisk: 92 }],
-      voices: ['af_heart'],
-      voiceBytes: 522240,
+      variants: [{ variant: 'int8', bytes: 42, cached: true, onDisk: 42 }],
     });
     await vi.advanceTimersByTimeAsync(0);
     const inventory = await pending;
-    expect(inventory.voices).toEqual(['af_heart']);
+    expect(inventory.variants).toEqual([{ variant: 'int8', bytes: 42, cached: true, onDisk: 42 }]);
     expect(inventory.revision).toMatch(/^[0-9a-f]{40}$/);
     expect(inventory.activeDownload).toBeNull();
   });
@@ -652,24 +604,24 @@ describe('controller: download manager (options / onboarding)', () => {
     const port = new FakeEnginePort();
     const broadcasts: Array<{ phase: string; loaded: number }> = [];
     const controller = makeController(port, broadcasts);
-    await controller.downloadModel('fp32');
+    await controller.downloadModel('int8');
     const request = port.posted.find((message) => message.type === 'download') as { sessionId: string; variant?: string } | undefined;
-    expect(request?.variant).toBe('fp32');
+    expect(request?.variant).toBe('int8');
     port.send({ type: 'progress', phase: 'download', sessionId: request?.sessionId, generationId: 0, loaded: 50, total: 100 });
     await vi.advanceTimersByTimeAsync(0);
     expect(broadcasts.at(-1)).toMatchObject({ phase: 'downloading', loaded: 50 });
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(controller.snapshot().state).toBe('idle');
-    port.send({ type: 'downloaded', sessionId: request?.sessionId, generationId: 0, variant: 'fp32' });
+    port.send({ type: 'downloaded', sessionId: request?.sessionId, generationId: 0, variant: 'int8' });
     await vi.advanceTimersByTimeAsync(0);
-    expect(broadcasts.at(-1)).toMatchObject({ phase: 'done', variant: 'fp32' });
+    expect(broadcasts.at(-1)).toMatchObject({ phase: 'done', variant: 'int8' });
   });
 
   it('cancels and reports offline failures in plain words', async () => {
     const port = new FakeEnginePort();
     const broadcasts: Array<{ phase: string; error?: { code: string; message: string } }> = [];
     const controller = makeController(port, broadcasts, false);
-    await controller.downloadModel('q8');
+    await controller.downloadModel('int8');
     controller.cancelModelDownload();
     expect(port.posted.some((message) => message.type === 'abortDownload')).toBe(true);
     const scope = (port.posted.find((message) => message.type === 'download') as { sessionId: string }).sessionId;
@@ -677,18 +629,18 @@ describe('controller: download manager (options / onboarding)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(broadcasts.at(-1)?.phase).toBe('cancelled');
 
-    await controller.downloadModel('q8');
+    await controller.downloadModel('int8');
     port.send({ type: 'error', sessionId: scope, generationId: 0, error: { code: 'download-failed', message: 'fetch failed' } });
     await vi.advanceTimersByTimeAsync(0);
     expect(broadcasts.at(-1)).toMatchObject({ phase: 'error', error: { code: 'offline' } });
   });
 
-  it('refuses a second, different download', async () => {
+  it('treats a second request for the same download as a no-op', async () => {
     const port = new FakeEnginePort();
     const controller = makeController(port, []);
-    await controller.downloadModel('q8');
-    await expect(controller.downloadModel('fp32')).rejects.toThrow(/Cancel it first/);
-    await expect(controller.downloadModel('q8')).resolves.toBeUndefined();
+    await controller.downloadModel('int8');
+    await expect(controller.downloadModel('int8')).resolves.toBeUndefined();
+    expect(port.posted.filter((message) => message.type === 'download')).toHaveLength(1);
   });
 });
 
@@ -813,9 +765,9 @@ describe('controller: interruption and stale work', () => {
     expect(synthesizeRequests(h.engine(), generation + 1).at(-1)?.request?.speed).toBe(1.4);
 
     generation = h.controller.getScope()?.generationId ?? 0;
-    h.command({ type: 'setVoice', voice: 'af_bella' });
+    h.command({ type: 'setVoice', voice: 'martha' });
     await h.flush();
-    expect(synthesizeRequests(h.engine(), generation + 1).at(-1)?.request?.voice).toBe('af_bella');
+    expect(synthesizeRequests(h.engine(), generation + 1).at(-1)?.request?.voice).toBe('martha');
 
     generation = h.controller.getScope()?.generationId ?? 0;
     h.command({ type: 'setLangOverride', langOverride: 'es' });
@@ -975,28 +927,9 @@ describe('controller: one active session (PB-6)', () => {
 });
 
 describe('controller: errors and recovery', () => {
-  it('falls back to WASM once after a GPU failure and continues (ER-5)', async () => {
-    const h = await createHarness({ engine: 'webgpu' });
-    h.engine().loadErrors.push({ code: 'gpu-failure', message: 'no adapter' });
-    await h.start();
-    await h.flush();
-
-    const loads = h.engine().posted.filter((message) => message.type === 'load');
-    expect(loads.length).toBeGreaterThanOrEqual(2);
-    expect(loads[0]?.opts?.device).toBe('auto');
-    expect(loads[1]?.opts?.device).toBe('wasm');
-    expect(h.notices()).toContain('slowerMode');
-    expect(h.saved.some((patch) => patch.gpuFailed === true)).toBe(true);
-    expect(h.lastState()).toBe('playing');
-    expect(h.controller.snapshot().device).toBe('wasm');
-  });
-
-  it('shows an error when the WASM fallback also fails', async () => {
-    const h = await createHarness({ engine: 'webgpu' });
-    h.engine().loadErrors.push(
-      { code: 'gpu-failure', message: 'no adapter' },
-      { code: 'gpu-failure', message: 'still broken' },
-    );
+  it('shows an error when the model fails to load', async () => {
+    const h = await createHarness();
+    h.engine().loadErrors.push({ code: 'load-failed', message: 'broken' });
     await h.start();
     await h.flush();
     expect(h.lastState()).toBe('error');

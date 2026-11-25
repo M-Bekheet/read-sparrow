@@ -1,20 +1,24 @@
 /**
  * Phoneme text → model `input_ids`.
  *
- * Kokoro's tokenizer is a character-level vocabulary (115 entries, ids are not contiguous) with a
- * pad token (id 0) prepended and appended. We build the ids ourselves instead of calling the
- * tokenizer on the string so that every token keeps its word index:
+ * Kitten's vocabulary is character-level (`kitten-vocab.ts`). We build the ids ourselves instead of
+ * running a tokenizer on the string so that every token keeps its word index. Following the vendor
+ * recipe (kittenml `kittentts2_tiny`), each model call gets:
  *
- *   input_ids  = [PAD, ...phoneme ids, PAD]
- *   tokenWords = [-1,  ...word index, -1]
+ *   input_ids  = [PAD, ...phoneme ids, END, PAD]
+ *   tokenWords = [-1,  ...word index,  -1,  -1]
  *
- * The model accepts at most 510 phoneme tokens per call (plus the two pads, matching the
- * tokenizer's 512-token limit), so longer inputs are split at word boundaries — preferring a
- * boundary after punctuation — and the model is called once per part.
+ * Long inputs are split at word boundaries — preferring a boundary after punctuation — into parts of
+ * at most 350 phoneme tokens (the vendor's limit, the 90th percentile of the training utterances),
+ * and the model is called once per part.
  */
 
+import { KITTEN_VOCAB } from './kitten-vocab';
+
 export const PAD_ID = 0;
-export const MAX_PHONEME_TOKENS = 510;
+/** `…`: the token the vendor appends before the final pad. */
+export const END_ID = 10;
+export const MAX_PHONEME_TOKENS = 350;
 
 export interface Vocab {
   /** Phoneme character → token id. */
@@ -22,30 +26,25 @@ export interface Vocab {
 }
 
 export interface TokenChunk {
-  /** `[PAD, ...ids, PAD]` — ready for the model. */
+  /** `[PAD, ...ids, END, PAD]` — ready for the model. */
   inputIds: number[];
-  /** Word index per input id, -1 for pads, spaces and punctuation. */
+  /** Word index per input id, -1 for pads, the end token, spaces and punctuation. */
   tokenWords: number[];
 }
 
-/** Punctuation ids in the Kokoro vocabulary (used to prefer punctuation-aware splits). */
+/** Punctuation characters (used to prefer punctuation-aware splits). */
 const PUNCTUATION = new Set(Array.from(';:,.!?¡¿—…"«»“”(){}[]'));
 
 /**
- * Reads `model.vocab` out of a Hugging Face `tokenizer.json`. Returns an empty vocab for malformed
- * input so a corrupted cache entry fails later with a clear "no tokens" error instead of throwing
- * somewhere unrelated.
+ * Kitten's vocabulary. Parentheses are read as commas, as the vendor does: the training data had
+ * them only as pauses.
  */
-export function vocabFromTokenizerJson(json: unknown): Vocab {
-  const byChar = new Map<string, number>();
-  const model = (json as { model?: { vocab?: unknown } } | null)?.model;
-  const vocab = model?.vocab;
-  if (typeof vocab === 'object' && vocab !== null) {
-    for (const [char, id] of Object.entries(vocab)) {
-      if (typeof id === 'number' && Number.isInteger(id) && id >= 0) {
-        byChar.set(char, id);
-      }
-    }
+export function kittenVocab(): Vocab {
+  const byChar = new Map<string, number>(KITTEN_VOCAB);
+  const comma = byChar.get(',');
+  if (comma !== undefined) {
+    byChar.set('(', comma);
+    byChar.set(')', comma);
   }
   return { byChar };
 }
@@ -69,6 +68,11 @@ export function tokenizePhonemes(
     words.push(charToWord[index] ?? -1);
   }
   return { ids, words };
+}
+
+/** Characters of `phonemes` the vocabulary cannot represent (they would be dropped silently). */
+export function unknownPhonemes(phonemes: string, vocab: Vocab): string[] {
+  return [...new Set(Array.from(phonemes).filter((char) => !vocab.byChar.has(char)))];
 }
 
 function isWordBoundary(words: readonly number[], index: number): boolean {
@@ -118,8 +122,8 @@ export function splitTokens(
       if (cut > start) end = cut;
     }
     chunks.push({
-      inputIds: [PAD_ID, ...ids.slice(start, end), PAD_ID],
-      tokenWords: [-1, ...words.slice(start, end), -1],
+      inputIds: [PAD_ID, ...ids.slice(start, end), END_ID, PAD_ID],
+      tokenWords: [-1, ...words.slice(start, end), -1, -1],
     });
     start = end;
   }

@@ -8,9 +8,9 @@ import {
   isModelCached,
   modelFiles,
   modelFileUrl,
-  modelVariantForDevice,
   modelBytes,
-  voiceUrl,
+  readCachedBytes,
+  voicesFile,
   type FetchLike,
   type ModelFileSpec,
 } from '../src/engine/download';
@@ -87,7 +87,7 @@ function remoteFile(bytes: Uint8Array, options: MockOptions = {}): FetchLike {
 }
 
 function specFor(bytes: Uint8Array): ModelFileSpec {
-  return { path: 'onnx/model_quantized.onnx', url: modelFileUrl('onnx/model_quantized.onnx'), bytes: bytes.length };
+  return { path: 'kitten_tts_2_nano_en.onnx', url: modelFileUrl('kitten_tts_2_nano_en.onnx'), bytes: bytes.length };
 }
 
 async function readCached(cache: ReturnType<typeof createMemoryCache>, url: string): Promise<Uint8Array> {
@@ -322,36 +322,40 @@ describe('downloadFile', () => {
 });
 
 describe('model metadata', () => {
-  it('maps devices to variants and sizes', () => {
-    expect(modelVariantForDevice('webgpu')).toBe('fp32');
-    expect(modelVariantForDevice('wasm')).toBe('q8');
-    expect(modelBytes('q8')).toBe(92361055);
-    expect(modelBytes('fp32')).toBe(325532171);
+  it('lists the pack: one model and one voice archive per language, pinned sizes', () => {
+    expect(modelFiles().map((file) => file.path)).toEqual([
+      'kitten_tts_2_nano_en.onnx',
+      'voices_en.npz',
+      'kitten_tts_2_nano_es.onnx',
+      'voices_es.npz',
+    ]);
+    expect(modelBytes()).toBe(17364795 * 2 + 5224846 + 2089950);
   });
 
-  it('builds the exact cache keys transformers.js requests', () => {
-    expect(modelFileUrl('onnx/model.onnx')).toBe(
-      'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX-timestamped/resolve/dd4401a9add81ac692d20e240d22ec9dda82cc29/onnx/model.onnx',
+  it('pins every file to the reviewed revision', () => {
+    expect(modelFileUrl('voices_es.npz')).toBe(
+      'https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d/voices_es.npz',
     );
-    expect(voiceUrl('ef_dora')).toBe(
-      'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX-timestamped/resolve/dd4401a9add81ac692d20e240d22ec9dda82cc29/voices/ef_dora.bin',
-    );
-    const files = modelFiles('q8').map((file) => file.path);
-    expect(files).toEqual([
-      'config.json',
-      'tokenizer.json',
-      'tokenizer_config.json',
-      'onnx/model_quantized.onnx',
-    ]);
+    // Distinct paths: the path is the staging key in IndexedDB.
+    const paths = modelFiles().map((file) => file.path);
+    expect(new Set(paths).size).toBe(paths.length);
   });
 
   it('reports cache presence without the network', async () => {
     const cache = createMemoryCache();
-    expect(await isModelCached('q8', cache)).toBe(false);
-    for (const file of modelFiles('q8')) {
+    expect(await isModelCached('int8', cache)).toBe(false);
+    for (const file of modelFiles()) {
       await cache.put(file.url, new Response('x'));
     }
-    expect(await isModelCached('q8', cache)).toBe(true);
-    expect(await isModelCached('fp32', cache)).toBe(false);
+    expect(await isModelCached('int8', cache)).toBe(true);
+  });
+
+  it('reads a cached file and rejects one of the wrong size', async () => {
+    const cache = createMemoryCache();
+    const spec = voicesFile('es');
+    await cache.put(spec.url, new Response(new Uint8Array(spec.bytes ?? 0)));
+    expect((await readCachedBytes(spec, cache)).byteLength).toBe(spec.bytes);
+    await cache.put(spec.url, new Response(new Uint8Array(10)));
+    await expect(readCachedBytes(spec, cache)).rejects.toThrow(DownloadError);
   });
 });

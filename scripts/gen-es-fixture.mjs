@@ -11,7 +11,7 @@
  *
  * Flags: `espeak-ng -q -v es --ipa` (quiet, Spanish voice, IPA output). That is the same
  * conversion the Python `phonemizer` package uses (with_stress=True) and therefore the same IPA
- * the Kokoro Spanish voices were trained on; `--ipa` writes stress marks and no tie bars.
+ * the Spanish voices were trained on (eSpeak NG style); `--ipa` writes stress marks and no tie bars.
  */
 
 import { execFileSync } from 'node:child_process';

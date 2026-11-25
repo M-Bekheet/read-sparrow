@@ -75,7 +75,7 @@ export async function ensureOffscreenDocument(): Promise<void> {
   }
 }
 
-/** Closes the document after the controller's 5-minute idle timer (frees GPU memory). */
+/** Closes the document after the controller's idle timer (frees the model's memory). */
 export async function closeOffscreenDocument(): Promise<void> {
   if (__BROWSER__ === 'firefox') {
     playbackFrame()?.remove();
