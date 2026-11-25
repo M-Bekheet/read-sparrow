@@ -9,6 +9,10 @@
  *   - lines in a paragraph are joined with a space, and "exam-\nple" is de-hyphenated when the
  *     next line starts in lower case;
  *   - bare page numbers ("12", "Page 3 of 10", "Página 3") are dropped.
+ *
+ * `layoutPage` also says which runs make up each paragraph and what goes between them, so the
+ * reader can regroup pdf.js's text-layer spans (one per run) into paragraph elements without
+ * moving them on the page.
  */
 
 export interface PdfTextRun {
@@ -26,8 +30,32 @@ export interface PdfParagraph {
   heading: boolean;
 }
 
+/**
+ * One piece of a laid-out paragraph: the index of a text run (its position among the page's text
+ * runs, which is also its index in pdf.js `TextLayer.textDivs`), or a separator to put between
+ * runs: ' ' between words on one line, '\n' at a line break.
+ */
+export type LayoutPart = number | ' ' | '\n' | typeof HYPHEN_BREAK;
+
+/**
+ * Separator after a line that ends in a hyphenated word ("exam-" / "ple"): a soft hyphen and a line
+ * break. The content script's normalizer joins "-" + this marker + a word without a space.
+ */
+export const HYPHEN_BREAK = '\u00ad\n';
+
+export interface LaidOutParagraph extends PdfParagraph {
+  parts: LayoutPart[];
+}
+
+export interface PageLayout {
+  paragraphs: LaidOutParagraph[];
+  /** Runs left out of reading (page numbers), still drawn and selectable on the page. */
+  dropped: number[];
+}
+
 interface Line {
   text: string;
+  parts: LayoutPart[];
   x: number;
   y: number;
   size: number;
@@ -59,9 +87,17 @@ function buildLines(items: readonly unknown[]): Line[] {
   let current: Line | null = null;
   let lastEnd = 0;
   let breakNext = false;
+  let runIndex = -1;
 
   for (const item of items) {
     if (!isTextRun(item)) continue; // marked-content markers
+    runIndex += 1;
+    if (item.str === '') {
+      // Empty runs only mark line ends (Chrome's PDF writer starts every line with one); as a line
+      // of their own they would look like a blank line and split the paragraph.
+      breakNext = breakNext || item.hasEOL;
+      continue;
+    }
     const x = item.transform[4] ?? 0;
     const y = item.transform[5] ?? 0;
     const size = glyphSize(item);
@@ -70,7 +106,7 @@ function buildLines(items: readonly unknown[]): Line[] {
     const newBaseline = current !== null && Math.abs(y - current.y) > Math.max(current.size, size) * 0.5;
     if (current === null || breakNext || newBaseline) {
       if (current !== null) lines.push(current);
-      current = { text: '', x, y, size };
+      current = { text: '', parts: [], x, y, size };
       lastEnd = x;
     }
     if (text.length > 0) {
@@ -78,8 +114,10 @@ function buildLines(items: readonly unknown[]): Line[] {
       const gap = x - lastEnd;
       if (current.text.length > 0 && !/\s$/.test(current.text) && !/^\s/.test(text) && gap > size * 0.2) {
         current.text += ' ';
+        current.parts.push(' ');
       }
       current.text += text;
+      current.parts.push(runIndex);
       current.size = Math.max(current.size, size);
       lastEnd = x + item.width;
     }
@@ -89,9 +127,13 @@ function buildLines(items: readonly unknown[]): Line[] {
   return lines.map((line) => ({ ...line, text: line.text.replace(/\s+/g, ' ').trim() }));
 }
 
+function isHyphenBreak(previous: string, next: string): boolean {
+  return /\p{L}-$/u.test(previous) && /^\p{Ll}/u.test(next);
+}
+
 function joinLines(previous: string, next: string): string {
-  if (/\p{L}-$/u.test(previous) && /^\p{Ll}/u.test(next)) return previous.slice(0, -1) + next;
-  return `${previous} ${next}`;
+  if (isHyphenBreak(previous, next)) return previous.slice(0, -1) + next;
+  return previous === '' ? next : `${previous} ${next}`;
 }
 
 function median(values: number[]): number {
@@ -100,9 +142,22 @@ function median(values: number[]): number {
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
 }
 
-export function paragraphsFromTextContent(items: readonly unknown[]): PdfParagraph[] {
+/**
+ * Lays out one page: paragraphs in reading order, each with the runs it is made of. A run belongs
+ * to at most one paragraph; runs of dropped lines are listed in `dropped`.
+ */
+export function layoutPage(items: readonly unknown[]): PageLayout {
+  const all = buildLines(items);
+  const dropped: number[] = [];
   // Page-number lines go before grouping, so a footer never glues onto the next line.
-  const lines = buildLines(items).filter((line) => !PAGE_NUMBER.test(line.text));
+  const lines: Line[] = [];
+  for (const line of all) {
+    if (PAGE_NUMBER.test(line.text)) {
+      for (const part of line.parts) if (typeof part === 'number') dropped.push(part);
+    } else {
+      lines.push(line);
+    }
+  }
   const bodySize = median(lines.filter((line) => line.text.length > 0).map((line) => line.size));
 
   const groups: Line[][] = [];
@@ -110,7 +165,13 @@ export function paragraphsFromTextContent(items: readonly unknown[]): PdfParagra
   let previous: Line | null = null;
   for (const line of lines) {
     if (line.text.length === 0) {
-      if (group.length > 0) groups.push(group);
+      // Whitespace-only runs: keep them with the paragraph before (they are still on the page).
+      if (group.length > 0) {
+        group.push(line);
+        groups.push(group);
+      } else {
+        for (const part of line.parts) if (typeof part === 'number') dropped.push(part);
+      }
       group = [];
       previous = null;
       continue;
@@ -130,13 +191,31 @@ export function paragraphsFromTextContent(items: readonly unknown[]): PdfParagra
   }
   if (group.length > 0) groups.push(group);
 
-  const paragraphs: PdfParagraph[] = [];
+  const paragraphs: LaidOutParagraph[] = [];
   for (const lines of groups) {
-    const text = lines.map((line) => line.text).reduce(joinLines).trim();
-    if (text.length === 0) continue;
-    const size = Math.max(...lines.map((line) => line.size));
+    const textLines = lines.filter((line) => line.text.length > 0);
+    const text = textLines.map((line) => line.text).reduce(joinLines, '').trim();
+    const parts: LayoutPart[] = [];
+    let previousText = '';
+    for (const line of lines) {
+      if (parts.length > 0 && line.parts.length > 0) {
+        parts.push(isHyphenBreak(previousText, line.text) ? HYPHEN_BREAK : '\n');
+      }
+      parts.push(...line.parts);
+      if (line.text.length > 0) previousText = line.text;
+    }
+    if (text.length === 0) {
+      for (const part of parts) if (typeof part === 'number') dropped.push(part);
+      continue;
+    }
+    const size = Math.max(...textLines.map((line) => line.size));
     const heading = bodySize > 0 && size >= bodySize * HEADING_RATIO && text.length <= HEADING_MAX_CHARS;
-    paragraphs.push({ text, heading });
+    paragraphs.push({ text, heading, parts });
   }
-  return paragraphs;
+  return { paragraphs, dropped };
+}
+
+/** Text-only view of `layoutPage` (used by tests and diagnostics). */
+export function paragraphsFromTextContent(items: readonly unknown[]): PdfParagraph[] {
+  return layoutPage(items).paragraphs.map(({ text, heading }) => ({ text, heading }));
 }
