@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HYPHEN_BREAK, layoutPage, paragraphsFromTextContent, type PdfTextRun } from '../src/pdf/layout';
+import { HYPHEN_BREAK, isForeignScript, layoutPage, paragraphsFromTextContent, runningHeadSignatures, type PdfTextRun } from '../src/pdf/layout';
 
 /** A run at (x, y) in a size-`size` font; width is estimated from the character count. */
 function run(str: string, x: number, y: number, options: { size?: number; eol?: boolean } = {}): PdfTextRun {
@@ -114,5 +114,136 @@ describe('PDF page layout (runs and separators)', () => {
     const { paragraphs, dropped } = layoutPage(items);
     const runs = [...paragraphs.flatMap((p) => p.parts.filter((part) => typeof part === 'number')), ...dropped];
     expect([...runs].sort()).toEqual([0, 1, 2, 3, 4]);
+  });
+});
+
+describe('PDF reading order (phase 3)', () => {
+  const page = { x0: 0, y0: 0, x1: 600, y1: 800 };
+  /** A paragraph of `n` full-width lines in a column at x..x+width, from baseline y down. */
+  function column(label: string, x: number, y: number, lines: number, width = 240): PdfTextRun[] {
+    return Array.from({ length: lines }, (_, i) => ({
+      str: i === lines - 1 ? `${label} ends here.` : `${label} line ${i + 1} of ordinary words in a column`,
+      transform: [10, 0, 0, 10, x, y - i * 12],
+      width: i === lines - 1 ? width * 0.5 : width,
+      height: 10,
+      hasEOL: true,
+    }));
+  }
+  const texts = (items: unknown[], options = {}) => paragraphsFromTextContent(items, { page, ...options }).map((p) => p.text);
+
+  it('reads two columns column by column even when their paragraph gaps line up', () => {
+    // Left: paragraphs A and B; right: C and D, with the gap between them at the same height.
+    const items = [...column('A', 50, 700, 4), ...column('C', 310, 700, 4), ...column('B', 50, 630, 4), ...column('D', 310, 630, 4)];
+    const order = texts(items).map((text) => text[0]);
+    expect(order).toEqual(['A', 'B', 'C', 'D']);
+  });
+
+  it('leaves out rotated text and text tagged as an Artifact', () => {
+    const items = [
+      { type: 'beginMarkedContentProps', tag: 'Artifact' },
+      run('Running head of the journal', 50, 780, { eol: true }),
+      { type: 'endMarkedContent' },
+      { str: 'arXiv:1234.5678v1', transform: [0, 12, -12, 0, 20, 300], width: 100, height: 12, hasEOL: true },
+      run('The body text is read.', 50, 700, { eol: true }),
+    ];
+    const layout = layoutPage(items, { page });
+    expect(layout.paragraphs.map((p) => p.text)).toEqual(['The body text is read.']);
+    expect(layout.dropped).toEqual([0, 1]);
+  });
+
+  it('leaves out short labels on and around a figure, but reads its caption', () => {
+    const items = [
+      run('0', 100, 495, { size: 5 }),
+      run('10', 160, 495, { size: 5 }),
+      run('legend', 150, 560, { size: 6, eol: true }),
+      run('Figure 1. A plot of the results.', 50, 470, { eol: true }),
+      run('Body text continues below the figure with enough words.', 50, 440, { eol: true }),
+    ];
+    const graphics = [{ x0: 100, y0: 500, x1: 250, y1: 600 }];
+    expect(texts(items, { graphics })).toEqual(['Figure 1. A plot of the results.', 'Body text continues below the figure with enough words.']);
+  });
+
+  it('finishes a sentence across a column break before reading the caption in its way', () => {
+    const left = column('Left', 50, 700, 50).slice(0, -1);
+    const items = [
+      ...left,
+      run('The sentence starts in the left column and', 50, 112, { size: 10, eol: true }),
+      run('Figure 2. The caption at the top of the right column.', 310, 700, { size: 9, eol: true }),
+      run('continues at the top of the right column.', 310, 660, { size: 10, eol: true }),
+    ];
+    const result = texts(items);
+    expect(result.slice(-2)).toEqual([
+      expect.stringMatching(/The sentence starts in the left column and continues at the top of the right column\.$/),
+      'Figure 2. The caption at the top of the right column.',
+    ]);
+  });
+
+  it('moves footnotes to the end of the page and drops note marks', () => {
+    const items = [
+      run('A claim that needs a note.', 50, 700),
+      run('1', 182, 704, { size: 7, eol: true }),
+      run('The next paragraph of body text follows after a gap.', 50, 670, { eol: true }),
+      run('1', 50, 104, { size: 6 }),
+      run('The note explains the claim.', 54, 100, { size: 8, eol: true }),
+      run('More body text that sits below in the other column.', 310, 300, { eol: true }),
+    ];
+    const result = texts(items);
+    expect(result[result.length - 1]).toBe('The note explains the claim.');
+    expect(result[0]).toBe('A claim that needs a note.');
+  });
+
+  it('does not read table rows of three or more cells', () => {
+    const items = [
+      run('Prose before the table, long enough to be a line.', 50, 700, { eol: true }),
+      run('model', 50, 660),
+      run('18', 150, 660),
+      run('34', 220, 660, { eol: true }),
+      run('plain', 50, 648),
+      run('27.94', 150, 648),
+      run('28.54', 220, 648, { eol: true }),
+      run('Table 1. Errors in percent.', 50, 620, { eol: true }),
+    ];
+    expect(texts(items)).toEqual(['Prose before the table, long enough to be a line.', 'Table 1. Errors in percent.']);
+  });
+
+  it('starts a new paragraph at each entry of a hanging-indent reference list', () => {
+    const items = [
+      run('[1] Y. Bengio, P. Simard, and P. Frasconi. Learning long-term', 50, 700, { size: 8, eol: true }),
+      run('dependencies is difficult. IEEE, 1994.', 62, 690, { size: 8, eol: true }),
+      run('[2] C. M. Bishop. Neural networks. Oxford, 1995.', 50, 680, { size: 8, eol: true }),
+      run('[3] R. Girshick. Fast R-CNN. In ICCV, 2015.', 50, 670, { size: 8, eol: true }),
+    ];
+    expect(texts(items).map((text) => text.slice(0, 3))).toEqual(['[1]', '[2]', '[3]']);
+  });
+
+  it('finds running heads repeated across pages and leaves them out', () => {
+    const pageItems = (n: number) => [
+      run('Journal of Tests, vol. 3', 200, 780, { size: 9, eol: true }),
+      run(`Body text of page ${n} is ordinary prose.`, 50, 700, { eol: true }),
+    ];
+    const signatures = [1, 2, 3, 4].map((n) => layoutPage(pageItems(n), { page }).edgeSignatures);
+    const heads = runningHeadSignatures(signatures);
+    expect([...heads]).toEqual(['journal of tests, vol. #']);
+    expect(texts(pageItems(2), { runningHeads: heads })).toEqual(['Body text of page 2 is ordinary prose.']);
+    // Two pages are not enough evidence.
+    expect(runningHeadSignatures(signatures.slice(0, 2)).size).toBe(0);
+  });
+
+  it('keeps a page that is mostly rotated text, in the file order', () => {
+    const items = [
+      { str: 'A landscape table title', transform: [0, 12, -12, 0, 100, 100], width: 150, height: 12, hasEOL: true },
+      { str: 'Rotated body line two', transform: [0, 12, -12, 0, 114, 100], width: 150, height: 12, hasEOL: true },
+    ];
+    expect(texts(items).join(' ')).toContain('A landscape table title');
+  });
+});
+
+describe('isForeignScript', () => {
+  it('flags text that is mostly not Latin letters', () => {
+    expect(isForeignScript('نص عربي طويل بما يكفي')).toBe(true);
+    expect(isForeignScript('Привет, мир')).toBe(true);
+    expect(isForeignScript('The angle α is small, and β = 2α.')).toBe(false);
+    expect(isForeignScript('Él está aquí, ¿verdad?')).toBe(false);
+    expect(isForeignScript('12 34')).toBe(false);
   });
 });

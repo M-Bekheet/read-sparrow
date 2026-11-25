@@ -1,0 +1,93 @@
+% Reading-order fixture for the PDF reader (e2e/fixtures/paper.pdf): a two-column paper with a
+% running head, page-number footers, footnotes, a plot with axis labels and a legend, a table, a
+% rotated margin stamp and a reference list. Every body paragraph starts with "Paragraph N" in
+% reading order, so tests can check the order by the numbers alone.
+%
+% Regenerate (TeX Live): cd e2e/fixtures/src && pdflatex paper.tex && mv paper.pdf .. && rm -f paper.aux paper.log
+\documentclass[10pt,twocolumn]{article}
+\usepackage[a4paper,margin=18mm,headsep=8mm]{geometry}
+\usepackage{fancyhdr,booktabs,tikz,graphicx}
+\pdfinfoomitdate=1 \pdftrailerid{} \pdfsuppressptexinfo=-1
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[C]{Reading Order in Practice --- Test Fixture}
+\fancyfoot[C]{\thepage}
+\newcommand{\para}[1]{Paragraph #1 describes how a reader should move through a page that has
+two columns, notes and figures. The committee examined the circumstances surrounding the decision
+and concluded that the administrative procedures had been followed with considerable care, although
+several representatives questioned whether the documentation was sufficiently comprehensive.\par}
+\title{Reading Order in Practice}
+\author{A. Tester}
+\date{}
+\begin{document}
+\maketitle
+\fancypagestyle{plain}{\fancyhf{}\fancyhead[C]{Reading Order in Practice --- Test Fixture}\fancyfoot[C]{\thepage}}
+\thispagestyle{plain}
+\noindent\begin{picture}(0,0)\put(-30,-560){\rotatebox{90}{\Large arXiv:0000.00000v1 [cs.XX] 1 Jan 2026}}\end{picture}%
+\section{Introduction}
+\para{1}
+\para{2}\footnote{This footnote belongs to the first page and is read after the page's text.}
+\para{3}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[->] (0,0) -- (5.5,0); \draw[->] (0,0) -- (0,3.2);
+\foreach \x in {0,1,2,3,4,5} \node[below,font=\tiny] at (\x,0) {\x};
+\foreach \y in {0,10,20,30} \node[left,font=\tiny] at (0,\y/10) {\y};
+\draw[thick] (0,2.8) .. controls (1,1.2) .. (5,0.6);
+\draw[dashed] (0,3) .. controls (1,2) .. (5,1.6);
+\node[font=\tiny,right] at (3.2,2.6) {56-layer};
+\node[font=\tiny,right] at (3.2,2.2) {20-layer};
+\node[font=\tiny,rotate=90] at (-0.8,1.6) {error (\%)};
+\node[font=\tiny] at (2.7,-0.6) {iterations};
+\end{tikzpicture}
+\caption{Training error of two networks. The caption is read once the sentence it interrupts is
+finished.}
+\end{figure}
+\para{4}
+\para{5}
+\para{6}
+\section{Method}
+\para{7}
+\para{8}\footnote{A second note, on a later page.}
+\begin{table}[b]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+model & 18 & 34 & 50 \\
+\midrule
+plain & 27.94 & 28.54 & 29.10 \\
+residual & 27.88 & 25.03 & 23.85 \\
+\bottomrule
+\end{tabular}
+\caption{Top-1 error in percent. The numbers in the table are not read aloud.}
+\end{table}
+\para{9}
+\para{10}
+\para{11}
+\para{12}
+\section{Results}
+\para{13}
+\para{14}
+\para{15}
+\para{16}
+\para{17}
+\para{18}
+\para{19}
+\para{20}
+\section{Discussion}
+\para{21}
+\para{22}
+\para{23}
+\para{24}
+\para{25}
+\para{26}
+\para{27}
+\para{28}
+\begin{thebibliography}{9}
+\bibitem{a} Y. Bengio, P. Simard, and P. Frasconi. Learning long-term dependencies with gradient
+descent is difficult. IEEE Transactions on Neural Networks, 1994.
+\bibitem{b} C. M. Bishop. Neural Networks for Pattern Recognition. Oxford University Press, 1995.
+\bibitem{c} R. Girshick. Fast R-CNN. In ICCV, 2015.
+\end{thebibliography}
+\end{document}
