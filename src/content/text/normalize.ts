@@ -6,7 +6,9 @@
  *   - other zero-width characters are removed,
  *   - a hard hyphen at a line break is kept unless the joined form appears elsewhere on the page
  *     and the continuation starts lowercase (`hyphen-\nated` -> `hyphenated`, but
- *     `well-\nknown` -> `well-known`),
+ *     `well-\nknown` -> `well-known`); a hard hyphen followed by a soft hyphen and a line break
+ *     (the PDF reader's marker for a layout-decided hyphenation) always joins,
+ *   - the slices are read as one string, so these rules apply across text nodes,
  *   - every whitespace run collapses to one space,
  *   - leading/trailing whitespace is trimmed.
  *
@@ -42,6 +44,7 @@ const WORD_CHAR = /[\p{L}\p{N}]/u;
 const WHITESPACE_CHAR = /\s/;
 const WORD_TOKEN_RE = /[\p{L}\p{M}]+(?:[-'’][\p{L}\p{M}]+)*/gu;
 const INVISIBLE_RE = /\u00ad|\u200b|\u200c|\u200d|\u2060|\ufeff/g;
+const MARKED_HYPHEN_BREAK_RE = /(?<=[\p{L}\p{N}])-[ \t]*\u00ad\s*(?=[\p{L}\p{N}])/gu;
 const SOFT_HYPHEN_BREAK_RE = /\u00ad\r?\n[ \t]*(?=[\p{L}\p{N}])/gu;
 const HYPHEN_BREAK_RE = /([\p{L}\p{M}]{2,})-\r?\n[ \t]*(?=([\p{L}\p{M}]+))/gu;
 const KEEP_HYPHEN_BREAK_RE = /-\r?\n[ \t]*(?=[\p{L}\p{N}])/gu;
@@ -84,80 +87,104 @@ export function normalizeSlices(
     sources.push({ node, offset });
   };
 
+  // The slices are read as one string, so a line break or hyphenation that spans text nodes
+  // ("exam-" | "\n" | "ple", as in the PDF reader's text layer) is handled like one in a node.
+  let raw = '';
+  const nodes: Text[] = [];
+  const offsets: number[] = [];
   for (const slice of slices) {
-    const raw = slice.node.data;
     const start = Math.max(0, slice.start);
-    const end = Math.min(raw.length, slice.end);
-    let index = start;
-
-    while (index < end) {
-      const char = raw[index];
-      if (char === undefined) break;
-
-      if (char.charCodeAt(0) === SOFT_HYPHEN) {
-        // A soft hyphen at a source line break joins the two parts without a space.
-        let probe = index + 1;
-        if (raw[probe] === '\r') probe += 1;
-        if (raw[probe] === '\n') {
-          probe += 1;
-          while (probe < end && (raw[probe] === ' ' || raw[probe] === '\t')) probe += 1;
-          if (probe < end && isWordChar(raw[probe])) {
-            index = probe;
-            continue;
-          }
-        }
-        index += 1;
-        continue;
-      }
-
-      if (INVISIBLE_CHARS.has(char.charCodeAt(0))) {
-        index += 1;
-        continue;
-      }
-
-      if (char === '-' && isWordChar(text[text.length - 1])) {
-        let probe = index + 1;
-        if (raw[probe] === '\r') probe += 1;
-        if (raw[probe] === '\n') {
-          probe += 1;
-          while (probe < end && (raw[probe] === ' ' || raw[probe] === '\t')) probe += 1;
-          if (probe < end && isWordChar(raw[probe])) {
-            const left = /([\p{L}\p{M}]+)$/u.exec(text)?.[1] ?? '';
-            const right = /^[\p{L}\p{M}]+/u.exec(raw.slice(probe, end))?.[0] ?? '';
-            const startsLower = right.length > 0 && /^\p{Ll}/u.test(right);
-            const joined = `${left}${right}`.toLocaleLowerCase('en');
-            const rejoin =
-              left.length >= 2 &&
-              startsLower &&
-              wordSet !== undefined &&
-              wordSet.has(joined);
-            if (rejoin) {
-              // Drop the hyphen and the line break: "hyphen-\nated" -> "hyphenated".
-              index = probe;
-              continue;
-            }
-            // Explicit compound: keep the hyphen, remove only the line break.
-            push('-', slice.node, index);
-            index = probe;
-            continue;
-          }
-        }
-      }
-
-      if (isWhitespace(char)) {
-        if (text.length > 0 && text[text.length - 1] !== ' ') push(' ', slice.node, index);
-        index += 1;
-        while (index < end) {
-          const next = raw[index];
-          if (next === undefined || !isWhitespace(next)) break;
-          index += 1;
-        }
-        continue;
-      }
-
-      push(char, slice.node, index);
-      index += 1;
+    const end = Math.min(slice.node.data.length, slice.end);
+    if (end <= start) continue;
+    raw += slice.node.data.slice(start, end);
+    for (let offset = start; offset < end; offset += 1) {
+      nodes.push(slice.node);
+      offsets.push(offset);
     }
+  }
+  const end = raw.length;
+  const emit = (char: string, at: number): void => push(char, nodes[at] as Text, offsets[at] as number);
+  let index = 0;
+
+  while (index < end) {
+    const char = raw[index];
+    if (char === undefined) break;
+
+    if (char.charCodeAt(0) === SOFT_HYPHEN) {
+      // A soft hyphen at a source line break joins the two parts without a space.
+      let probe = index + 1;
+      if (raw[probe] === '\r') probe += 1;
+      if (raw[probe] === '\n') {
+        probe += 1;
+        while (probe < end && (raw[probe] === ' ' || raw[probe] === '\t')) probe += 1;
+        if (probe < end && isWordChar(raw[probe])) {
+          index = probe;
+          continue;
+        }
+      }
+      index += 1;
+      continue;
+    }
+
+    if (INVISIBLE_CHARS.has(char.charCodeAt(0))) {
+      index += 1;
+      continue;
+    }
+
+    if (char === '-' && isWordChar(text[text.length - 1])) {
+      let probe = index + 1;
+      // "-" + soft hyphen + line break: the PDF reader's layout already decided this is a word
+      // broken at the end of a line (src/pdf/layout.ts), so join without consulting the word set.
+      while (probe < end && (raw[probe] === ' ' || raw[probe] === '\t')) probe += 1;
+      if (raw[probe] === '\u00ad') {
+        probe += 1;
+        while (probe < end && isWhitespace(raw[probe] as string)) probe += 1;
+        if (probe < end && isWordChar(raw[probe])) {
+          index = probe;
+          continue;
+        }
+        probe = index + 1;
+      }
+      if (raw[probe] === '\r') probe += 1;
+      if (raw[probe] === '\n') {
+        probe += 1;
+        while (probe < end && (raw[probe] === ' ' || raw[probe] === '\t')) probe += 1;
+        if (probe < end && isWordChar(raw[probe])) {
+          const left = /([\p{L}\p{M}]+)$/u.exec(text)?.[1] ?? '';
+          const right = /^[\p{L}\p{M}]+/u.exec(raw.slice(probe, end))?.[0] ?? '';
+          const startsLower = right.length > 0 && /^\p{Ll}/u.test(right);
+          const joined = `${left}${right}`.toLocaleLowerCase('en');
+          const rejoin =
+            left.length >= 2 &&
+            startsLower &&
+            wordSet !== undefined &&
+            wordSet.has(joined);
+          if (rejoin) {
+            // Drop the hyphen and the line break: "hyphen-\nated" -> "hyphenated".
+            index = probe;
+            continue;
+          }
+          // Explicit compound: keep the hyphen, remove only the line break.
+          emit('-', index);
+          index = probe;
+          continue;
+        }
+      }
+    }
+
+    if (isWhitespace(char)) {
+      if (text.length > 0 && text[text.length - 1] !== ' ') emit(' ', index);
+      index += 1;
+      while (index < end) {
+        const next = raw[index];
+        if (next === undefined || !isWhitespace(next)) break;
+        index += 1;
+      }
+      continue;
+    }
+
+    emit(char, index);
+    index += 1;
   }
 
   if (text.endsWith(' ')) {
@@ -200,6 +227,7 @@ export function normalizeSlices(
 export function normalizePlainText(input: string, options: NormalizeOptions = {}): string {
   const wordSet = options.wordSet;
   return input
+    .replace(MARKED_HYPHEN_BREAK_RE, '')
     .replace(SOFT_HYPHEN_BREAK_RE, '')
     .replace(INVISIBLE_RE, '')
     .replace(HYPHEN_BREAK_RE, (_match: string, left: string, right: string) => {

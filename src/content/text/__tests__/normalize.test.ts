@@ -68,3 +68,9 @@ describe('text normalization', () => {
     }
   });
 });
+
+describe('normalization across text nodes', () => {
+  it('joins a hyphen + soft hyphen + line break marker without consulting the word set', () => {
+    expect(normalizePlainText('ex-­\ntraordinary')).toBe('extraordinary');
+  });
+});
