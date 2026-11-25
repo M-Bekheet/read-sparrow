@@ -4,6 +4,7 @@
  *
  *   article.pdf   three pages of text (Helvetica, WinAnsi), two paragraphs per page
  *   scanned.pdf   one page that is only an image (no text layer), like a scanned document
+ *   french.pdf    one page in French, which the reader refuses (English and Spanish only)
  *
  *   node scripts/gen-pdf-fixtures.mjs
  */
@@ -69,6 +70,18 @@ const PAGES = [
   ['Page three has one paragraph. Reading should stop after this sentence.'],
 ];
 
+const FRENCH = [
+  [
+    'La lecture des documents',
+    '',
+    "Ce document est écrit en français. Il permet de vérifier que le lecteur ne lit pas",
+    "une langue qu'il ne connaît pas avec une voix anglaise ou espagnole, ce qui serait",
+    'incompréhensible pour les personnes qui écoutent.',
+    '',
+    'Les pages sont affichées, mais la lecture à voix haute est refusée avec un message.',
+  ],
+];
+
 function textPdf(pages) {
   // 1 catalog, 2 pages, 3 font, then (page, content) pairs.
   const kids = pages.map((_, index) => `${4 + index * 2} 0 R`).join(' ');
@@ -103,4 +116,5 @@ function scannedPdf() {
 
 await writeFile(join(OUT, 'article.pdf'), textPdf(PAGES));
 await writeFile(join(OUT, 'scanned.pdf'), scannedPdf());
-console.log('Wrote e2e/fixtures/article.pdf and e2e/fixtures/scanned.pdf');
+await writeFile(join(OUT, 'french.pdf'), textPdf(FRENCH));
+console.log('Wrote e2e/fixtures/article.pdf, scanned.pdf and french.pdf');

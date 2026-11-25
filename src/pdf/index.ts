@@ -21,12 +21,15 @@ import { PRODUCT_NAME } from '../shared/brand';
 import { BROWSER_NAME } from '../shared/platform';
 import { takePdf } from '../shared/pdf-handoff';
 import { parseReaderParams, pdfDisplayName } from '../shared/pdf-reader';
+import { detectTextLanguage } from '../content/text/language';
+import { runningHeadSignatures } from './layout';
 import {
   CSS_UNITS,
   CanvasScheduler,
   buildPage,
   clampZoom,
   fitWidthZoom,
+  relayout,
   stepZoom,
   textLayersDone,
   type PageView,
@@ -239,7 +242,9 @@ async function show(bytes: Uint8Array, mine: number): Promise<void> {
     document.getElementById('empty')?.remove();
     docEl.replaceChildren();
     zoomBar.hidden = false;
+    const declared = typeof info.Language === 'string' && /^(en|es)\b/i.test(info.Language);
     let paragraphs = 0;
+    let readableParagraphs = 0;
     const empty: number[] = [];
     const truncated: number[] = [];
     const built: PageView[] = [];
@@ -258,15 +263,27 @@ async function show(bytes: Uint8Array, mine: number): Promise<void> {
         applyZoom();
       }
       pages.add(view);
-      if (view.layout.paragraphs.length === 0) empty.push(pageNumber);
-      if (view.truncated) truncated.push(pageNumber);
-      paragraphs += view.layout.paragraphs.length;
     }
     textLayersDone();
+    // Running heads and feet repeat across pages, so they are only known now.
+    const runningHeads = runningHeadSignatures(built.map((view) => view.layout.edgeSignatures));
+    for (const view of built) {
+      if (runningHeads.size > 0) relayout(view, runningHeads);
+      const readable = view.layout.paragraphs.filter((paragraph) => paragraph.foreign !== true).length;
+      if (readable === 0) empty.push(view.number);
+      if (view.truncated) truncated.push(view.number);
+      paragraphs += view.layout.paragraphs.length;
+      readableParagraphs += readable;
+    }
 
     if (paragraphs === 0) {
       throw new ReaderError(
         'This PDF has no text to read. It is probably a scanned image; Read Sparrow does not do text recognition (OCR).',
+      );
+    }
+    if (readableParagraphs === 0 || (!declared && isUnsupportedLanguage(built))) {
+      throw new ReaderError(
+        "This PDF seems to be in a language Read Sparrow can't read yet. It reads English and Spanish.",
       );
     }
     const skipped = empty.length === 0 ? '' : ` ${describePages(empty)} no text (images only) and ${empty.length === 1 ? 'is' : 'are'} skipped.`;
@@ -281,6 +298,24 @@ async function show(bytes: Uint8Array, mine: number): Promise<void> {
     }
     throw error;
   }
+}
+
+/**
+ * True when the document's text is clearly neither English nor Spanish (another script, or a clear
+ * majority of French/German/Italian/Portuguese/Dutch function words). Reading it with an English or
+ * Spanish voice would be gibberish, so the reader refuses instead of guessing.
+ */
+function isUnsupportedLanguage(pages: readonly PageView[]): boolean {
+  let sample = '';
+  for (const view of pages) {
+    for (const paragraph of view.layout.paragraphs) {
+      sample += `${paragraph.text}\n`;
+      if (sample.length > 20_000) break;
+    }
+    if (sample.length > 20_000) break;
+  }
+  const result = detectTextLanguage(sample);
+  return result.lang === 'other' && result.confidence >= 0.5;
 }
 
 function describePages(pages: number[]): string {

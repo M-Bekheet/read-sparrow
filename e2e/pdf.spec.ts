@@ -180,3 +180,36 @@ test('the reader opens a chosen local file without any permission', async () => 
     await shutdown(harness);
   }
 });
+
+test('a two-column paper is read in reading order, without running heads, figure labels or table cells', async () => {
+  const harness = await launch();
+  try {
+    const page = await harness.context.newPage();
+    await page.goto(`chrome-extension://${harness.extensionId}/pdf.html`);
+    await page.locator('#choose').setInputFiles(join(FIXTURES, 'paper.pdf'));
+    await expect.poll(() => state(page), { timeout: 20_000 }).toBe('playing');
+    const text = await page.evaluate(() => window.__readAloudTest?.snapshot()?.sentences.map((s) => s.text).join('\n') ?? '');
+    const numbers = [...text.matchAll(/Paragraph (\d+) describes/g)].map((match) => Number(match[1]));
+    expect(numbers).toEqual(Array.from({ length: 28 }, (_, i) => i + 1));
+    expect(text).not.toMatch(/Test Fixture|arXiv|56-layer|27\.94/);
+    expect(text).toContain('This footnote belongs to the first page');
+  } finally {
+    await shutdown(harness);
+  }
+});
+
+test('a PDF in a language other than English or Spanish is shown but not read', async () => {
+  const harness = await launch();
+  try {
+    const page = await harness.context.newPage();
+    await page.goto(`chrome-extension://${harness.extensionId}/pdf.html`);
+    await page.locator('#choose').setInputFiles(join(FIXTURES, 'french.pdf'));
+    await expect(page.locator('#status')).toContainText("language Read Sparrow can't read yet");
+    await expect(page.locator('#status')).toHaveAttribute('data-kind', 'error');
+    await expect(page.locator('.reader-page')).toHaveCount(1);
+    await expect(page.locator('#play')).toBeHidden();
+    expect(await page.evaluate(() => window.__readAloudTest === undefined)).toBe(true);
+  } finally {
+    await shutdown(harness);
+  }
+});

@@ -14,13 +14,15 @@
  */
 
 import {
+  OPS,
   RenderingCancelledException,
   TextLayer,
   type PDFDocumentProxy,
   type PDFPageProxy,
   type RenderTask,
 } from 'pdfjs-dist';
-import { layoutPage, type PageLayout } from './layout';
+import { graphicBoxes } from './graphics';
+import { layoutPage, type Box, type PageLayout } from './layout';
 import { arrangeTextLayer } from './text-layer';
 
 /** CSS pixels per PDF point at 100%. */
@@ -49,13 +51,27 @@ export interface PageView {
   failed: boolean;
   /** pdf.js stopped making text spans (its per-page limit), so part of the text is not read. */
   truncated: boolean;
+  /** Kept to lay the page out again once running heads are known (`relayout`). */
+  items: readonly unknown[];
+  graphics: Box[];
+  viewBox: Box;
+  textLayer: HTMLElement;
+  divs: HTMLElement[];
 }
 
 /** Builds one page: sized placeholder, blank canvas, and the arranged text layer. */
 export async function buildPage(pdf: PDFDocumentProxy, number: number): Promise<PageView> {
   const page = await pdf.getPage(number);
-  const content = await page.getTextContent();
-  const layout = layoutPage(content.items);
+  // Marked content tells which text a tagged PDF marks as an Artifact (running heads, page
+  // numbers, decoration); the operator list gives the boxes of figures.
+  const content = await page.getTextContent({ includeMarkedContent: true });
+  const graphics = await page
+    .getOperatorList()
+    .then((list) => graphicBoxes(list.fnArray, list.argsArray, OPS))
+    .catch(() => []);
+  const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = page.view;
+  const viewBox: Box = { x0, y0, x1, y1 };
+  const layout = layoutPage(content.items, { page: viewBox, graphics });
   const { width, height } = page.getViewport({ scale: 1 });
 
   const element = document.createElement('section');
@@ -88,7 +104,34 @@ export async function buildPage(pdf: PDFDocumentProxy, number: number): Promise<
   const truncated = builder.textDivs.length < runs;
   arrangeTextLayer(textLayer, builder.textDivs, layout);
 
-  return { number, page, element, canvas, layout, width, height, drawnAt: 0, task: null, failed: false, truncated };
+  return {
+    number,
+    page,
+    element,
+    canvas,
+    layout,
+    width,
+    height,
+    drawnAt: 0,
+    task: null,
+    failed: false,
+    truncated,
+    items: content.items,
+    graphics,
+    viewBox,
+    textLayer,
+    divs: builder.textDivs,
+  };
+}
+
+/**
+ * Lays a built page out again with the document's running heads left out. Only before reading
+ * starts: it moves spans between wrappers.
+ */
+export function relayout(view: PageView, runningHeads: ReadonlySet<string>): void {
+  if (!view.layout.edgeSignatures.some((signature) => runningHeads.has(signature))) return;
+  view.layout = layoutPage(view.items, { page: view.viewBox, graphics: view.graphics, runningHeads });
+  arrangeTextLayer(view.textLayer, view.divs, view.layout);
 }
 
 /** Releases pdf.js's measuring canvases once every text layer is built. */

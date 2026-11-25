@@ -187,6 +187,14 @@ const checks = [
     await h.evaluate(tab, () => { for (let i = 0; i < 8; i += 1) window.__readAloudTest?.next(); return true; });
     await h.poll('finished', () => h.evaluate(tab, () => window.__readAloudTest?.snapshot()?.state === 'finished'));
   }],
+  ['a PDF in another language is shown but not read', async (h) => {
+    const url = `${h.origin}/french.pdf`;
+    const tab = await h.open(url);
+    await h.activate(url);
+    await h.poll('language message', () => h.evaluate(tab, () => document.getElementById('status')?.textContent.includes("can't read yet") === true));
+    const read = await h.evaluate(tab, () => window.__readAloudTest !== undefined);
+    if (read !== false) throw new Error('the French PDF started reading');
+  }],
   ['a scanned PDF explains that there is no text', async (h) => {
     const url = `${h.origin}/scanned.pdf`;
     const tab = await h.open(url);

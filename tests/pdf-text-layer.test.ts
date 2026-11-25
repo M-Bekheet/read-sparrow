@@ -33,6 +33,7 @@ describe('arrangeTextLayer', () => {
         { text: 'Body text.', heading: false, parts: [1, ' ', 2] },
       ],
       dropped: [3],
+      edgeSignatures: [],
     };
     arrangeTextLayer(container, divs, layout);
     const children = [...container.children];
@@ -50,6 +51,7 @@ describe('arrangeTextLayer', () => {
     const layout: PageLayout = {
       paragraphs: [{ text: 'the extraordinary case.', heading: false, parts: [0, 1, 2, 3, HYPHEN_BREAK, 4] }],
       dropped: [5],
+      edgeSignatures: [],
     };
     arrangeTextLayer(container, divs, layout);
     document.body.append(container);
@@ -62,5 +64,21 @@ describe('arrangeTextLayer', () => {
     const range = extraction.segmentMap.rangeFor(sentence.id, start, start + 'extraordinary'.length);
     expect(range?.startContainer.parentElement).toBe(divs[2]);
     expect(range?.endContainer.parentElement).toBe(divs[4]);
+  });
+});
+
+describe('paragraphs in another script', () => {
+  it('stay on the page but out of reading', () => {
+    const { container, divs } = pdfjsLayer(['English text.', 'نص عربي هنا']);
+    arrangeTextLayer(container, divs, {
+      paragraphs: [
+        { text: 'English text.', heading: false, parts: [0] },
+        { text: 'نص عربي هنا', heading: false, parts: [1], foreign: true },
+      ],
+      dropped: [],
+    });
+    document.body.append(container);
+    expect(extract(document, { mode: 'wholePage' }).sentences.map((sentence) => sentence.text)).toEqual(['English text.']);
+    expect(container.querySelector('[aria-hidden="true"]')?.textContent).toBe('نص عربي هنا');
   });
 });

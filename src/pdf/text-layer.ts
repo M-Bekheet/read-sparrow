@@ -8,15 +8,21 @@ import type { PageLayout } from './layout';
 /**
  * Moves pdf.js's text-layer spans (`divs[i]` is text run `i`) into paragraph elements in reading
  * order, with the layout's separators as text nodes between them. Every span ends up in exactly one
- * wrapper; runs that are not read (page numbers, anything the layout did not claim) go into an
- * `aria-hidden` wrapper so they stay selectable on the page but are skipped by the extractor.
+ * wrapper; runs that are not read (page numbers, paragraphs in another script, anything the
+ * layout did not claim) go into an `aria-hidden` wrapper so they stay selectable on the page but
+ * are skipped by the extractor.
  * pdf.js's own `<br>` and marked-content wrappers are dropped.
  */
-export function arrangeTextLayer(container: HTMLElement, divs: readonly HTMLElement[], layout: PageLayout): void {
+export function arrangeTextLayer(
+  container: HTMLElement,
+  divs: readonly HTMLElement[],
+  layout: Pick<PageLayout, 'paragraphs' | 'dropped'>,
+): void {
   const document = container.ownerDocument;
   const fragment = document.createDocumentFragment();
   const claimed = new Set<number>();
   for (const paragraph of layout.paragraphs) {
+    if (paragraph.foreign === true) continue; // stays in the unread wrapper below
     const wrapper = document.createElement(paragraph.heading ? 'h2' : 'p');
     wrapper.className = 'markedContent';
     for (const part of paragraph.parts) {
