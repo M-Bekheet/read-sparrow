@@ -13,7 +13,13 @@
  * so the content script's live ranges stay valid for the whole session.
  */
 
-import { TextLayer, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from 'pdfjs-dist';
+import {
+  RenderingCancelledException,
+  TextLayer,
+  type PDFDocumentProxy,
+  type PDFPageProxy,
+  type RenderTask,
+} from 'pdfjs-dist';
 import { layoutPage, type PageLayout } from './layout';
 import { arrangeTextLayer } from './text-layer';
 
@@ -39,6 +45,10 @@ export interface PageView {
   /** Device pixels per PDF point the canvas currently holds, 0 when blank. */
   drawnAt: number;
   task: RenderTask | null;
+  /** pdf.js could not draw this page (broken content); it is not retried. */
+  failed: boolean;
+  /** pdf.js stopped making text spans (its per-page limit), so part of the text is not read. */
+  truncated: boolean;
 }
 
 /** Builds one page: sized placeholder, blank canvas, and the arranged text layer. */
@@ -72,9 +82,13 @@ export async function buildPage(pdf: PDFDocumentProxy, number: number): Promise<
     viewport: page.getViewport({ scale: CSS_UNITS }),
   });
   await builder.render();
+  // textDivs[i] must be text run i: pdf.js makes one span per item with a `str`, unless it hit
+  // its per-page span limit. Runs past the limit have no span and are left out of reading.
+  const runs = content.items.filter((item) => 'str' in item).length;
+  const truncated = builder.textDivs.length < runs;
   arrangeTextLayer(textLayer, builder.textDivs, layout);
 
-  return { number, page, element, canvas, layout, width, height, drawnAt: 0, task: null };
+  return { number, page, element, canvas, layout, width, height, drawnAt: 0, task: null, failed: false, truncated };
 }
 
 /** Releases pdf.js's measuring canvases once every text layer is built. */
@@ -168,7 +182,7 @@ export class CanvasScheduler {
     let best: PageView | null = null;
     let bestDistance = Infinity;
     for (const view of this.visible) {
-      if (Math.abs(view.drawnAt - this.target(view)) < 1e-6) continue;
+      if (view.failed || Math.abs(view.drawnAt - this.target(view)) < 1e-6) continue;
       const rect = view.element.getBoundingClientRect();
       const distance = Math.abs((rect.top + rect.bottom) / 2 - middle);
       if (distance < bestDistance) {
@@ -201,20 +215,22 @@ export class CanvasScheduler {
     view.task = task;
     try {
       await task.promise;
-    } catch {
-      // Cancelled (scrolled away, zoomed, closed) or a broken page: leave it blank.
-      return;
+      if (this.destroyed || !this.visible.has(view)) return;
+      view.canvas.width = spare.width;
+      view.canvas.height = spare.height;
+      view.canvas.getContext('2d')?.drawImage(spare, 0, 0);
+      view.drawnAt = pixelsPerPoint;
+      view.page.cleanup();
+    } catch (error) {
+      // Cancelled (scrolled away, zoomed, closed): drawn again when needed. Anything else is a
+      // page pdf.js cannot draw; retrying would loop, so it stays blank (its text still reads).
+      if (!(error instanceof RenderingCancelledException)) view.failed = true;
     } finally {
       if (view.task === task) view.task = null;
+      // Free the spare bitmap at once (up to 128 MB), whatever happened.
+      spare.width = 0;
+      spare.height = 0;
     }
-    if (this.destroyed || !this.visible.has(view)) return;
-    view.canvas.width = spare.width;
-    view.canvas.height = spare.height;
-    view.canvas.getContext('2d')?.drawImage(spare, 0, 0);
-    spare.width = 0;
-    spare.height = 0;
-    view.drawnAt = pixelsPerPoint;
-    view.page.cleanup();
   }
 }
 

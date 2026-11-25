@@ -44,6 +44,8 @@ const WORD_CHAR = /[\p{L}\p{N}]/u;
 const WHITESPACE_CHAR = /\s/;
 const WORD_TOKEN_RE = /[\p{L}\p{M}]+(?:[-'’][\p{L}\p{M}]+)*/gu;
 const INVISIBLE_RE = /\u00ad|\u200b|\u200c|\u200d|\u2060|\ufeff/g;
+/** Sticky: the word starting at `lastIndex` (no copy of the rest of the block per hyphen). */
+const RIGHT_WORD_RE = /[\p{L}\p{M}]+/uy;
 const MARKED_HYPHEN_BREAK_RE = /(?<=[\p{L}\p{N}])-[ \t]*\u00ad\s*(?=[\p{L}\p{N}])/gu;
 const SOFT_HYPHEN_BREAK_RE = /\u00ad\r?\n[ \t]*(?=[\p{L}\p{N}])/gu;
 const HYPHEN_BREAK_RE = /([\p{L}\p{M}]{2,})-\r?\n[ \t]*(?=([\p{L}\p{M}]+))/gu;
@@ -143,15 +145,17 @@ export function normalizeSlices(
           index = probe;
           continue;
         }
-        probe = index + 1;
       }
+      // Not the marker: the ordinary rule below sees the hyphen exactly as before.
+      probe = index + 1;
       if (raw[probe] === '\r') probe += 1;
       if (raw[probe] === '\n') {
         probe += 1;
         while (probe < end && (raw[probe] === ' ' || raw[probe] === '\t')) probe += 1;
         if (probe < end && isWordChar(raw[probe])) {
           const left = /([\p{L}\p{M}]+)$/u.exec(text)?.[1] ?? '';
-          const right = /^[\p{L}\p{M}]+/u.exec(raw.slice(probe, end))?.[0] ?? '';
+          RIGHT_WORD_RE.lastIndex = probe;
+          const right = RIGHT_WORD_RE.exec(raw)?.[0] ?? '';
           const startsLower = right.length > 0 && /^\p{Ll}/u.test(right);
           const joined = `${left}${right}`.toLocaleLowerCase('en');
           const rejoin =

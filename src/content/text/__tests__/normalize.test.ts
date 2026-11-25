@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { extract } from '../extract';
-import { collectWordSet, normalizePlainText } from '../normalize';
+import { collectWordSet, normalizePlainText, normalizeSlices } from '../normalize';
 import { allSentenceText, loadFixture } from './helpers';
 
 describe('text normalization', () => {
@@ -72,5 +72,31 @@ describe('text normalization', () => {
 describe('normalization across text nodes', () => {
   it('joins a hyphen + soft hyphen + line break marker without consulting the word set', () => {
     expect(normalizePlainText('ex-­\ntraordinary')).toBe('extraordinary');
+  });
+});
+
+describe('ordinary hyphens next to the PDF marker rule', () => {
+  it('keeps "well- known" when a space separates the hyphen from a plain line break', () => {
+    expect(normalizePlainText('well- known')).toBe('well- known');
+  });
+});
+
+describe('normalizeSlices across nodes', () => {
+  const slices = (...parts: string[]) =>
+    parts.map((part) => {
+      const node = { data: part } as unknown as Text;
+      return { node, start: 0, end: part.length };
+    });
+
+  it('joins the PDF marker across nodes and maps characters back to their nodes', () => {
+    const input = slices('ex-', '\u00ad\n', 'ple text');
+    const result = normalizeSlices(input);
+    expect(result.text).toBe('exple text');
+    expect(result.segments[0]?.node).toBe(input[0]?.node);
+    expect(result.segments[1]?.node).toBe(input[2]?.node);
+  });
+
+  it('does not treat "hyphen, space, line break" as a hyphenation on ordinary pages', () => {
+    expect(normalizeSlices(slices('well- ', '\nknown')).text).toBe('well- known');
   });
 });

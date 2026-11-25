@@ -53,7 +53,10 @@ let scheduler: CanvasScheduler | null = null;
 /** 'fit' follows the window width; a number is a fixed zoom (1 = 100%). */
 let zoomMode: 'fit' | number = 'fit';
 let zoom = 1;
-let busy = false;
+/** Widest page so far, in PDF points (for fit width). */
+let widest = 0;
+/** Incremented by every open; a build that sees a newer value stops (the user opened another file). */
+let generation = 0;
 
 function setStatus(text: string, kind: 'info' | 'error' = 'info'): void {
   statusEl.textContent = text;
@@ -66,6 +69,8 @@ function setName(name: string): void {
 }
 
 class ReaderError extends Error {}
+/** The document being opened was replaced by a newer open; not an error to show. */
+class Superseded extends Error {}
 
 // --- getting the bytes ---------------------------------------------------------------------
 
@@ -144,6 +149,7 @@ async function closeDocument(): Promise<void> {
   scheduler?.destroy();
   scheduler = null;
   views = [];
+  widest = 0;
   const task = current;
   current = null;
   await task?.destroy();
@@ -156,7 +162,6 @@ function availableWidth(): number {
 
 /** Applies the zoom: one CSS variable for the layout, then redraws the visible canvases. */
 function applyZoom(): void {
-  const widest = Math.max(0, ...views.map((view) => view.width));
   const next = zoomMode === 'fit' ? fitWidthZoom(availableWidth(), widest) : clampZoom(zoomMode);
   // Keep the page at the middle of the window where it was.
   const anchor = middlePage();
@@ -171,15 +176,22 @@ function applyZoom(): void {
   scheduler?.refresh();
 }
 
+/** The page under the middle of the window (binary search: pages are stacked in order). */
 function middlePage(): { view: PageView; fraction: number } | null {
   const middle = window.innerHeight / 2;
-  for (const view of views) {
-    const rect = view.element.getBoundingClientRect();
-    if (rect.bottom >= middle && rect.height > 0) {
-      return { view, fraction: Math.min(1, Math.max(0, (middle - rect.top) / rect.height)) };
-    }
+  let low = 0;
+  let high = views.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const rect = (views[mid] as PageView).element.getBoundingClientRect();
+    if (rect.bottom < middle) low = mid + 1;
+    else high = mid;
   }
-  return null;
+  const view = views[low];
+  if (view === undefined) return null;
+  const rect = view.element.getBoundingClientRect();
+  if (rect.height <= 0) return null;
+  return { view, fraction: Math.min(1, Math.max(0, (middle - rect.top) / rect.height)) };
 }
 
 function setZoom(mode: 'fit' | number): void {
@@ -187,8 +199,12 @@ function setZoom(mode: 'fit' | number): void {
   applyZoom();
 }
 
-async function show(bytes: Uint8Array): Promise<number> {
-  await closeDocument();
+/**
+ * Parses `bytes` and, only once that worked, replaces the open document with it. The pages stay
+ * on screen when the PDF has no text (the error explains why it cannot be read); any other failure
+ * after the old document was replaced closes the new one too.
+ */
+async function show(bytes: Uint8Array, mine: number): Promise<void> {
   const task = getDocument({
     data: bytes,
     // Everything pdf.js needs to draw the file faithfully comes from the extension itself:
@@ -200,53 +216,79 @@ async function show(bytes: Uint8Array): Promise<number> {
     enableXfa: false,
     verbosity: 0,
   });
+  let pdf;
+  try {
+    pdf = await task.promise;
+    if (mine !== generation) throw new Superseded();
+  } catch (error) {
+    // Invalid, protected or replaced: the open document (if any) stays as it was.
+    await task.destroy();
+    throw error;
+  }
+
+  await closeDocument();
   current = task;
-  const pdf = await task.promise;
-  const metadata = await pdf.getMetadata().catch(() => null);
-  const info = (metadata?.info ?? {}) as { Title?: unknown; Language?: unknown };
-  // Some writers store a placeholder ("about:blank", "Untitled"); the file name is better then.
-  if (typeof info.Title === 'string' && !/^\s*(?:about:|untitled\b|$)/i.test(info.Title)) setName(info.Title.trim());
-  docEl.removeAttribute('lang');
-  if (typeof info.Language === 'string' && /^(en|es)\b/i.test(info.Language)) docEl.lang = info.Language;
+  try {
+    const metadata = await pdf.getMetadata().catch(() => null);
+    const info = (metadata?.info ?? {}) as { Title?: unknown; Language?: unknown };
+    // Some writers store a placeholder ("about:blank", "Untitled"); the file name is better then.
+    if (typeof info.Title === 'string' && !/^\s*(?:about:|untitled\b|$)/i.test(info.Title)) setName(info.Title.trim());
+    docEl.removeAttribute('lang');
+    if (typeof info.Language === 'string' && /^(en|es)\b/i.test(info.Language)) docEl.lang = info.Language;
 
-  document.getElementById('empty')?.remove();
-  docEl.replaceChildren();
-  zoomBar.hidden = false;
-  let paragraphs = 0;
-  const empty: number[] = [];
-  const built: PageView[] = [];
-  views = built;
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-    setStatus(`Preparing page ${pageNumber} of ${pdf.numPages}…`);
-    const view = await buildPage(pdf, pageNumber);
-    if (current !== task) return 0; // another document replaced this one
-    built.push(view);
-    docEl.append(view.element);
-    if (pageNumber === 1) {
-      applyZoom();
-      scheduler = new CanvasScheduler(() => zoom);
+    document.getElementById('empty')?.remove();
+    docEl.replaceChildren();
+    zoomBar.hidden = false;
+    let paragraphs = 0;
+    const empty: number[] = [];
+    const truncated: number[] = [];
+    const built: PageView[] = [];
+    views = built;
+    const pages = new CanvasScheduler(() => zoom);
+    scheduler = pages;
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      setStatus(`Preparing page ${pageNumber} of ${pdf.numPages}…`);
+      const view = await buildPage(pdf, pageNumber);
+      if (mine !== generation) throw new Superseded();
+      built.push(view);
+      docEl.append(view.element);
+      // Fit width follows the widest page seen so far, then once more for the whole document.
+      if (view.width > widest || pageNumber === 1) {
+        widest = Math.max(widest, view.width);
+        applyZoom();
+      }
+      pages.add(view);
+      if (view.layout.paragraphs.length === 0) empty.push(pageNumber);
+      if (view.truncated) truncated.push(pageNumber);
+      paragraphs += view.layout.paragraphs.length;
     }
-    scheduler?.add(view);
-    if (view.layout.paragraphs.length === 0) empty.push(pageNumber);
-    paragraphs += view.layout.paragraphs.length;
-  }
-  textLayersDone();
+    textLayersDone();
 
-  if (paragraphs === 0) {
-    throw new ReaderError(
-      'This PDF has no text to read. It is probably a scanned image; Read Sparrow does not do text recognition (OCR).',
-    );
+    if (paragraphs === 0) {
+      throw new ReaderError(
+        'This PDF has no text to read. It is probably a scanned image; Read Sparrow does not do text recognition (OCR).',
+      );
+    }
+    const skipped = empty.length === 0 ? '' : ` ${describePages(empty)} no text (images only) and ${empty.length === 1 ? 'is' : 'are'} skipped.`;
+    const partial =
+      truncated.length === 0 ? '' : ` ${describePages(truncated)} too much text to show in full; the rest of ${truncated.length === 1 ? 'it' : 'them'} is not read.`;
+    setStatus(`${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'}.${skipped}${partial}`);
+  } catch (error) {
+    // No text: keep the pages visible (the status says why). Anything else: close it.
+    if (!(error instanceof ReaderError) && current === task) {
+      await closeDocument();
+      if (!(error instanceof Superseded)) docEl.replaceChildren();
+    }
+    throw error;
   }
-  const skipped = empty.length === 0 ? '' : ` ${describeSkipped(empty)} no text (images only) and ${empty.length === 1 ? 'is' : 'are'} skipped.`;
-  setStatus(`${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'}.${skipped}`);
-  return paragraphs;
 }
 
-function describeSkipped(pages: number[]): string {
+function describePages(pages: number[]): string {
   if (pages.length === 1) return `Page ${pages[0]} has`;
   const shown = pages.slice(0, 5).join(', ');
   return `Pages ${shown}${pages.length > 5 ? '…' : ''} have`;
 }
+
 
 // --- reading -------------------------------------------------------------------------------
 
@@ -272,23 +314,24 @@ function startReading(): void {
   document.body.append(script);
 }
 
+/** Opens a document; a newer open (another file chosen or dropped meanwhile) wins. */
 async function open(load: () => Promise<Uint8Array | null>, name: string): Promise<void> {
-  if (busy) return;
-  busy = true;
+  generation += 1;
+  const mine = generation;
   allowButton.hidden = true;
   playButton.hidden = true;
   setName(name);
   try {
     setStatus('Opening the PDF…');
     const bytes = await load();
-    if (bytes === null) return;
-    await show(bytes);
+    if (bytes === null || mine !== generation) return;
+    await show(bytes, mine);
+    if (mine !== generation) return;
     playButton.hidden = false;
     startReading();
   } catch (error) {
+    if (error instanceof Superseded || mine !== generation) return;
     setStatus(describeLoadError(error), 'error');
-  } finally {
-    busy = false;
   }
 }
 
@@ -318,7 +361,9 @@ function main(): void {
     event.preventDefault();
     openFile(file);
   });
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', (event) => {
+    // Kept in the back/forward cache: everything must still work when the page comes back.
+    if (event.persisted) return;
     void closeDocument();
   });
   zoomOut.addEventListener('click', () => setZoom(stepZoom(zoom, -1)));
