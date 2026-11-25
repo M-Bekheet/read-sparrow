@@ -388,16 +388,20 @@ input:focus-visible {
 .tick { position: absolute; transform: translateX(-50%); top: 0; }
 
 .back-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 32px;
   min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
+  padding: 0 14px 0 10px;
+  border: 1px solid var(--accent);
   border-radius: 999px;
   background: var(--chip);
   color: var(--fg);
   font-size: 12.5px;
   font-weight: 600;
 }
+.back-chip .icon { width: 16px; height: 16px; color: var(--accent); }
 .back-chip:hover { background: var(--chip-hover); }
 
 .sr-only {

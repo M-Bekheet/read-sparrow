@@ -75,17 +75,16 @@ describe('decideAutoScroll', () => {
     });
   });
 
-  it('stays suspended until the chip or the next block, then resumes (HL-4)', () => {
-    expect(decideAutoScroll({ ...base, suspended: true })).toEqual({
-      scroll: false,
-      suspended: true,
-      markScrolled: false,
-    });
-    expect(decideAutoScroll({ ...base, suspended: true, blockStart: true })).toEqual({
-      scroll: true,
-      suspended: false,
-      markScrolled: true,
-    });
+  it('stays suspended until an explicit resume, even at the next block (HL-4)', () => {
+    for (const blockStart of [false, true]) {
+      for (const outsideBand of [false, true]) {
+        expect(decideAutoScroll({ ...base, suspended: true, blockStart, outsideBand })).toEqual({
+          scroll: false,
+          suspended: true,
+          markScrolled: false,
+        });
+      }
+    }
   });
 
   it('does nothing at all when auto-scroll is disabled (HL-6)', () => {

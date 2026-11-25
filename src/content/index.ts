@@ -65,6 +65,8 @@ interface ReadAloudTestApi {
   cancelDownload(): void;
   /** The player's "Read whole page" button on a page with no detected article. */
   readWholePage(): void;
+  /** The player's "Follow reading" button (shown while auto-scroll is suspended). */
+  followReading(): void;
 }
 
 /** Test-only mirror of the offscreen document's debug stats (never contains page text). */
@@ -209,6 +211,7 @@ const installTestHook: () => void = __FAKE_ENGINE__ || __TEST_HOOK__
         consent: () => session?.consentToDownload(),
         cancelDownload: () => session?.cancelDownload(),
         readWholePage: () => session?.readWholePage(),
+        followReading: () => session?.followReading(),
       };
     }
   : () => {};

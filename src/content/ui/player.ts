@@ -257,10 +257,13 @@ export class Player {
     );
     this.ratingArea = ratingArea;
 
+    // Shown while auto-scroll is suspended (the user scrolled): one click jumps back to the
+    // sentence being read and follows it again. Reading itself never stopped.
     const backButton = this.element('button', 'back-chip');
     backButton.type = 'button';
     backButton.dataset['action'] = 'backToReading';
-    backButton.textContent = 'Back to reading position';
+    backButton.title = 'Auto-scroll paused because you scrolled. Jump back to the sentence being read and follow it again.';
+    backButton.append(createIcon(this.document, 'follow'), this.text('span', 'Follow reading'));
     const backArea = this.element('div', 'area');
     backArea.dataset['area'] = 'back';
     backArea.append(backButton);
@@ -340,6 +343,9 @@ export class Player {
     this.host.addEventListener('click', this.stopPageEvent);
     this.host.addEventListener('mousedown', this.stopPageEvent);
     this.host.addEventListener('dblclick', this.stopPageEvent);
+    // Keys typed in the player (arrows on the speed slider) are not page scrolling: without this
+    // they reach the page's listeners, auto-scroll's included, which would suspend following.
+    this.host.addEventListener('keydown', this.stopPageEvent);
     this.document.addEventListener('click', this.handleDocumentClick);
     this.window.addEventListener('resize', this.handleResize);
 
@@ -459,6 +465,7 @@ export class Player {
     this.host.removeEventListener('click', this.stopPageEvent);
     this.host.removeEventListener('mousedown', this.stopPageEvent);
     this.host.removeEventListener('dblclick', this.stopPageEvent);
+    this.host.removeEventListener('keydown', this.stopPageEvent);
     this.document.removeEventListener('click', this.handleDocumentClick);
     this.window.removeEventListener('resize', this.handleResize);
     this.mediaQuery?.removeEventListener?.('change', this.handleResize);

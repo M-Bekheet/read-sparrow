@@ -93,6 +93,8 @@ export interface SessionSnapshot {
   consent: boolean;
   error: PlaybackError | null;
   notice: string | null;
+  /** Auto-scroll is suspended because the user scrolled ("Follow reading" is showing). */
+  autoScrollPaused: boolean;
   playerVisible: boolean;
   statusText: string;
   sentences: Array<{ id: string; blockId: string; text: string }>;
@@ -600,7 +602,7 @@ export class Session {
         this.awaitSelection();
         break;
       case 'backToReading':
-        this.autoScroll?.resumeTo(this.currentSentenceRect());
+        this.followReading();
         break;
       case 'consent':
         this.consent = false;
@@ -699,6 +701,7 @@ export class Session {
       consent: this.consent,
       error: this.error,
       notice: this.notice,
+      autoScrollPaused: this.autoScrollPaused,
       playerVisible: this.player?.hostElement.isConnected === true,
       statusText: this.player?.statusText ?? '',
       sentences:
@@ -711,6 +714,10 @@ export class Session {
   }
 
   // Public command wrappers used by the player, shortcuts and the fake-build e2e hook.
+  followReading(): void {
+    this.autoScroll?.resumeTo(this.currentSentenceRect());
+  }
+
   nextBlock(): void {
     if (this.active) this.send({ type: 'nextBlock' });
   }

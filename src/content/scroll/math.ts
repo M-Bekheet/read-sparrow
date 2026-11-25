@@ -65,7 +65,7 @@ export interface AutoScrollDecisionInput {
   /** Sentence the last automatic scroll was performed for, if any. */
   scrolledFor: string | null;
   outsideBand: boolean;
-  /** True for the first sentence of a block: the "resume at the next paragraph" rule (HL-4). */
+  /** True for the first sentence of a block. No longer resumes a suspension (see decideAutoScroll). */
   blockStart: boolean;
 }
 
@@ -76,20 +76,15 @@ export interface AutoScrollDecision {
 }
 
 /**
- * Decides what one position update does. At most one scroll is performed per sentence; user
- * scrolling suspends auto-scroll until the chip is used or the next block starts.
+ * Decides what one position update does. At most one scroll is performed per sentence. Two modes:
+ * following (scroll when the sentence leaves the band) and suspended (the user took over the
+ * scroll position: never scroll). Only an explicit action leaves the suspended mode (the "Follow
+ * reading" button, a double-click seek, a new reading), never the reading reaching a new block or
+ * the sentence happening to come back into view: either would take the page away from the user.
  */
 export function decideAutoScroll(input: AutoScrollDecisionInput): AutoScrollDecision {
   if (!input.enabled) return { scroll: false, suspended: false, markScrolled: false };
-
-  if (input.suspended) {
-    if (!input.blockStart) return { scroll: false, suspended: true, markScrolled: false };
-    // A new block starts: resume without asking, and scroll if that sentence is off-band.
-    return input.outsideBand
-      ? { scroll: true, suspended: false, markScrolled: true }
-      : { scroll: false, suspended: false, markScrolled: false };
-  }
-
+  if (input.suspended) return { scroll: false, suspended: true, markScrolled: false };
   if (input.scrolledFor === input.sentenceId) {
     return { scroll: false, suspended: false, markScrolled: false };
   }

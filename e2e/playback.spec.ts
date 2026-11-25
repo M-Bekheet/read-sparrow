@@ -30,6 +30,7 @@ interface Snapshot {
   consent: boolean;
   statusText: string;
   playerVisible: boolean;
+  autoScrollPaused: boolean;
   sentences: Array<{ id: string; blockId: string; text: string }>;
 }
 
@@ -234,6 +235,44 @@ test('toggle starts, pauses and resumes; Next 10× lands on the tenth block; dbl
       .toBe(true);
 
     expect(pageErrors).toEqual([]);
+  } finally {
+    await shutdown(harness);
+  }
+});
+
+test('scrolling by hand suspends auto-scroll without stopping reading; Follow reading resumes it (HL-4)', async () => {
+  const harness = await launch();
+  try {
+    const page = await prepareArticle(harness, 'long-article.html', 'scroll');
+    await page.setViewportSize({ width: 900, height: 500 });
+    await waitForState(page, 'playing');
+    await page.mouse.move(450, 300);
+    await page.mouse.wheel(0, 1500);
+    await expect.poll(async () => (await snapshot(page))?.autoScrollPaused).toBe(true);
+    const parked = await page.evaluate(() => window.scrollY);
+
+    // Reading carries on, into later paragraphs, and the page stays where the user put it.
+    const startIndex = (await snapshot(page))?.sentenceIndex ?? 0;
+    await page.evaluate(() => window.__readAloudTest?.next());
+    await page.evaluate(() => window.__readAloudTest?.next());
+    await expect.poll(async () => (await snapshot(page))?.sentenceIndex ?? 0, { timeout: 20_000 }).toBeGreaterThan(startIndex);
+    await waitForState(page, 'playing');
+    await page.waitForTimeout(600);
+    expect(await page.evaluate(() => window.scrollY)).toBe(parked);
+    expect((await snapshot(page))?.autoScrollPaused).toBe(true);
+
+    // The button: back to the sentence being read, and following again.
+    await page.evaluate(() => window.__readAloudTest?.followReading());
+    await expect.poll(async () => (await snapshot(page))?.autoScrollPaused).toBe(false);
+    const inView = await page.evaluate(() => {
+      const highlight = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS?.highlights?.get('read-sparrow-sentence');
+      const range = highlight === undefined ? undefined : [...highlight][0];
+      if (!(range instanceof Range)) return false;
+      const rect = range.getBoundingClientRect();
+      return rect.bottom > 0 && rect.top < window.innerHeight;
+    });
+    expect(inView).toBe(true);
+    expect((await snapshot(page))?.state).toBe('playing');
   } finally {
     await shutdown(harness);
   }

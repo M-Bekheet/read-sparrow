@@ -63,18 +63,19 @@ describe('AutoScroll', () => {
     expect(window.scrolls[0]?.behavior).toBe('instant');
   });
 
-  it('suspends on wheel input and resumes at the next block (HL-4)', () => {
+  it('suspends on wheel input and stays suspended at the next block and back in view (HL-4)', () => {
     window.dispatchEvent(new Event('wheel'));
     expect(suspended).toEqual([true]);
     expect(auto.suspended).toBe(true);
 
     auto.update({ top: 900, bottom: 940 }, 's2', false);
-    expect(window.scrolls).toHaveLength(0);
-
     now += 10;
+    // A new paragraph starting does not take the page back from the user...
     auto.update({ top: 900, bottom: 940 }, 's3', true);
-    expect(suspended).toEqual([true, false]);
-    expect(window.scrolls).toHaveLength(1);
+    // ...and neither does the sentence coming back into the band by itself.
+    auto.update({ top: 500, bottom: 540 }, 's4', false);
+    expect(window.scrolls).toHaveLength(0);
+    expect(suspended).toEqual([true]);
   });
 
   it('resumes immediately when the chip is used', () => {
@@ -96,6 +97,46 @@ describe('AutoScroll', () => {
 
     now += 2000;
     window.dispatchEvent(new Event('scroll'));
+    expect(auto.suspended).toBe(true);
+  });
+
+  it('follows again after the button is used, from the next sentence on', () => {
+    window.dispatchEvent(new Event('wheel'));
+    auto.resumeTo({ top: 900, bottom: 940 });
+    expect(window.scrolls).toHaveLength(1);
+    now += 10;
+    auto.update({ top: 900, bottom: 940 }, 's5', false);
+    expect(window.scrolls).toHaveLength(2);
+  });
+
+  it('closes the programmatic window at scrollend, so a user scroll right after counts', () => {
+    auto.update({ top: 900, bottom: 940 }, 's1', false);
+    now += 50;
+    window.dispatchEvent(new Event('scroll'));
+    expect(auto.suspended).toBe(false);
+    window.dispatchEvent(new Event('scrollend'));
+    now += 50;
+    window.dispatchEvent(new Event('scroll'));
+    expect(auto.suspended).toBe(true);
+  });
+
+  it('suspends on a press on the page scrollbar, even during its own smooth scroll', () => {
+    const root = document.documentElement;
+    Object.defineProperty(window, 'document', { value: document });
+    Object.defineProperty(root, 'clientWidth', { value: 1000, configurable: true });
+    Object.defineProperty(root, 'clientHeight', { value: 800, configurable: true });
+    auto.update({ top: 900, bottom: 940 }, 's1', false);
+
+    const inPage = new Event('pointerdown', { bubbles: true });
+    Object.assign(inPage, { clientX: 500, clientY: 300 });
+    root.dispatchEvent(inPage);
+    window.dispatchEvent(inPage);
+    expect(auto.suspended).toBe(false);
+
+    const onBar = new Event('pointerdown');
+    Object.defineProperty(onBar, 'target', { value: root });
+    Object.assign(onBar, { clientX: 1005, clientY: 300 });
+    window.dispatchEvent(onBar);
     expect(auto.suspended).toBe(true);
   });
 

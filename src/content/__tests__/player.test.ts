@@ -176,7 +176,7 @@ describe('Player', () => {
       'Select text to read',
     );
     expect((shadow.querySelector('[data-area="back"]') as HTMLElement).hidden).toBe(false);
-    expect(textOf(shadow.querySelector('[data-area="back"]'))).toBe('Back to reading position');
+    expect(textOf(shadow.querySelector('[data-area="back"]'))).toBe('Follow reading');
   });
 
   it('sends consent, retry, read-again, whole-page, select-text and chip actions', () => {

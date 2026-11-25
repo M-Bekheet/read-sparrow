@@ -4,9 +4,14 @@
  * - One `getBoundingClientRect()` per sentence change comes from the caller; this module only does
  *   arithmetic with it.
  * - At most one page scroll per sentence.
- * - Wheel, touch, scroll keys and scrollbar drags (scroll events that are not ours) suspend
- *   auto-scroll and surface the "Back to reading position" chip; the chip or the next block start
- *   resumes it.
+ * - Two modes: following, and suspended once the user takes over the scroll position. Wheel and
+ *   trackpad, touch, page-scrolling keys, a press on the page scrollbar and any other scroll event
+ *   that is not ours suspend it. Playback is never touched.
+ * - While suspended the player shows "Follow reading"; only that button (`resumeTo`), a
+ *   double-click seek or a new extraction (`reset`) follows again. Reaching the next paragraph or
+ *   scrolling back to the sentence by hand does not.
+ * - Our own scrolls are told apart by a short window opened before each `scrollTo` and closed by
+ *   its `scrollend` (or by a timeout where the scroll does not move or the event is missing).
  */
 
 import {
@@ -76,6 +81,8 @@ export class AutoScroll {
     this.window.addEventListener('touchmove', this.handleUserInput, { passive: true });
     this.window.addEventListener('keydown', this.handleKeyDown);
     this.window.addEventListener('scroll', this.handleScroll, { passive: true });
+    this.window.addEventListener('scrollend', this.handleScrollEnd, { passive: true });
+    this.window.addEventListener('pointerdown', this.handlePointerDown, { passive: true });
   }
 
   destroy(): void {
@@ -85,6 +92,8 @@ export class AutoScroll {
     this.window.removeEventListener('touchmove', this.handleUserInput);
     this.window.removeEventListener('keydown', this.handleKeyDown);
     this.window.removeEventListener('scroll', this.handleScroll);
+    this.window.removeEventListener('scrollend', this.handleScrollEnd);
+    this.window.removeEventListener('pointerdown', this.handlePointerDown);
   }
 
   /** HL-6: `settings.autoScroll = false` disables scrolling and the chip entirely. */
@@ -121,7 +130,7 @@ export class AutoScroll {
     this.scrollTo(this.window.scrollY + delta, autoScrollBehavior(this.prefersReducedMotion()));
   }
 
-  /** The "Back to reading position" chip: jump straight back to the current sentence. */
+  /** The "Follow reading" button: jump straight back to the current sentence and follow again. */
   resumeTo(rect: RectLike | null): void {
     this.scrolledFor = null;
     this.setSuspended(false);
@@ -171,5 +180,21 @@ export class AutoScroll {
 
   private readonly handleScroll = (): void => {
     if (isUserScrollEvent(this.now(), this.programmaticUntil)) this.suspend();
+  };
+
+  /** Our scroll finished: from now on any scroll is the user's (no waiting out the timeout). */
+  private readonly handleScrollEnd = (): void => {
+    this.programmaticUntil = 0;
+  };
+
+  /**
+   * A press on the page's own scrollbar (the root element is the target and the point lies past
+   * its client area). Chrome reports these; Firefox does not, and there the drag's scroll events
+   * suspend instead. Caught here so a drag during one of our smooth scrolls also counts.
+   */
+  private readonly handlePointerDown = (event: PointerEvent): void => {
+    const root = this.window.document?.documentElement;
+    if (root === undefined || root === null || event.target !== root) return;
+    if (event.clientX >= root.clientWidth || event.clientY >= root.clientHeight) this.suspend();
   };
 }
