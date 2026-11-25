@@ -241,7 +241,7 @@ Priorities use MoSCoW for the MVP: **Must** ships in v1, **Should** ships in v1 
 | HL-1 | Highlight the current sentence softly and the current word strongly, without modifying page DOM or layout | Must |
 | HL-2 | Use model-derived word timings when they pass validation; otherwise show sentence highlight plus an estimated word marker styled as approximate | Must |
 | HL-3 | Auto-scroll smoothly when the current sentence leaves the middle 60% of the viewport | Must |
-| HL-4 | Manual scrolling suspends auto-scroll; a "Back to reading position" chip appears and auto-scroll resumes when it's clicked or at the next paragraph | Must |
+| HL-4 | Manual scrolling suspends auto-scroll (playback continues); a "Follow reading" button appears and auto-scroll resumes only when it's clicked (or on a double-click seek), never by itself at the next paragraph | Must |
 | HL-5 | Highlight colors stay visible on light and dark pages (at least 3:1 contrast with the background) | Must |
 | HL-6 | User can turn auto-scroll off in settings | Should |
 
@@ -372,7 +372,7 @@ No other controls in v1. The first-run model download shows inline in the player
 | Seek | Double-click a word | Old audio cuts out at once, the clicked word highlights, a short buffering spinner, audio resumes from that word |
 | Navigate | Next/Previous button or arrow keys | Highlight jumps to the new block start immediately; audio follows when ready |
 | Change voice or speed | Voice or speed menu | Menu stays open for further changes; audio restarts at the current sentence with the new setting |
-| Manual scroll | User scrolls away | Reading continues, auto-scroll pauses, "Back to reading position" chip appears in the player |
+| Manual scroll | User scrolls away | Reading continues, auto-scroll pauses, a "Follow reading" button appears in the player |
 | End of content | Last sentence finishes | Highlight clears, player shows "Finished" with Read again and Close |
 | Unsupported page | Icon click on a blocked or empty page | Restricted pages can't be modified, so the icon opens a small popup with the reason; empty pages show the message in the player with a next step |
 
@@ -494,7 +494,7 @@ The MVP is complete when every criterion below passes on the reference devices (
 | AC-HL-1 | Normal | Listen to 20 English paragraphs | Highlighted word matches the audible word in at least 95% of sampled words |
 | AC-HL-2 | Normal | Same for 20 Spanish paragraphs | Same bar, or the estimated mode is shown and the sentence highlight is always correct |
 | AC-HL-3 | Normal | Reading reaches the bottom of the viewport | Page scrolls smoothly so the sentence sits in the middle third; no more than one scroll per sentence |
-| AC-HL-4 | Edge | User scrolls away while reading | No auto-scroll until the chip is clicked or the next paragraph starts; reading continues |
+| AC-HL-4 | Edge | User scrolls away while reading | No auto-scroll until "Follow reading" is clicked, including across paragraphs; reading continues |
 | AC-HL-5 | Edge | Dark-themed site and light site | Highlight contrast at least 3:1 against background on both |
 | AC-HL-6 | Failure | Page content mutates under the current sentence | Playback continues; the highlight re-attaches or the sentence is skipped; no exception |
 | AC-HL-7 | Normal | Any corpus page | No change to page layout (screenshot diff of the page with and without highlights shows only the highlight color) |

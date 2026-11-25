@@ -36,7 +36,18 @@ All notable changes are listed here. The format follows
 - The PDF reader refuses PDFs in languages other than English and Spanish (it shows them with a
   message instead of reading them with the wrong voice), and skips paragraphs in another script.
 
+- Auto-scroll pauses when you scroll and stays paused, even when reading reaches the next
+  paragraph, until you press **Follow reading** in the player (or double-click a word). Reading
+  never stops. The button replaces "Back to reading position".
+- The default highlight color is a marker yellow (easier on the eyes over long sessions and clearly
+  different from links); violet is still available in Settings.
+- Onboarding: one main button per step (Download, then Next); Skip and the speed test are secondary.
+
 ### Fixed
+
+- Firefox onboarding showed the download size as 0 MB (and an error) on first install.
+- The download progress bar filled up on the first file and then sat near 100% with a growing
+  total; it now runs once from 0 to 42 MB, and the status line keeps a fixed width and position.
 
 - PDFs whose lines start with an empty text run (for example PDFs printed from Chrome) were split
   into a paragraph per line.

@@ -106,6 +106,10 @@ the chrome-API glue.
   `offscreen.html` in an iframe. Firefox suspends an event page after 30 s without API calls *from
   the background page itself* (iframe calls, audio, workers and ports don't count; measured), so
   the background pings `runtime.getPlatformInfo` every 20 s while the iframe exists.
+- Firefox resolves `runtime.sendMessage` with `undefined` (Chrome rejects) when only listeners
+  that don't answer received it, e.g. an options/onboarding tab while the playback iframe is still
+  loading. `sendToOffscreen` therefore retries an `undefined` answer; every offscreen handler must
+  answer every message it handles.
 - Firefox extension pages are never cross-origin isolated (bug 1673477): WASM is single-threaded
   there. Kitten still runs at RTF ≈ 0.25 on an M-series Mac; slower machines may buffer.
 - PDFs: neither browser lets content scripts read its PDF viewer. Chrome: a function injected into
@@ -155,7 +159,7 @@ voices, default voice). Only `en` and `es`. Kitten's voices: 10 US English (defa
 ## Storage
 
 - `chrome.storage.sync`: `{ voiceByLang: {en, es}, speed (0.5–3), langOverride: 'auto'|'en'|'es', autoScroll, highlight: 'word'|'sentence'|'off',
-  highlightColor: '#rrggbb' }`. The highlighter derives fills and a >= 3:1 underline from the color
+  highlightColor: '#rrggbb' (default marker yellow `#eab308`) }`. The highlighter derives fills and a >= 3:1 underline from the color
   per page background (`chooseHighlightPalette`).
 - IndexedDB `read-sparrow-pdf`: transient PDF handoffs (Chrome), deleted when taken.
 - `chrome.storage.local`: `{ modelDownloaded, playerPosition, idleUnloadMin: 1|5|15|30|0 }`

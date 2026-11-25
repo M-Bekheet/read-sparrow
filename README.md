@@ -14,7 +14,7 @@ English and Spanish. The text of the pages and documents you listen to never lea
 - **Natural voices, offline.** 14 voices (10 US English, 4 Spanish). After the one-time 42 MB
   download, reading works without a network connection.
 - **Follows along.** Highlights the current sentence and word in the color you pick, scrolls with
-  the reading, and pauses auto-scroll when you scroll yourself. Double-click any word to jump there.
+  the reading, and stops scrolling when you scroll yourself until you press **Follow reading**. Double-click any word to jump there.
 - **Reads the article, not the menus.** Finds the main content of the page; select text first to
   read only that.
 - **A small floating player.** Play/pause, previous/next paragraph, voice, speed (0.5× to 3×, the

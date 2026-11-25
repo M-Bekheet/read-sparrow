@@ -214,3 +214,15 @@ tests and e2e; docs.
 Phase 2: the viewer (canvas + pdf.js text layer regrouped into paragraph wrappers, lazy canvases,
 zoom), cross-node hyphenation in the normalizer, pdf.js fonts/decoders/ICC copied into the package,
 license notices, e2e checks in both browsers; docs.
+
+## 7. UX fixes after v1.1 (2026-11-25)
+
+Improvements to existing features, not a new phase; phase statuses above are unchanged.
+
+| Item | Status |
+| --- | --- |
+| Auto-scroll stays suspended after the user scrolls until "Follow reading" (or a double-click seek) resumes it; it no longer resumes by itself at the next paragraph. Scrollbar presses and `scrollend` refine the user-vs-own-scroll detection; keys typed in the player no longer suspend it. Playback is never affected. | Done |
+| Firefox onboarding showed "0 MB": the background treated Firefox's `undefined` answer (sent when only a non-answering page listened) as final instead of retrying. The panel also falls back to the pinned pack size and shows "Checking…" until the inventory answers. | Done |
+| Download progress jumped: each file's size was reported as the pack total. Now the pack total, progress events throttled to 10/s in the worker, fixed-width status text, a reserved status height, a transform-animated bar, no row rebuilds or live-region chatter per event. | Done |
+| Onboarding step 2 had three filled buttons: Download is the only filled one until the model is installed, then Next; Skip and Run speed test are outlined. | Done |
+| Default highlight color: marker yellow instead of violet (light fills scaled by luminance on dark pages so text keeps ≥ 7:1). Violet stays a preset. | Done |
