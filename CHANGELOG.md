@@ -23,6 +23,8 @@ All notable changes are listed here. The format follows
   layout) and highlights the sentence and word on the page itself, instead of showing the text as
   plain paragraphs. It has zoom (fit width by default, 25–400%); pages are drawn as they scroll into
   view, so a 300-page PDF is ready in about 1–2 seconds.
+  A PDF without text (scanned) is still shown, with the message that it cannot be read; opening
+  another file while one is being prepared replaces it.
 - Hyphenated line breaks in PDFs are joined into one word without splitting the sentence, and
   auto-scroll follows a sentence that continues into the next column.
 
