@@ -2,6 +2,24 @@
 
 Nov 21, 2026 · @Mahmoud
 
+> **Amendment, Nov 25, 2026: voice engine.** The engine is now **Kitten TTS 2 nano** (KittenML,
+> Apache-2.0) on ONNX Runtime Web, WebAssembly only, replacing Kokoro-82M. Where this document's
+> research, options and requirements assume Kokoro, WebGPU, the 92/326 MB models or a WASM speed
+> cap, this amendment wins:
+>
+> - **Download:** one 42 MB pack (English and Spanish models plus all voices), one consent.
+> - **Device:** CPU only in both browsers (RTF 0.12 with 4 threads in Chrome, 0.25 on one thread
+>   in Firefox, M1 Pro). There is no WebGPU path, so ER-5 and AC-ER-4 no longer apply, and the
+>   time-to-first-audio targets are the WASM ones.
+> - **Voices:** 10 US English and 4 Spanish, all curated; defaults `eleanor` (English) and `sofia`
+>   (Spanish). No British English voices. The Kokoro voice table under Research is historical.
+> - **Speed (SP-1):** 0.5× to 3× in both browsers. Speech is synthesized at 1× and time-stretched
+>   with pitch kept (WSOLA), because Kitten's own speed input loses intelligibility (see
+>   `PERF.md`).
+> - **Intelligibility:** Whisper-small WER 1.2% English, 1.3% Spanish (Kokoro: 1.9%, 1.3%).
+>
+> Engineering details are in `AGENTS.md`.
+
 ## Overview
 
 We will build a Manifest V3 Chrome extension that reads web pages aloud in English and Spanish with Kokoro-82M running fully in the browser, with a floating Edge-style player and synchronized text highlighting. Page text never leaves the device in the default configuration.
@@ -241,7 +259,7 @@ Priorities use MoSCoW for the MVP: **Must** ships in v1, **Should** ships in v1 
 | ID | Requirement | MoSCoW |
 | --- | --- | --- |
 | VC-1 | Voice list is filtered by the active language; curated voices (see Research) shown first, the rest under "More voices" | Must |
-| VC-2 | One remembered voice per language (default `af_heart` for English, `ef_dora` for Spanish) | Must |
+| VC-2 | One remembered voice per language (default `eleanor` for English, `sofia` for Spanish; Kokoro-era `af_heart`/`ef_dora` before the Nov 25 amendment) | Must |
 | VC-3 | Changing voice applies from the start of the current sentence within 1.5 s | Must |
 | VC-4 | A short preview sample per voice in the menu | Could |
 
@@ -249,7 +267,7 @@ Priorities use MoSCoW for the MVP: **Must** ships in v1, **Should** ships in v1 
 
 | ID | Requirement | MoSCoW |
 | --- | --- | --- |
-| SP-1 | Range 0.5x to 2.0x in 0.1 steps, default 1.0x, shown as a number on the player | Must |
+| SP-1 | Range 0.5x to 3.0x (amended from 2.0x), default 1.0x, shown as a number on the player | Must |
 | SP-2 | Change applies from the current sentence within 1.5 s and is remembered | Must |
 
 ### Content extraction
@@ -290,8 +308,8 @@ Priorities use MoSCoW for the MVP: **Must** ships in v1, **Should** ships in v1 
 | ER-1 | Restricted page (`chrome://`, Web Store, built-in PDF viewer) | Toolbar badge shows unavailable; clicking shows "Chrome doesn't allow extensions to read this page" | Must |
 | ER-2 | No readable text found | Message with "Read whole page" and "Select text to read" actions | Must |
 | ER-3 | Model download fails or is interrupted | Message with retry; partial download resumes; nothing else is blocked | Must |
-| ER-4 | Not enough storage for the model | Message stating the space needed (92 to 326 MB) | Must |
-| ER-5 | WebGPU unavailable or GPU fails mid-session | Switch to the WASM engine automatically, continue from the current sentence, show a one-time "slower mode" notice | Must |
+| ER-4 | Not enough storage for the model | Message stating the space needed (42 MB since the Nov 25 amendment) | Must |
+| ER-5 | ~~WebGPU unavailable or GPU fails mid-session~~ (withdrawn: no WebGPU path since the Nov 25 amendment) | ~~Switch to the WASM engine automatically~~ | — |
 | ER-6 | Synthesis slower than real time (WASM on weak hardware) | Player shows buffering instead of silent gaps; suggest a lower speed only if it helps | Should |
 | ER-7 | Page navigates, reloads or tab closes during playback or generation | Audio stops within 200 ms, all pending generation is cancelled, no errors shown | Must |
 | ER-8 | Engine crash or offscreen document closed by Chrome | Recreate it, reload the model from cache and resume from the current sentence, at most once; otherwise show an error with retry | Should |

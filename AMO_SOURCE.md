@@ -28,23 +28,22 @@ third-party files unmodified from `node_modules`:
 
 | File in the package | From | Version |
 | --- | --- | --- |
-| `ort/ort-wasm-simd-threaded.jsep.mjs`, `.wasm` | `@huggingface/transformers/dist/` (ONNX Runtime Web) | 3.8.1 |
+| `ort/ort-wasm-simd-threaded.mjs`, `.wasm` | `onnxruntime-web/dist/` (ONNX Runtime Web, CPU build) | 1.22.0-dev.20250409-89f8206ba4 |
 | `pdfjs/pdf.worker.min.mjs` | `pdfjs-dist/build/` | 6.5.438 |
 
 `pdf.js` (the reader page bundle) contains `pdfjs-dist/build/pdf.min.mjs` unmodified.
-`engine-worker.js` contains `@huggingface/transformers` and `phonemizer` (which embeds eSpeak NG
+`engine-worker.js` contains `onnxruntime-web` (`dist/ort.wasm.min.mjs`, selected by the
+`onnxruntime-web-use-extern-wasm` export condition) and `phonemizer` (which embeds eSpeak NG
 compiled to WebAssembly, GPL-3.0-or-later; its source is at https://github.com/espeak-ng/espeak-ng
-and the phonemizer package at https://www.npmjs.com/package/phonemizer). The only change the build
-makes to third-party code: the jsDelivr default for ONNX Runtime's WASM path in transformers.js is
-replaced with an empty string (`stripRemoteDefaultsPlugin`), because the extension always loads
-those files from its own package.
+and the phonemizer package at https://www.npmjs.com/package/phonemizer). The build makes no changes
+to third-party code; ONNX Runtime loads its WASM files from the extension's own `ort/` folder.
 
 ## Notes for reviewers
 
 - **No remote code.** Every script and WebAssembly module is in the package. At runtime the
-  extension downloads only data, after the user clicks Download: the Kokoro-82M ONNX model, its
-  tokenizer/config JSON and voice vectors, from a pinned revision on huggingface.co, verified with
-  SHA-256. The PDF reader downloads the PDF the user is viewing, from that site, only after the
+  extension downloads only data, after the user clicks Download: the Kitten TTS 2 nano ONNX
+  models (English, Spanish) and their voice archives (`.npz` float arrays), from a pinned revision
+  on huggingface.co, verified with SHA-256. The PDF reader downloads the PDF the user is viewing, from that site, only after the
   user grants that one site (optional host permission).
 - **No data collection** (`data_collection_permissions: { required: ["none"] }`). Page and PDF text
   stays in the browser.

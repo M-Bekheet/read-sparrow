@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective date: 23 November 2026
+Effective date: 25 November 2026
 
 Read Sparrow is a browser extension for Chrome and Firefox that reads web pages and PDFs aloud with
 a voice model that runs on your computer. It is free, open source and has no backend.
@@ -29,11 +29,11 @@ deleted) and are never sent anywhere.
 
 **Preferences.** Your voice choices, speed, highlight style and similar settings are saved with
 the browser's extension storage. If browser sync is on, your browser (Chrome or Firefox) syncs
-these preferences across your signed-in browsers; the extension developer never receives them. Machine-specific state (backend, model
-choice, player position, how many listening sessions finished, for a one-time rating prompt) stays
+these preferences across your signed-in browsers; the extension developer never receives them. Machine-specific state (player
+position, how many listening sessions finished, for a one-time rating prompt) stays
 on this computer.
 
-**The voice model.** The model (92 MB or 326 MB) and the voices you use are downloaded once and
+**The voice model.** The model and its voices (42 MB, English and Spanish) are downloaded once and
 kept in your browser's storage on this computer. You can delete them at any time in the extension's
 settings.
 
@@ -41,9 +41,8 @@ settings.
 
 The extension contacts `huggingface.co` (and the content delivery network it redirects to) only to:
 
-1. download the voice model files after you click Download,
-2. download a voice file (about 0.5 MB) the first time you use that voice,
-3. read the file list of the pinned model revision to verify downloads.
+1. download the voice model files (the model and all its voices) after you click Download,
+2. read the file list of the pinned model revision to verify downloads.
 
 These requests contain no page text and no personal data beyond what any web request carries (such
 as your IP address, which Hugging Face receives as the host).

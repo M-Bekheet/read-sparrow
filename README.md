@@ -4,28 +4,29 @@
 
 Listen to any article or PDF in a natural voice, read on your own computer. Read Sparrow is a
 free, open-source extension for Chrome and Firefox. Speech is generated locally by a neural
-text-to-speech model ([Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)), in English and
-Spanish. The text of the pages and documents you listen to never leaves your device.
+text-to-speech model ([Kitten TTS 2 nano](https://huggingface.co/KittenML/kitten-tts-2-nano)), in
+English and Spanish. The text of the pages and documents you listen to never leaves your device.
 
 <!-- Demo GIF: 1280×800, article page, player at the top, sentence and word highlight moving. -->
 
 ## Features
 
-- **Natural voices, offline.** 31 voices (28 English, 3 Spanish). After the one-time model
+- **Natural voices, offline.** 14 voices (10 US English, 4 Spanish). After the one-time 42 MB
   download, reading works without a network connection.
 - **Follows along.** Highlights the current sentence and word in the color you pick, scrolls with
   the reading, and pauses auto-scroll when you scroll yourself. Double-click any word to jump there.
 - **Reads the article, not the menus.** Finds the main content of the page; select text first to
   read only that.
-- **A small floating player.** Play/pause, previous/next paragraph, voice, speed (up to 3×), and
+- **A small floating player.** Play/pause, previous/next paragraph, voice, speed (0.5× to 3×, the
+  voice keeps its pitch), and
   keyboard control (Space, ←/→, Esc). Your keyboard's media keys work while reading. Drag it
   anywhere; it follows your light or dark theme.
-- **You choose the download.** Nothing is downloaded until you agree. A 92 MB model runs on any
-  modern computer; a higher-quality 326 MB model runs on WebGPU. Manage, cancel or delete models in
-  Settings.
+- **You choose the download.** Nothing is downloaded until you agree. The 42 MB model runs on the
+  CPU of any modern computer, faster than real time; no GPU needed. Cancel or delete it in Settings.
 - **PDFs too.** Click the icon on a PDF and it opens in Read Sparrow's PDF reader, with the same
   player and highlighting. Local PDF files open from the reader's file picker or by drag and drop.
-- **System check.** Settings shows whether WebGPU is available and runs a 5-second speed test.
+- **System check.** Settings shows how many CPU threads the voice can use and runs a 5-second speed
+  test.
 - **Private by design.** No account, no analytics, no ads, no backend. See [PRIVACY.md](PRIVACY.md).
 
 ## Install
@@ -38,15 +39,14 @@ Spanish. The text of the pages and documents you listen to never leaves your dev
 | | Chrome (and Edge, Brave: best effort) | Firefox |
 | --- | --- | --- |
 | Minimum version | 126 | 140 (desktop; Android is not supported) |
-| WebGPU (fast, 326 MB model) | Windows, macOS, ChromeOS; Linux from Chrome 144 on supported GPUs | Windows (141+), Apple-silicon macOS (145+); not Linux or Intel Macs |
-| Without WebGPU (92 MB model, CPU) | several threads; around real time on a recent CPU | **one thread**: usually slower than real time, with pauses between sentences |
+| Voice engine (CPU, WebAssembly) | up to 4 threads | **one thread** (Firefox does not isolate extension pages); still faster than real time on a recent CPU |
 | Web pages | yes | yes |
 | PDFs from websites | yes, no extra permission | yes, after allowing that site once |
 | Local PDF files | reader file picker / drag and drop | reader file picker / drag and drop |
 
-Measured on an Apple M-series Mac (10 cores): Chrome WebGPU RTF 0.29, Chrome WASM (4 threads)
-RTF about 1.1, Firefox WebGPU RTF 1.0, Firefox WASM (1 thread) RTF 2.6 (lower is faster; at or
-below 1.0 keeps up with playback). See [PERF.md](PERF.md). Windows and Linux are expected to behave the same way per the
+Measured on an Apple M-series Mac (10 cores): Chrome (4 threads) RTF 0.12, Firefox (1 thread)
+RTF 0.25 (time to generate speech divided by its length: lower is faster; below 1.0 keeps up with
+playback). See [PERF.md](PERF.md). Windows and Linux are expected to behave the same way per the
 table above but have not been tested on real machines yet.
 
 Keyboard shortcut: `Alt+Shift+R` (`Option+Shift+R` on a Mac) in both browsers. Change it at
@@ -59,11 +59,11 @@ for both).
 of a server. That is what keeps your reading private and makes it work offline. It downloads once
 and is reused.
 
-**Which model should I pick?** If Settings → System check shows WebGPU, the 326 MB model sounds a
-little better and is fast. Otherwise use the 92 MB model, which runs on the CPU (WebAssembly).
+**Why do fast speeds sound clear?** Speech is always generated at normal speed and then shortened
+without changing the pitch. English stays easy to follow up to 3×; Spanish gets hard to follow
+above about 2.5×.
 
-**Why is speed capped at 2× on some computers?** Without WebGPU, the CPU has to generate speech
-faster than it is played. Above 2× most computers can't keep up, so playback would stall.
+**Is there a British English voice?** Not yet: the voice model only has US English voices.
 
 **Which pages can't be read?** The browser's own pages (`chrome://…`, `about:…`), the Chrome Web
 Store and Mozilla's add-on and account sites don't allow extensions. Text inside iframes isn't read
@@ -86,7 +86,7 @@ Requirements: Node.js 20 or newer. For e2e tests, Playwright's Chromium
 ```bash
 npm ci
 
-npm run build              # dist/: Chrome, real engine (WebGPU/WASM)
+npm run build              # dist/: Chrome, real engine
 npm run build:firefox      # dist-firefox/: Firefox, real engine
 npm run build:fake         # dist-fake/: Chrome with a deterministic fake engine (tones, for tests)
 npm run build:firefox:fake # dist-firefox-fake/
@@ -118,7 +118,7 @@ npm run typecheck && npm run lint && npm test && npm run build && npm run e2e &&
 CI runs the Chromium gates on every push and pull request
 ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
-The real engine has an opt-in check (headed Chromium, WebGPU, real model downloads):
+The real engine has an opt-in check (headed Chromium, real model download, offline restart):
 
 ```bash
 npm run build:real
@@ -132,12 +132,12 @@ src/
   background/     toolbar action, shortcut, injection, PDF hand-off, playback document host, badge
   content/        page side: extraction, highlighting, auto-scroll, seek, floating player
   offscreen/      playback controller: state machine, look-ahead queue, Web Audio clock
-  engine/         Kokoro engine, G2P, tokenizer, resumable verified downloader, worker
+  engine/         Kitten engine, G2P, tokenizer, time-stretch, resumable verified downloader, worker
   pdf/            PDF reader page: pdf.js text extraction and paragraph layout
   options/        settings page (reading, models, system check, shortcuts, feedback, about)
   welcome/        first-run onboarding
   ui/             shared extension-page components
-  shared/         message contracts, settings, model plan, platform, brand and links
+  shared/         message contracts, settings, languages, platform, brand and links
 static/           manifest template, HTML, CSS, icons (copied to dist*/)
 scripts/          build, per-browser manifest, package, probes, Firefox e2e, licenses, icons
 ```
@@ -160,9 +160,11 @@ scripts/          build, per-browser manifest, package, probes, Firefox e2e, lic
   same-origin) and hands it over through the extension's IndexedDB; in Firefox the reader fetches
   it after the user allows that one site. pdf.js extracts the text page by page, the reader lays it
   out as paragraphs, and the normal content script reads it.
-- The **engine worker** runs Kokoro through transformers.js and ONNX Runtime Web: WebGPU with the
-  fp32 model, or WebAssembly with the q8 model (multi-threaded in Chrome thanks to cross-origin
-  isolation; single-threaded in Firefox, which does not isolate extension pages).
+- The **engine worker** runs Kitten with ONNX Runtime Web on WebAssembly (multi-threaded in Chrome
+  thanks to cross-origin isolation; single-threaded in Firefox, which does not isolate extension
+  pages). It turns text into phonemes (eSpeak NG for English, a rule-based converter for Spanish),
+  synthesizes at 1×, time-stretches to the chosen speed, and derives word timings from the model's
+  per-phoneme durations.
 - Model files come from a pinned Hugging Face revision. They download in 8 MB resumable chunks, are
   checked against SHA-256 hashes, and are then kept in the Cache API.
 - Permissions: `activeTab`, `scripting`, `storage`, `unlimitedStorage`, plus `offscreen` in Chrome,
@@ -183,7 +185,7 @@ Plans for later versions are in [ROADMAP.md](ROADMAP.md).
 
 GPL-3.0-or-later ([LICENSE](LICENSE)). The extension bundles eSpeak NG (GPL) through the
 `phonemizer` package for English pronunciation, which is why the whole extension is GPL. The
-Kokoro-82M model and voices are Apache-2.0; pdf.js is Apache-2.0. Full notices are in
+Kitten TTS 2 nano model and voices are Apache-2.0; pdf.js is Apache-2.0. Full notices are in
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Support

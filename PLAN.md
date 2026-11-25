@@ -186,11 +186,27 @@ status, keyboard control · lazy voice downloads · resumable SHA-256-verified m
 
 ## 5. Moved to ROADMAP.md
 
-- fp16 model (163 MB) for WebGPU: needs `shader-f16` detection and a listening test.
+- fp16 model (163 MB) for WebGPU (obsolete in v1.1: Kitten runs on the CPU).
 - Voice preview button (needs a session-less synthesis path; PRD lists it as v1.1).
 - Right-click "Read from here" (adds `contextMenus`).
 - Sentence-level ←/→ in the player (the PRD chose paragraphs; could be Shift+←/→).
-- Speed above 2× on WASM.
+- Speed above 2× on WASM (done in v1.1: no cap with Kitten).
 - Permissive English G2P to replace eSpeak NG, if D1 goes the MIT route later.
 - Automated Playwright screenshot pipeline (if not done in the leftover time).
 - Iframes and shadow-DOM page content, PDFs, more languages (existing PRD roadmap).
+
+---
+
+## 6. v1.1: Kitten engine, PDF viewer, reading order, OS voices (approved 2026-11-24)
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 0 | Qualify Kitten TTS 2 nano: phoneme coverage, Whisper WER against Kokoro and the vendor pipeline, speed handling | Done (see PERF.md) |
+| 1 | Replace Kokoro with Kitten (WASM only, both browsers): engine, npz voices, one 42 MB pack, WSOLA speed, settings/UI cleanup, upgrade cleanup, docs | Done |
+| 2 | pdf.js viewer that keeps the PDF's own look, highlighting on the page; remote and local PDFs | Next |
+| 3 | Reading order (columns, footnotes, figure labels, running heads); refuse unsupported languages on the reader page | Planned |
+| 4 | OS `speechSynthesis` (local voices only) as an option and fallback, never the default, started from a player click in the content script | Planned |
+
+Phase 1 commits: the Kitten engine (npz, vocab, tokenizer, G2P mapping, timing, time-stretch, engine,
+worker, build); controller/UI/settings without WebGPU and variants plus the update migration;
+tests and e2e; docs.

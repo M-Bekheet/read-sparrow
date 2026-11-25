@@ -44,37 +44,53 @@ the chrome-API glue.
 
 ## Model / engine decisions
 
-- Do NOT use the `KokoroTTS` class from kokoro-js (it rejects non-English voices). Use
-  `@huggingface/transformers` directly: `StyleTextToSpeech2Model.from_pretrained` +
-  `AutoTokenizer.from_pretrained` on `onnx-community/Kokoro-82M-v1.0-ONNX-timestamped`, pinned
-  revision `dd4401a9add81ac692d20e240d22ec9dda82cc29`. Model inputs: `input_ids`, `style`
-  (Float32 [1,256] = voice.bin slice at offset `256 * min(max(numTokens-2,0),509)`), `speed`
-  (Float32 [1]). Outputs: `waveform` (24 kHz mono float32) and `durations` (frames per input token,
-  40 frames/s, already scaled by speed; index 0 is the start pad token).
-- Voices: `https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/<id>.bin`
-  (Float32 array, 510×256), cached with the Cache API.
-- Device/dtype: decided by the pure `planModel` in `src/shared/model-plan.ts` from the backend
-  preference (`auto`/`webgpu`/`wasm`, plus a remembered runtime GPU failure) and the variant
-  preference (`auto`/`q8`/`fp32`). `auto`: WebGPU → `fp32`, WASM → `q8` (`model_quantized.onnx`).
-  `q8` always runs on WASM; `fp32` uses WebGPU when available. A GPU failure falls back to WASM.
-- Consent: no model file is downloaded without the user's click. A worker `load` carries the one
-  `downloadVariant` the user agreed to; any other uncached variant fails with `download-required`
-  and the controller asks again with the real size. Downloads are abortable (`abortLoad`) and
-  resume from the IndexedDB-staged chunks.
+- Model: **Kitten TTS 2 nano** (`KittenML/kitten-tts-2-nano`, Apache-2.0), pinned revision
+  `0843ae614780b04e4260c91b601e374c4b81250d`, the only model. One ONNX file per language
+  (`kitten_tts_2_nano_{en,es}.onnx`, int8, 17.4 MB each) and one voice archive per language
+  (`voices_{en,es}.npz`: uncompressed zip of `<f4` 510×256 arrays, parsed by `src/engine/npz.ts`).
+  The four files (42.0 MB) are one pack with one consent; both language sessions are created at load.
+  The int4 files do not load in ORT (duplicate node names); don't switch to them.
+- Run with `onnxruntime-web` directly (`import * as ort from 'onnxruntime-web/wasm'`, CPU-only build,
+  no transformers.js, no WebGPU). Types come from `src/onnxruntime-web-wasm.d.ts` (ambient); never
+  add a tsconfig `paths` entry for it: esbuild honours `paths` and would bundle onnxruntime-common
+  (the build asserts the worker references `ort-wasm-simd-threaded.mjs`).
+- Synthesis recipe (vendor `kittentts2_tiny`, `src/engine/kitten.ts` + `tokenize.ts`): `input_ids =
+  [0, ...phoneme ids, 10 ('…'), 0]` (character vocab `kitten-vocab.ts`, `(`/`)` read as `,`), at most
+  350 phoneme tokens per call; `style` = voice row `min(numTokens - 1, 509)`; `speed` = 1 always.
+  Outputs `waveform` (24 kHz) and `durations` (frames per token). Trim `(dur[0]-1)` frames from the
+  start except on the first chunk and `(dur[last]-1)` frames from the end, clip, 5 ms fades, 0.15 s
+  between chunks.
+- Speed: the model's own `speed` input wrecks intelligibility (Whisper WER, English: 15% at 2×, 33%
+  at 3×; Spanish 16% already at 1.5×). Synthesize at 1× and time-stretch with WSOLA
+  (`src/engine/stretch.ts`, 15 ms frames, pitch kept): English WER 1.6% at 2×, 3.7% at 3×; Spanish
+  2.6% at 2× but ~36% at 3× (inherent in compressing Spanish that much). Word timings are divided by
+  the speed. The same 0.5–3× range applies in both browsers.
+- Device: WASM only, both browsers. Kitten on one thread is faster than real time (RTF ≈ 0.25 on an
+  M-series Mac in Firefox; 0.12 with 4 threads in Chrome), so there is no WebGPU path, no variant
+  choice and no speed cap.
+- Consent: no model file is downloaded without the user's click. A worker `load` carries
+  `downloadVariant: 'int8'` only after the user agreed; otherwise an uncached pack fails with
+  `download-required` and the controller asks with the real size. Downloads are abortable
+  (`abortLoad`) and resume from the IndexedDB-staged chunks (`model-downloads`).
 - Cross-origin isolation: the manifest sets COOP `same-origin` + COEP `require-corp` so the offscreen
   document and the engine worker get `SharedArrayBuffer`; ORT's WASM pool uses
-  `min(4, hardwareConcurrency - 1)` threads when isolated, 1 otherwise. A `WASM_VARIANT=q4` build can
-  select `model_q4.onnx` for measurements; q8 stays the default.
-- ONNX Runtime WASM files are bundled into `dist/ort/` and `env.backends.onnx.wasm.wasmPaths` points
-  at the extension URL (passed into the worker). `env.allowLocalModels = false`. Nothing remote
-  is ever loaded as code (MV3). CSP `extension_pages`: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`.
-- English phonemization: port kokoro-js's normalize+phonemize pipeline (en-us for `a*` voices, en
-  for `b*` voices) using the `phonemizer` package. The package's own code is Apache-2.0, but it
+  `min(4, hardwareConcurrency - 1)` threads when isolated, 1 otherwise.
+- ONNX Runtime WASM files (`ort-wasm-simd-threaded.{mjs,wasm}`, non-JSEP, 10.6 MB) are copied from
+  `onnxruntime-web/dist` into `dist/ort/`; esbuild resolves `onnxruntime-web/wasm` with the
+  `onnxruntime-web-use-extern-wasm` condition and `ort.env.wasm.wasmPaths` points at the extension
+  URL (passed into the worker). Nothing remote is ever loaded as code (MV3). CSP `extension_pages`:
+  `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`.
+- Upgrade cleanup (`src/background/migrate.ts`, on `onInstalled` reason `update`): deletes the
+  Kokoro-era `transformers-cache` store, the `kokoro-downloads` database and the removed local keys
+  (`LEGACY_LOCAL_KEYS`). Stored Kokoro voice ids map to the language default.
+- English phonemization: port of kokoro-js's normalize+phonemize pipeline (en-us) using the
+  `phonemizer` package, then misaki's eSpeak→Kitten symbol mapping (`toMisakiPhonemes` in
+  `g2p-en.ts`; without it Whisper WER is 20.6%, with it 1.2%, same as the vendor's pipeline). The package's own code is Apache-2.0, but it
   bundles **eSpeak NG compiled to WASM (GPL-3.0-or-later)**, which ends up in `engine-worker.js`.
   That is why the repository is licensed GPL-3.0-or-later (see `LICENSE`).
 - Spanish phonemization: the `phonemizer` package has NO Spanish. We ship our own rule-based
   Spanish G2P in `src/engine/g2p-es.ts` (no GPL code) that emits eSpeak-NG `es` style IPA using
-  only symbols in the Kokoro tokenizer vocab.
+  only symbols in the Kitten vocab (0.4% phoneme error rate against the vendor's eSpeak output).
 - Word timings: phonemize word by word, keep a map token-index → word-index, sum `durations` per
   word. Validate (monotonic, non-zero, total ≈ waveform length ±10%); if invalid, return no word
   timings and the UI uses estimated mode (character-proportional, underline-only styling).
@@ -91,7 +107,7 @@ the chrome-API glue.
   the background page itself* (iframe calls, audio, workers and ports don't count; measured), so
   the background pings `runtime.getPlatformInfo` every 20 s while the iframe exists.
 - Firefox extension pages are never cross-origin isolated (bug 1673477): WASM is single-threaded
-  there (RTF ≈ 2.6 on an M-series Mac). Don't promise real-time CPU playback in Firefox.
+  there. Kitten still runs at RTF ≈ 0.25 on an M-series Mac; slower machines may buffer.
 - PDFs: neither browser lets content scripts read its PDF viewer. Chrome: a function injected into
   the PDF tab (activeTab) fetches the PDF same-origin and the bytes are handed to `pdf.html` via
   IndexedDB (`src/shared/pdf-handoff.ts`, single-use token, pruned after 5 min). Firefox: the reader
@@ -105,20 +121,18 @@ the chrome-API glue.
 ## Languages and voices
 
 Language support is data in `src/shared/languages.ts` (locale, splitter locale, phonemizer, curated
-voices, default voice, hidden voices). Only `en` and `es`. Curated list and defaults: see PRD
-"Languages and voices" table. `em_santa` hidden.
+voices, default voice). Only `en` and `es`. Kitten's voices: 10 US English (default `eleanor`) and
+4 Spanish (default `sofia`), all curated. There are no British English voices.
 
 ## Storage
 
-- `chrome.storage.sync`: `{ voiceByLang: {en, es}, speed (0.5–3; WASM capped at 2 via
-  effectiveSpeed), langOverride: 'auto'|'en'|'es', autoScroll, highlight: 'word'|'sentence'|'off',
+- `chrome.storage.sync`: `{ voiceByLang: {en, es}, speed (0.5–3), langOverride: 'auto'|'en'|'es', autoScroll, highlight: 'word'|'sentence'|'off',
   highlightColor: '#rrggbb' }`. The highlighter derives fills and a >= 3:1 underline from the color
   per page background (`chooseHighlightPalette`).
 - IndexedDB `read-sparrow-pdf`: transient PDF handoffs (Chrome), deleted when taken.
-- `chrome.storage.local`: `{ backend: 'auto'|'webgpu'|'wasm', modelVariant: 'auto'|'q8'|'fp32',
-  gpuFailed, lastDevice, modelDownloaded, playerPosition, idleUnloadMin: 1|5|15|30|0 }`
+- `chrome.storage.local`: `{ modelDownloaded, playerPosition, idleUnloadMin: 1|5|15|30|0 }`
   (normalized in `src/shared/settings.ts`).
-- Model binaries: Cache API (Transformers.js cache + voices cache).
+- Model binaries: Cache API store `read-sparrow-models`, keyed by pinned-revision URL.
 
 ## Brand assets
 

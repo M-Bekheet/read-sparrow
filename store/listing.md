@@ -43,14 +43,14 @@ WHAT YOU GET
 • Light and dark themes; respects reduced motion; keyboard and screen-reader friendly
 
 PRIVATE BY DESIGN
-• Speech is generated locally (WebGPU or WebAssembly) — no account, no analytics, no ads, no server
-• The only downloads are the voice model and voices, from Hugging Face, and only after you agree
-• Voice model: Kokoro-82M by hexgrad (Apache-2.0)
+• Speech is generated locally on your CPU (WebAssembly) — no account, no analytics, no ads, no server
+• The only download is the voice model and its voices, from Hugging Face, and only after you agree
+• Voice model: Kitten TTS 2 nano by KittenML (Apache-2.0)
 
 THE DOWNLOAD
-The voice is a neural network that runs on your computer, so it needs a one-time download: 92 MB
-for the model that runs on any modern computer, or 326 MB for the higher-quality WebGPU model. You
-can manage, cancel or delete models in Settings, which also has a system check and a speed test.
+The voice is a neural network that runs on your computer, so it needs a one-time 42 MB download
+with 10 English and 4 Spanish voices. It runs faster than real time on the CPU of a typical
+computer. You can cancel or delete the download in Settings, which also has a speed test.
 
 Free and open source (GPL-3.0). Source, issues and roadmap: https://github.com/M-Bekheet/read-sparrow
 
@@ -82,11 +82,11 @@ ads (a Wikipedia article works).
 
 1. **Reading an article.** Player at the top, sentence highlight plus word underline mid-paragraph.
    Caption: "Natural voices, read on your computer."
-2. **Download consent.** First run, player shows the download choice (92 MB / 326 MB). Caption:
+2. **Download consent.** First run, player shows the download prompt (42 MB). Caption:
    "Nothing downloads until you say so."
-3. **Settings: voice models.** Models panel with one model downloaded and the other available.
-   Caption: "Manage models and voices."
-4. **Settings: system check.** WebGPU detected, speed test result. Caption: "See what your computer
+3. **Settings: voice model.** Models panel with the pack installed.
+   Caption: "One small download, English and Spanish."
+4. **Settings: system check.** CPU threads and speed test result. Caption: "See what your computer
    can do."
 5. **A PDF in the reader.** A public-domain PDF open in the PDF reader, mid-paragraph highlight.
    Caption: "PDFs too."
@@ -106,5 +106,5 @@ Take the Firefox screenshots from `dist-firefox/` the same way (AMO accepts 1280
 - **License**: GNU General Public License v3.0 (or later).
 - **Privacy policy**: paste PRIVACY.md (AMO hosts the text).
 - **Notes to reviewer** and **source code upload**: see [data-disclosure.md](data-disclosure.md).
-- Mention in the description that, in Firefox, the voice is fast with WebGPU (Windows,
-  Apple-silicon Macs) and slower than real time on the CPU alone.
+- Mention in the description that, in Firefox, the voice runs on one CPU thread (Firefox does not
+  give extensions multi-threaded WebAssembly); it is still faster than real time on typical computers.

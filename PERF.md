@@ -1,58 +1,62 @@
 # Performance
 
-How fast Read Sparrow speaks, measured with the real engine. The **real-time factor (RTF)** is
-synthesis time divided by audio duration: below 1.0 means speech is generated faster than it plays.
+How fast and how intelligibly Read Sparrow speaks, measured with the real engine. The **real-time
+factor (RTF)** is synthesis time divided by audio duration: below 1.0 means speech is generated
+faster than it plays.
 
-## Targets (from the PRD)
+## Speed (Kitten TTS 2 nano, WebAssembly)
 
-| Metric | WebGPU (fp32) | WASM (q8) |
+Development machine: Apple M1 Pro (10 cores, 16 GB), November 2026.
+
+| Browser | Threads | RTF (median) | Cold TTFA | Warm TTFA | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Chromium (Playwright 1.65) | 4 | 0.12 (English), 0.11 (Spanish) | 13.8 s with the 42 MB download (11.6 s of it downloading); 1.4 s from cache after a browser restart | 0.32 s | `e2e/real-engine.spec.ts` |
+| Firefox 160 | 1 | 0.25 (benchmark) | — | — | Settings → System check benchmark through `scripts/firefox-probe.mjs`; Firefox does not cross-origin isolate extension pages (bug 1673477) |
+| Node 26 (engine smoke test) | 1 | 0.25–0.29 | — | — | `node scripts/engine-smoke.mjs` |
+
+Speeds above 1× add a WSOLA time-stretch of about 24 ms per 4.5 s of audio. Synthesis cost does
+not depend on the speed because the model always runs at 1×.
+
+For comparison, the Kokoro-82M engine used in 1.0.0 measured RTF 0.29 on WebGPU (326 MB model),
+about 1.1 on 4-thread WASM (92 MB model) and 2.6 on 1-thread WASM in Firefox, which is why 1.0.0
+capped WASM at 2× and Firefox paused between sentences.
+
+## Intelligibility
+
+Word error rate of Whisper-small transcribing a 30-sentence corpus per language (numbers, dates,
+abbreviations, names). The remaining errors are Whisper writing numbers as digits.
+
+| Engine / pipeline | English WER | Spanish WER |
 | --- | --- | --- |
-| Time to first audio, warm model | under 2 s | under 6 s |
-| Time to first audio, cold start from cache | under 6 s | under 12 s |
-| RTF | well under 1.0 | under 1.0 at 1× |
+| Kitten, our G2P (eSpeak + misaki mapping for English, rule-based Spanish) | 1.2% | 1.3% |
+| Kitten, vendor's own Python pipeline | 1.2% | 2.0% |
+| Kitten, raw eSpeak IPA without the misaki mapping | 20.6% | — |
+| Kokoro-82M (1.0.0) | 1.9% | 1.3% |
 
-## Measured so far (M0 gate, development machine)
+All 14 Kitten voices score 1.2–2.0%.
 
-| Backend | Model | RTF (mean) | Notes |
-| --- | --- | --- | --- |
-| WebGPU | fp32 (326 MB) | 0.29 | about 3.4× faster than real time |
-| WASM, 4 threads | q8 (92 MB) | 1.14 | at the real-time boundary; single runs ranged from 1.1 to 2.9 depending on host load |
-| WASM, 4 threads | q4 (305 MB) | 1.43 | one run; no win over q8 for a larger download, so q8 stays the default |
+### Speed changes
 
-### Firefox (Firefox 154, same Apple-silicon Mac, 10 cores; Settings → System check benchmark)
+| Speed | Kitten `speed` input, English | Kitten `speed` input, Spanish | WSOLA, English | WSOLA, Spanish |
+| --- | --- | --- | --- | --- |
+| 0.5× | 5.3% | — | 1.2% | 1.3% |
+| 1.5× | 2.5% | 16% | 1.6% | 2.0% |
+| 2× | 15% | 33% | 1.6% | 2.6% |
+| 2.5× | — | — | 2.8% | 11.8% |
+| 3× | 33% | 46% | 3.7% | 36% |
 
-| Backend | Model | RTF | Notes |
-| --- | --- | --- | --- |
-| WebGPU (headed) | fp32 (326 MB) | 1.01 | works with ONNX Runtime's WebGPU backend; keeps up with playback but with no margin |
-| WASM, 1 thread | q8 (92 MB) | 2.6–2.7 | Firefox does not cross-origin isolate extension pages (bug 1673477), so no threads |
+The 2× and 3× WSOLA rows use the shipped 15 ms frames, the best of a 15/20/30/40 ms sweep at those
+speeds (30 ms gave English 6.5% and Spanish 37% at 3×); the 0.5×, 1.5× and 2.5× rows were measured
+with 30 ms frames. The extension therefore always synthesizes at 1× and time-stretches.
+Spanish at 3× is hard to follow with any method tried.
 
-Firefox without WebGPU is therefore usable only with pauses between sentences; the system check
-says so. Headless Firefox has no WebGPU adapter.
+## Still to measure before the store release
 
-What this means for the product:
-
-- On WebGPU, speed up to 3× is safe.
-- On WASM, the player caps speed at 2×, and the two-sentence look-ahead hides some of the
-  slowness. Slow machines may still pause between sentences. The System check speed test in
-  Settings tells users which case they are in.
-- WASM is only usable because the offscreen document is cross-origin isolated (COOP/COEP in the
-  manifest), which gives ONNX Runtime its threads. Single-threaded it is several times slower.
-
-## To fill in before the store release
-
-These need headed runs on a real machine (WebGPU and real model downloads), about 30 minutes:
+- Windows and Linux machines, and a low-end laptop (4 cores or fewer), in both browsers.
+- Long sessions (an hour of reading) for memory growth in the offscreen document.
 
 ```bash
 npm run build:real
 REAL_ENGINE=1 npx playwright test e2e/real-engine.spec.ts --headed
+node scripts/firefox-probe.mjs dist-firefox --start=none --download --benchmark
 ```
-
-The test prints a summary table at the end. Copy it here with the machine details:
-
-| Machine | Chrome | Backend | Cold TTFA | Warm TTFA | RTF | Notes |
-| --- | --- | --- | --- | --- | --- | --- |
-| _e.g. MacBook Air M2, 16 GB_ | | WebGPU | | | | |
-| | | WASM | | | | |
-
-Also check by ear at 3× on WebGPU that the speech stays intelligible (it is time-stretched by the
-model, not by the audio clock).

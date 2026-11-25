@@ -31,18 +31,17 @@ reader page on the same computer.
 
 ### `offscreen` (Chrome only)
 The voice model runs in a Web Worker inside an offscreen document, which also plays the audio.
-Manifest V3 service workers cannot play audio, cannot use WebGPU reliably and are stopped when idle,
-which would unload a model of up to 326 MB in the middle of reading. The document is closed after a
+Manifest V3 service workers cannot play audio and are stopped when idle, which would unload the
+voice model in the middle of reading. The document is closed after a
 user-configurable idle time to free memory.
 
 ### `storage`
 Stores preferences (voice per language, speed, highlight style, auto-scroll; synced through the
-user's Chrome profile if Chrome sync is on) and local state (selected backend and model, player
-position, whether the model is downloaded). No page content is stored.
+user's Chrome profile if Chrome sync is on) and local state (player position, whether the model
+is downloaded). No page content is stored.
 
 ### `unlimitedStorage`
-The voice model is 92 MB (smaller model) or 326 MB (best-quality model) and is kept in the
-browser's Cache Storage so reading works offline, with resumable download chunks staged in
+The voice model pack (English and Spanish) is 42 MB and is kept in the browser's Cache Storage so reading works offline, with resumable download chunks staged in
 IndexedDB. Without this permission the default storage quota can refuse or evict the model,
 forcing large re-downloads.
 
@@ -91,11 +90,12 @@ CMap or WebAssembly URLs; fonts and scripting off). The build fails if a bundle 
 CDN.
 
 The only downloads are **data**, from `https://huggingface.co` (the pinned revision
-`dd4401a9add81ac692d20e240d22ec9dda82cc29` of `onnx-community/Kokoro-82M-v1.0-ONNX-timestamped`):
+`0843ae614780b04e4260c91b601e374c4b81250d` of `KittenML/kitten-tts-2-nano`), all at once after the
+user clicks Download:
 
-- the ONNX model file (a computation graph with weights, executed by the bundled ONNX Runtime),
-- the tokenizer and config JSON files,
-- voice style vectors (`voices/*.bin`, arrays of floats), one per voice the user selects,
+- two ONNX model files, English and Spanish (computation graphs with weights, executed by the
+  bundled ONNX Runtime),
+- two voice archives (`voices_en.npz`, `voices_es.npz`: arrays of floats, one per voice),
 - one metadata request to the Hugging Face API for that revision's file list, used to verify each
   download's SHA-256.
 

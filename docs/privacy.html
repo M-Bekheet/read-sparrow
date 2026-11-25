@@ -19,18 +19,18 @@
 <body>
 <main>
 <h1>Privacy policy</h1>
-<p>Effective date: 23 November 2026</p>
+<p>Effective date: 25 November 2026</p>
 <p>Read Sparrow is a browser extension for Chrome and Firefox that reads web pages and PDFs aloud with a voice model that runs on your computer. It is free, open source and has no backend.</p>
 <h2>The short version</h2>
 <ul><li>The text of the pages and PDFs you listen to never leaves your computer.</li><li>There are no analytics, no tracking, no accounts and no ads.</li><li>The only network requests the extension makes download the voice model and voices from huggingface.co and, when you use the PDF reader, the PDF you are reading from its own website.</li></ul>
 <h2>What the extension processes</h2>
 <p><strong>Page text.</strong> When you click the toolbar icon (or press the shortcut) on a page, the extension reads the text of that page in that tab, splits it into sentences and turns it into speech on your computer. The text is held in memory only while reading and is never stored, logged or sent anywhere. The extension cannot see pages you have not activated.</p>
 <p><strong>PDFs.</strong> When you click the toolbar icon on a PDF, the PDF opens in the extension's PDF reader, which extracts its text on your computer and reads it the same way. In Chrome the PDF is copied out of the tab you activated; in Firefox the reader downloads it from the website you are viewing, after you allow that one site. PDF files you choose or drop into the reader are read from your disk. The PDF and its text are kept in memory only while the reader tab is open (a copy handed from the tab to the reader is stored in the extension's local storage for a few seconds and then deleted) and are never sent anywhere.</p>
-<p><strong>Preferences.</strong> Your voice choices, speed, highlight style and similar settings are saved with the browser's extension storage. If browser sync is on, your browser (Chrome or Firefox) syncs these preferences across your signed-in browsers; the extension developer never receives them. Machine-specific state (backend, model choice, player position, how many listening sessions finished, for a one-time rating prompt) stays on this computer.</p>
-<p><strong>The voice model.</strong> The model (92 MB or 326 MB) and the voices you use are downloaded once and kept in your browser's storage on this computer. You can delete them at any time in the extension's settings.</p>
+<p><strong>Preferences.</strong> Your voice choices, speed, highlight style and similar settings are saved with the browser's extension storage. If browser sync is on, your browser (Chrome or Firefox) syncs these preferences across your signed-in browsers; the extension developer never receives them. Machine-specific state (player position, how many listening sessions finished, for a one-time rating prompt) stays on this computer.</p>
+<p><strong>The voice model.</strong> The model and its voices (42 MB, English and Spanish) are downloaded once and kept in your browser's storage on this computer. You can delete them at any time in the extension's settings.</p>
 <h2>Network requests</h2>
 <p>The extension contacts <code>huggingface.co</code> (and the content delivery network it redirects to) only to:</p>
-<ol><li>download the voice model files after you click Download,</li><li>download a voice file (about 0.5 MB) the first time you use that voice,</li><li>read the file list of the pinned model revision to verify downloads.</li></ol>
+<ol><li>download the voice model files (the model and all its voices) after you click Download,</li><li>read the file list of the pinned model revision to verify downloads.</li></ol>
 <p>These requests contain no page text and no personal data beyond what any web request carries (such as your IP address, which Hugging Face receives as the host).</p>
 <p>In the PDF reader, the extension also downloads the PDF you asked it to read from the website that serves it, exactly as your browser already did to show it, with your browser's normal cookies for that site. In Firefox this happens only after you allow that site; you can withdraw the permission in the browser's add-on settings at any time.</p>
 <h2>Links you choose to open</h2>

@@ -4,6 +4,28 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The voice engine is now Kitten TTS 2 nano (KittenML, Apache-2.0) on ONNX Runtime Web, replacing
+  Kokoro-82M. One 42 MB download (instead of 92 MB or 326 MB) covers English and Spanish with 14
+  voices (10 US English, 4 Spanish). It runs on the CPU in both browsers, faster than real time
+  (measured real-time factor 0.12 with 4 threads in Chrome and 0.25 on one thread in Firefox, on an
+  M-series Mac), so first audio arrives in about 1.5 s with the model cached.
+- Speed changes keep the voice's pitch and stay intelligible: speech is generated at 1× and
+  time-stretched (WSOLA). The full 0.5–3× range now works in both browsers; Spanish above 2.5× is
+  hard to follow.
+- The ONNX Runtime files in the package are the CPU-only build (10.6 MB instead of 21.6 MB).
+- Updating from 1.0.0 deletes the old Kokoro model files and the removed settings; a stored Kokoro
+  voice is replaced by the language's default voice.
+
+### Removed
+
+- WebGPU, the model choice (92 MB / 326 MB), the backend setting and the 2× speed cap on
+  WebAssembly.
+- British English voices (Kitten has US English voices only).
+
 ## [1.0.0] - 2026-11-23
 
 First public release.
