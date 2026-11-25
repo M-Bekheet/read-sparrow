@@ -57,9 +57,11 @@ Chromium (Playwright, fake engine), 1280×900 window, PDFs printed from Chromium
 | PDF | Pages | Text runs | Ready to read | Reading starts | JS heap | Canvases held |
 | --- | --- | --- | --- | --- | --- | --- |
 | Two-column article | 2 | 522 | 0.2 s | 0.5 s | 10 MB | 2 |
-| Single-column report | 301 | 18,120 | 1.0–1.6 s | 1.6–1.7 s | 57 MB | 2 |
+| Single-column report | 301 | 18,120 | 1.5 s | 2.3 s | 74 MB | 2 |
 
-"Ready" is the file being chosen until every page's text layer is built; canvases are drawn only
+"Ready" is the file being chosen until every page's text layer is built and laid out (including
+reading each page's operator list for figure boxes, about 1.5 ms per text-only page and 11 ms per
+page of a figure-heavy paper); canvases are drawn only
 near the viewport, so memory does not grow with the page count.
 
 ## Still to measure before the store release

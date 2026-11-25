@@ -71,10 +71,12 @@ Store and Mozilla's add-on and account sites don't allow extensions. Text inside
 yet.
 
 **Which PDFs can't be read?** Scanned PDFs without a text layer (there is no OCR),
-password-protected PDFs, and PDFs whose text is stored as outlines or images. Reading order follows
-the PDF's own order, so complex multi-column layouts and tables may be read in an odd order. Very
-large PDFs take a moment to prepare (the text of every page is extracted before reading starts;
-about 1–2 seconds for 300 pages).
+password-protected PDFs, and PDFs whose text is stored as outlines or images. PDFs in languages
+other than English and Spanish are shown but not read. Columns are read one after the other;
+running heads, page numbers, figure labels and table cells are skipped; captions are read after the
+sentence they interrupt and footnotes at the end of their page. Unusual layouts (magazines, forms,
+slides) can still come out in an odd order. Very large PDFs take a moment to prepare (the text of
+every page is extracted before reading starts; about 1.5 seconds for 300 pages).
 
 **Does it send anything anywhere?** It downloads the model and voices from huggingface.co, and, in
 the PDF reader, the PDF you are looking at from its own site. Nothing else. Your settings sync

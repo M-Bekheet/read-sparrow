@@ -126,6 +126,19 @@ the chrome-API glue.
   The `.textLayer` CSS is copied verbatim from `pdf_viewer.css` into `pdfjs/text_layer.css` by the
   build. Zoom is one variable (`--total-scale-factor` on `#document`); canvases are drawn near the
   viewport and blanked far from it (`CanvasScheduler`).
+- PDF reading order (`layout.ts`, pure, tested on synthetic runs and on the LaTeX fixture
+  `e2e/fixtures/paper.pdf` through pdf.js in `tests/pdf-fixture-layout.test.ts`): text is fetched
+  with `includeMarkedContent` (Artifact-tagged text is not read) and the operator list gives figure
+  boxes (`graphics.ts`). Not read: rotated text (unless most of the page is rotated), page numbers,
+  running heads (isolated edge lines repeated on ≥ 3 pages and ≥ 25% of them, found after all pages
+  are built, then `relayout`), short lines on/around figures, table rows (≥ 3 cells in a band),
+  number-only blocks, note marks. Order: XY-cut (columns at white-space gutters, bands grouped by
+  shared gutter; narrow cell-like columns read row-wise). Captions wait for the interrupted sentence;
+  footnotes go to the page end; a paragraph cut mid-sentence continues in the next column.
+- Languages in the reader: a PDF whose text is clearly not English or Spanish
+  (`detectTextLanguage` → `other`, confidence ≥ 0.5) and whose metadata doesn't declare en/es is
+  shown with an error and not read; paragraphs mostly in another script (`foreign`) are left out of
+  reading. Web pages keep the LG-4 behaviour (read with the default voice, notice once).
   Chrome minimum is 126 because pdf.js uses `URL.parse`. Firefox minimum 140 (Highlight API).
 - Firefox add-on ID `read-sparrow@m-bekheet.github.io` is permanent once listed on AMO.
 

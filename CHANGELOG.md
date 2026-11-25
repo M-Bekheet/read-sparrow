@@ -28,6 +28,14 @@ All notable changes are listed here. The format follows
 - Hyphenated line breaks in PDFs are joined into one word without splitting the sentence, and
   auto-scroll follows a sentence that continues into the next column.
 
+- PDF reading order: two-column layouts are read column by column; running heads, page numbers,
+  margin stamps, figure labels (axis ticks, legends, diagram words) and table cells are skipped;
+  captions are read after the sentence they interrupt, footnotes at the end of their page (without
+  their note numbers), and a sentence that continues into the next column is read as one. Reference
+  lists are read one entry at a time.
+- The PDF reader refuses PDFs in languages other than English and Spanish (it shows them with a
+  message instead of reading them with the wrong voice), and skips paragraphs in another script.
+
 ### Fixed
 
 - PDFs whose lines start with an empty text run (for example PDFs printed from Chrome) were split
