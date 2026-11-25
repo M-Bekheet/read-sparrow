@@ -12,6 +12,9 @@ these matters to you.
 ## Later
 
 - **More languages** as Kitten and the G2P support them.
+- **System voices as an option or fallback** (nice to have): the browser's `speechSynthesis` with
+  on-device voices only (`localService`), chosen in Settings or offered when the model can't be
+  downloaded or run. Never the default, since those voices already work without the extension.
 - **British English voices**, if a Kitten release adds them.
 - **Iframes and shadow-DOM content.**
 - **PDF reader:** password-protected PDFs, reading while later pages are still being prepared, OCR

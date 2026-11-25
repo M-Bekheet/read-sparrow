@@ -197,7 +197,7 @@ status, keyboard control · lazy voice downloads · resumable SHA-256-verified m
 
 ---
 
-## 6. v1.1: Kitten engine, PDF viewer, reading order, OS voices (approved 2026-11-24)
+## 6. v1.1: Kitten engine, PDF viewer, reading order (approved 2026-11-24)
 
 | Phase | Scope | Status |
 | --- | --- | --- |
@@ -205,7 +205,7 @@ status, keyboard control · lazy voice downloads · resumable SHA-256-verified m
 | 1 | Replace Kokoro with Kitten (WASM only, both browsers): engine, npz voices, one 42 MB pack, WSOLA speed, settings/UI cleanup, upgrade cleanup, docs | Done |
 | 2 | pdf.js viewer that keeps the PDF's own look, highlighting on the page; remote and local PDFs | Done |
 | 3 | Reading order (columns, footnotes, figure labels, running heads); refuse unsupported languages on the reader page | Done |
-| 4 | OS `speechSynthesis` (local voices only) as an option and fallback, never the default, started from a player click in the content script | Next |
+| 4 | OS `speechSynthesis` (local voices only) as an option and fallback, never the default | Deferred (2026-11-25): moved to ROADMAP.md as a nice to have |
 
 Phase 1 commits: the Kitten engine (npz, vocab, tokenizer, G2P mapping, timing, time-stretch, engine,
 worker, build); controller/UI/settings without WebGPU and variants plus the update migration;
