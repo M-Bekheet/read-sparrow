@@ -102,6 +102,32 @@ test('a toolbar click on a PDF opens the reader, which extracts the text and rea
     await expect(page.locator('#status')).toHaveText('3 pages.');
 
     await expect.poll(() => state(page), { timeout: 20_000 }).toBe('playing');
+
+    // The page looks as in the file: pdf.js draws it on a canvas, with its transparent text layer
+    // on top; paragraphs are box-less wrappers, and the reading highlight is on that text layer.
+    await expect.poll(() => page.evaluate(() => document.querySelector<HTMLCanvasElement>('.reader-page canvas')?.width ?? 0)).toBeGreaterThan(0);
+    const placement = await page.evaluate(() => {
+      const paragraph = document.querySelector('.reader-page .textLayer p') as HTMLElement;
+      const span = paragraph.querySelector('span') as HTMLElement;
+      const pageBox = (document.querySelector('.reader-page') as HTMLElement).getBoundingClientRect();
+      const box = span.getBoundingClientRect();
+      return {
+        onPage: box.width > 0 && box.top >= pageBox.top && box.bottom <= pageBox.bottom,
+        color: getComputedStyle(span).color,
+        display: getComputedStyle(paragraph).display,
+      };
+    });
+    expect(placement).toEqual({ onPage: true, color: 'rgba(0, 0, 0, 0)', display: 'contents' });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const highlight = CSS.highlights.get('read-sparrow-sentence');
+          const range = highlight === undefined ? undefined : ([...highlight][0] as Range | undefined);
+          return range?.startContainer.parentElement?.closest('.textLayer') !== null && range !== undefined;
+        }),
+      )
+      .toBe(true);
+
     const sentences = await page.evaluate(() => window.__readAloudTest?.snapshot()?.sentences.map((s) => s.text) ?? []);
     // Whole-page extraction: page labels and the reader's buttons are not read.
     expect(sentences[0]).toBe('Reading a PDF aloud');

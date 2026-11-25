@@ -1,7 +1,8 @@
 /**
- * PDF reader page (pdf.html): gets the PDF's bytes, extracts its text with the bundled pdf.js,
- * lays it out as plain paragraphs, then starts the normal content script on this page, so the
- * player, highlighting, seeking and paragraph navigation are exactly the same as on a web page.
+ * PDF reader page (pdf.html): gets the PDF's bytes, shows the pages with the bundled pdf.js as they
+ * look in the file (canvas + transparent text layer, `viewer.ts`), then starts the normal content
+ * script on this page, so the player, highlighting (on the page itself), seeking and paragraph
+ * navigation are exactly the same as on a web page.
  *
  * Where the bytes come from, in order:
  *   1. a handoff token (Chrome read the PDF out of the tab with activeTab; background/pdf.ts);
@@ -10,8 +11,9 @@
  *   3. a file the user chooses or drops (local files, and anything the first two cannot reach).
  *
  * Privacy and safety: the bytes and the text stay in this page and the pdf.js worker. Text is put
- * into the DOM with textContent only. pdf.js runs with fonts, XFA and scripting off and no URLs
- * for remote resources, so it never fetches anything; the extension CSP forbids eval anyway.
+ * into the DOM with textContent only (pdf.js's text layer). pdf.js runs with XFA and scripting off;
+ * its standard fonts, image decoders (WebAssembly) and color profile are files inside the extension,
+ * so it never fetches anything remote. Embedded fonts are loaded from the PDF's own bytes.
  */
 
 import { GlobalWorkerOptions, getDocument, type PDFDocumentLoadingTask } from 'pdfjs-dist';
@@ -19,7 +21,16 @@ import { PRODUCT_NAME } from '../shared/brand';
 import { BROWSER_NAME } from '../shared/platform';
 import { takePdf } from '../shared/pdf-handoff';
 import { parseReaderParams, pdfDisplayName } from '../shared/pdf-reader';
-import { paragraphsFromTextContent } from './layout';
+import {
+  CSS_UNITS,
+  CanvasScheduler,
+  buildPage,
+  clampZoom,
+  fitWidthZoom,
+  stepZoom,
+  textLayersDone,
+  type PageView,
+} from './viewer';
 
 GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('pdfjs/pdf.worker.min.mjs');
 
@@ -29,9 +40,19 @@ const docEl = document.getElementById('document') as HTMLElement;
 const allowButton = document.getElementById('allow') as HTMLButtonElement;
 const playButton = document.getElementById('play') as HTMLButtonElement;
 const chooser = document.getElementById('choose') as HTMLInputElement;
+const zoomBar = document.getElementById('zoom') as HTMLElement;
+const zoomOut = document.getElementById('zoom-out') as HTMLButtonElement;
+const zoomIn = document.getElementById('zoom-in') as HTMLButtonElement;
+const zoomFit = document.getElementById('zoom-fit') as HTMLButtonElement;
+const zoomLevel = document.getElementById('zoom-level') as HTMLElement;
 
 /** The open document's loading task; destroying it frees the document and stops the worker. */
 let current: PDFDocumentLoadingTask | null = null;
+let views: PageView[] = [];
+let scheduler: CanvasScheduler | null = null;
+/** 'fit' follows the window width; a number is a fixed zoom (1 = 100%). */
+let zoomMode: 'fit' | number = 'fit';
+let zoom = 1;
 let busy = false;
 
 function setStatus(text: string, kind: 'info' | 'error' = 'info'): void {
@@ -108,20 +129,7 @@ async function bytesFromUrl(src: string): Promise<Uint8Array | null> {
   });
 }
 
-// --- extraction ----------------------------------------------------------------------------
-
-function appendPage(pageNumber: number, paragraphs: ReturnType<typeof paragraphsFromTextContent>): void {
-  const section = document.createElement('section');
-  section.className = 'reader-page';
-  section.dataset['page'] = String(pageNumber);
-  section.setAttribute('aria-label', `Page ${pageNumber}`);
-  for (const paragraph of paragraphs) {
-    const element = document.createElement(paragraph.heading ? 'h2' : 'p');
-    element.textContent = paragraph.text;
-    section.append(element);
-  }
-  docEl.append(section);
-}
+// --- showing the document -----------------------------------------------------------------
 
 function describeLoadError(error: unknown): string {
   const name = (error as { name?: string } | null)?.name ?? '';
@@ -131,51 +139,107 @@ function describeLoadError(error: unknown): string {
   return 'The PDF could not be read.';
 }
 
-async function extract(bytes: Uint8Array): Promise<number> {
+/** Closes the open document: stops drawing, frees pdf.js's memory and its worker. */
+async function closeDocument(): Promise<void> {
+  scheduler?.destroy();
+  scheduler = null;
+  views = [];
+  const task = current;
+  current = null;
+  await task?.destroy();
+}
+
+function availableWidth(): number {
+  const style = getComputedStyle(docEl);
+  return docEl.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+}
+
+/** Applies the zoom: one CSS variable for the layout, then redraws the visible canvases. */
+function applyZoom(): void {
+  const widest = Math.max(0, ...views.map((view) => view.width));
+  const next = zoomMode === 'fit' ? fitWidthZoom(availableWidth(), widest) : clampZoom(zoomMode);
+  // Keep the page at the middle of the window where it was.
+  const anchor = middlePage();
+  zoom = next;
+  docEl.style.setProperty('--total-scale-factor', String(zoom * CSS_UNITS));
+  zoomLevel.textContent = `${Math.round(zoom * 100)}%`;
+  zoomFit.setAttribute('aria-pressed', String(zoomMode === 'fit'));
+  if (anchor !== null) {
+    const rect = anchor.view.element.getBoundingClientRect();
+    window.scrollBy({ top: rect.top + rect.height * anchor.fraction - window.innerHeight / 2, behavior: 'instant' });
+  }
+  scheduler?.refresh();
+}
+
+function middlePage(): { view: PageView; fraction: number } | null {
+  const middle = window.innerHeight / 2;
+  for (const view of views) {
+    const rect = view.element.getBoundingClientRect();
+    if (rect.bottom >= middle && rect.height > 0) {
+      return { view, fraction: Math.min(1, Math.max(0, (middle - rect.top) / rect.height)) };
+    }
+  }
+  return null;
+}
+
+function setZoom(mode: 'fit' | number): void {
+  zoomMode = mode;
+  applyZoom();
+}
+
+async function show(bytes: Uint8Array): Promise<number> {
+  await closeDocument();
   const task = getDocument({
     data: bytes,
-    // Text only: no font loading, no XFA, no scripting, no remote resources, quiet console.
-    disableFontFace: true,
-    useSystemFonts: false,
+    // Everything pdf.js needs to draw the file faithfully comes from the extension itself:
+    // standard fonts for PDFs that don't embed theirs, WebAssembly image decoders (JPEG 2000,
+    // JBIG2) and the ICC color profile. No XFA, no scripting, quiet console.
+    standardFontDataUrl: chrome.runtime.getURL('pdfjs/standard_fonts/'),
+    wasmUrl: chrome.runtime.getURL('pdfjs/wasm/'),
+    iccUrl: chrome.runtime.getURL('pdfjs/iccs/'),
     enableXfa: false,
-    isOffscreenCanvasSupported: false,
     verbosity: 0,
   });
   current = task;
   const pdf = await task.promise;
-  try {
-    const metadata = await pdf.getMetadata().catch(() => null);
-    const info = (metadata?.info ?? {}) as { Title?: unknown; Language?: unknown };
-    if (typeof info.Title === 'string' && info.Title.trim() !== '') setName(info.Title.trim());
-    if (typeof info.Language === 'string' && /^(en|es)\b/i.test(info.Language)) docEl.lang = info.Language;
+  const metadata = await pdf.getMetadata().catch(() => null);
+  const info = (metadata?.info ?? {}) as { Title?: unknown; Language?: unknown };
+  // Some writers store a placeholder ("about:blank", "Untitled"); the file name is better then.
+  if (typeof info.Title === 'string' && !/^\s*(?:about:|untitled\b|$)/i.test(info.Title)) setName(info.Title.trim());
+  docEl.removeAttribute('lang');
+  if (typeof info.Language === 'string' && /^(en|es)\b/i.test(info.Language)) docEl.lang = info.Language;
 
-    document.getElementById('empty')?.remove();
-    docEl.replaceChildren();
-    let paragraphs = 0;
-    const empty: number[] = [];
-    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-      setStatus(`Preparing page ${pageNumber} of ${pdf.numPages}…`);
-      const page = await pdf.getPage(pageNumber);
-      const content = await page.getTextContent();
-      const laidOut = paragraphsFromTextContent(content.items);
-      page.cleanup();
-      if (laidOut.length === 0) empty.push(pageNumber);
-      else appendPage(pageNumber, laidOut);
-      paragraphs += laidOut.length;
+  document.getElementById('empty')?.remove();
+  docEl.replaceChildren();
+  zoomBar.hidden = false;
+  let paragraphs = 0;
+  const empty: number[] = [];
+  const built: PageView[] = [];
+  views = built;
+  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+    setStatus(`Preparing page ${pageNumber} of ${pdf.numPages}…`);
+    const view = await buildPage(pdf, pageNumber);
+    if (current !== task) return 0; // another document replaced this one
+    built.push(view);
+    docEl.append(view.element);
+    if (pageNumber === 1) {
+      applyZoom();
+      scheduler = new CanvasScheduler(() => zoom);
     }
-    if (paragraphs === 0) {
-      throw new ReaderError(
-        'This PDF has no text to read. It is probably a scanned image; Read Sparrow does not do text recognition (OCR).',
-      );
-    }
-    const skipped = empty.length === 0 ? '' : ` ${describeSkipped(empty)} no text (images only) and ${empty.length === 1 ? 'is' : 'are'} skipped.`;
-    setStatus(`${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'}.${skipped}`);
-    return paragraphs;
-  } finally {
-    // The text is in the DOM now; free the parsed document and stop the worker.
-    current = null;
-    await task.destroy();
+    scheduler?.add(view);
+    if (view.layout.paragraphs.length === 0) empty.push(pageNumber);
+    paragraphs += view.layout.paragraphs.length;
   }
+  textLayersDone();
+
+  if (paragraphs === 0) {
+    throw new ReaderError(
+      'This PDF has no text to read. It is probably a scanned image; Read Sparrow does not do text recognition (OCR).',
+    );
+  }
+  const skipped = empty.length === 0 ? '' : ` ${describeSkipped(empty)} no text (images only) and ${empty.length === 1 ? 'is' : 'are'} skipped.`;
+  setStatus(`${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'}.${skipped}`);
+  return paragraphs;
 }
 
 function describeSkipped(pages: number[]): string {
@@ -218,7 +282,7 @@ async function open(load: () => Promise<Uint8Array | null>, name: string): Promi
     setStatus('Opening the PDF…');
     const bytes = await load();
     if (bytes === null) return;
-    await extract(bytes);
+    await show(bytes);
     playButton.hidden = false;
     startReading();
   } catch (error) {
@@ -255,7 +319,18 @@ function main(): void {
     openFile(file);
   });
   window.addEventListener('pagehide', () => {
-    void current?.destroy();
+    void closeDocument();
+  });
+  zoomOut.addEventListener('click', () => setZoom(stepZoom(zoom, -1)));
+  zoomIn.addEventListener('click', () => setZoom(stepZoom(zoom, 1)));
+  zoomFit.addEventListener('click', () => setZoom('fit'));
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+  // Window resizes and browser zoom (which changes devicePixelRatio) both fire resize.
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (views.length > 0) applyZoom();
+    }, 150);
   });
 
   const { src, token } = parseReaderParams(location.search);

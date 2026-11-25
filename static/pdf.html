@@ -6,6 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PDF reader · Read Sparrow</title>
     <link rel="stylesheet" href="ui.css" />
+    <!-- pdf.js's own text-layer rules, copied unmodified from pdfjs-dist by the build. -->
+    <link rel="stylesheet" href="pdfjs/text_layer.css" />
   </head>
   <body class="reader">
     <!-- Everything in the banner is page chrome: the content script skips role=banner, buttons
@@ -15,6 +17,12 @@
       <div class="reader-title">
         <span class="reader-name" id="doc-name">PDF reader</span>
         <span class="reader-status" id="status" role="status" aria-live="polite">Choose a PDF to read it aloud.</span>
+      </div>
+      <div class="reader-zoom" id="zoom" role="group" aria-label="Zoom" hidden>
+        <button type="button" id="zoom-out" class="button quiet icon" aria-label="Zoom out" title="Zoom out">−</button>
+        <span class="reader-zoom-level" id="zoom-level" aria-live="polite">100%</span>
+        <button type="button" id="zoom-in" class="button quiet icon" aria-label="Zoom in" title="Zoom in">+</button>
+        <button type="button" id="zoom-fit" class="button quiet" aria-pressed="true">Fit width</button>
       </div>
       <div class="reader-actions">
         <button type="button" id="allow" class="button primary" hidden>Allow</button>

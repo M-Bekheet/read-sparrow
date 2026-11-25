@@ -3,7 +3,8 @@
  *
  * The build passes the npm packages esbuild's metafile reports as inputs; this module adds the
  * components that are not npm inputs (code bundled inside another package's dist, the ONNX Runtime
- * WASM files copied into dist/ort, and the model data downloaded at runtime), then writes:
+ * WASM files copied into dist/ort, pdf.js's fonts and decoders copied into dist/pdfjs, and the
+ * model data downloaded at runtime), then writes:
  *   - dist/third-party-licenses.html (shipped, linked from the options page)
  *   - THIRD_PARTY_LICENSES.md (repository, `npm run licenses`)
  */
@@ -66,7 +67,59 @@ const EXTRA = [
     textFrom: 'node_modules/phonemizer/LICENSE',
     note: 'Apache License 2.0 (same text as the phonemizer entry above).',
   },
+  {
+    name: 'pdf.js standard fonts: Foxit (pdfjs/standard_fonts/Foxit*.pfb)',
+    how: 'Copied unmodified from pdfjs-dist; used by the PDF reader for PDFs that do not embed Times, Courier, Symbol or Dingbats.',
+    license: 'BSD-3-Clause',
+    url: 'https://pdfium.googlesource.com/pdfium/',
+    textFrom: ['node_modules/pdfjs-dist/standard_fonts/LICENSE_FOXIT'],
+  },
+  {
+    name: 'pdf.js standard fonts: Liberation Sans (pdfjs/standard_fonts/LiberationSans-*.ttf)',
+    how:
+      'Font files copied unmodified from pdfjs-dist and loaded as data by the PDF reader for PDFs that ' +
+      'do not embed Helvetica/Arial. Distributed alongside the extension as separate files.',
+    license: 'GPL-2.0 with font exception',
+    url: 'https://github.com/liberationfonts/liberation-fonts',
+    textFrom: ['node_modules/pdfjs-dist/standard_fonts/LICENSE_LIBERATION'],
+  },
+  {
+    name: 'OpenJPEG (pdfjs/wasm/openjpeg.wasm)',
+    how: 'JPEG 2000 image decoder compiled to WebAssembly, copied unmodified from pdfjs-dist.',
+    license: 'BSD-2-Clause (decoder); Apache-2.0 (pdf.js wrapper)',
+    url: 'https://github.com/uclouvain/openjpeg',
+    textFrom: ['node_modules/pdfjs-dist/wasm/LICENSE_OPENJPEG', 'node_modules/pdfjs-dist/wasm/LICENSE_PDFJS_OPENJPEG'],
+  },
+  {
+    name: 'PDFium JBIG2 decoder (pdfjs/wasm/jbig2.wasm)',
+    how: 'JBIG2 image decoder compiled to WebAssembly, copied unmodified from pdfjs-dist.',
+    license: 'BSD-3-Clause (decoder); Apache-2.0 (pdf.js wrapper)',
+    url: 'https://pdfium.googlesource.com/pdfium/',
+    textFrom: ['node_modules/pdfjs-dist/wasm/LICENSE_JBIG2', 'node_modules/pdfjs-dist/wasm/LICENSE_PDFJS_JBIG2'],
+  },
+  {
+    name: 'qcms (pdfjs/wasm/qcms_bg.wasm)',
+    how: 'Color management compiled to WebAssembly, copied unmodified from pdfjs-dist.',
+    license: 'MIT (qcms); Apache-2.0 (pdf.js wrapper)',
+    url: 'https://github.com/FirefoxGraphics/qcms',
+    textFrom: ['node_modules/pdfjs-dist/wasm/LICENSE_QCMS', 'node_modules/pdfjs-dist/wasm/LICENSE_PDFJS_QCMS'],
+  },
+  {
+    name: 'CGATS001 ICC color profile (pdfjs/iccs/)',
+    how: 'Copied unmodified from pdfjs-dist; used by the PDF reader for CMYK colors.',
+    license: 'CC0-1.0',
+    url: 'https://github.com/mozilla/pdf.js',
+    note: 'Public domain dedication (CC0 1.0 Universal); the full text ships as pdfjs/iccs/LICENSE.',
+  },
 ];
+
+async function extraText(root, extra) {
+  if (extra.note !== undefined) return extra.note;
+  if (extra.text !== undefined) return extra.text;
+  const files = Array.isArray(extra.textFrom) ? extra.textFrom : [extra.textFrom];
+  const texts = await Promise.all(files.map(async (file) => (await readFile(join(root, file), 'utf8')).trim()));
+  return texts.join('\n\n----------------------------------------\n\n');
+}
 
 const KNOWN_TEXT = {
   'onnxruntime-web': MIT_MICROSOFT,
@@ -101,10 +154,7 @@ export async function collectLicenses(root, packages) {
     });
   }
   for (const extra of EXTRA) {
-    entries.push({
-      ...extra,
-      text: extra.note ?? extra.text ?? (await readFile(join(root, extra.textFrom), 'utf8')).trim(),
-    });
+    entries.push({ ...extra, text: await extraText(root, extra) });
   }
   return entries;
 }

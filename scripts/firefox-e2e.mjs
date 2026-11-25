@@ -178,6 +178,12 @@ const checks = [
     await h.activate(url);
     await h.poll('reader with 3 pages', () => h.evaluate(tab, () => location.pathname.endsWith('/pdf.html') && document.querySelectorAll('.reader-page').length === 3));
     await h.poll('playing', () => h.evaluate(tab, () => window.__readAloudTest?.snapshot()?.state === 'playing'));
+    // Drawn by pdf.js on a canvas, highlighted on its text layer.
+    await h.poll('page drawn', () => h.evaluate(tab, () => (document.querySelector('.reader-page canvas')?.width ?? 0) > 0));
+    await h.poll('highlight on the text layer', () => h.evaluate(tab, () => {
+      const range = [...(CSS.highlights.get('read-sparrow-sentence') ?? [])][0];
+      return range !== undefined && range.startContainer.parentElement?.closest('.textLayer') !== null;
+    }));
     await h.evaluate(tab, () => { for (let i = 0; i < 8; i += 1) window.__readAloudTest?.next(); return true; });
     await h.poll('finished', () => h.evaluate(tab, () => window.__readAloudTest?.snapshot()?.state === 'finished'));
   }],

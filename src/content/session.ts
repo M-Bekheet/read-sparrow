@@ -514,7 +514,7 @@ export class Session {
     }
 
     // Exactly one layout read per sentence change, reused by auto-scroll.
-    const rect = changed && result?.status === 'ok' ? result.range.getBoundingClientRect() : null;
+    const rect = changed && result?.status === 'ok' ? readingRect(result.range, this.window.innerHeight) : null;
     this.autoScroll?.update(rect, message.sentenceId, sentence.blockStart);
 
     if (this.pendingSelectionClear === message.sentenceId) {
@@ -1166,4 +1166,15 @@ export class Session {
   private readonly handlePageHide = (): void => {
     this.teardown({ notify: true });
   };
+}
+
+/**
+ * The part of a sentence auto-scroll keeps in view. Usually its bounding box; when that is taller
+ * than half the window (a sentence running from the bottom of one PDF column to the top of the
+ * next spans the whole page), the first line, so the page doesn't jump to the gap between them.
+ */
+export function readingRect(range: Range, viewportHeight: number): DOMRect {
+  const rect = range.getBoundingClientRect();
+  if (rect.height <= viewportHeight / 2) return rect;
+  return range.getClientRects()[0] ?? rect;
 }

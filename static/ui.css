@@ -1077,35 +1077,74 @@ body.reader {
   outline-offset: 2px;
 }
 
-.reader-doc {
-  max-width: 72ch;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-5) var(--space-7);
+.reader-zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.reader-zoom .button.icon {
+  min-width: 36px;
+  padding: 0;
   font-size: var(--text-md);
-  line-height: 1.65;
 }
 
-.reader-page + .reader-page {
-  margin-top: var(--space-6);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--line);
+.reader-zoom .button[aria-pressed='true'] {
+  background: var(--accent-wash);
 }
 
-/* The page number is generated content, so it is not part of the text that is read aloud. */
-.reader-page::before {
-  content: 'Page ' attr(data-page);
-  display: block;
-  margin-bottom: var(--space-3);
+.reader-zoom-level {
+  min-width: 4.5ch;
   color: var(--ink-soft);
   font-size: var(--text-xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
-.reader-page h2 {
-  margin: var(--space-5) 0 var(--space-3);
-  font-size: var(--text-lg);
-  line-height: 1.3;
+/*
+ * The document: pages as pdf.js draws them, centered on a neutral backdrop. --total-scale-factor
+ * (CSS px per PDF point, set by the reader's zoom) sizes every page and its text layer.
+ */
+.reader-doc {
+  --total-scale-factor: 1.333;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-4) var(--space-7);
+  background: var(--paper);
+}
+
+.reader-page {
+  position: relative;
+  flex: none;
+  width: calc(var(--total-scale-factor) * var(--page-width));
+  height: calc(var(--total-scale-factor) * var(--page-height));
+  /* The page itself is white whatever the theme: the PDF keeps its own look. */
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+}
+
+.reader-page > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Paragraph wrappers around text-layer spans: no box, no inherited heading font. */
+.reader-page .textLayer > .markedContent {
+  margin: 0;
+  font: inherit;
+}
+
+.reader-doc:has(.reader-empty) {
+  display: block;
+  max-width: 72ch;
+  margin: 0 auto;
+  background: none;
 }
 
 .reader-empty .drop {

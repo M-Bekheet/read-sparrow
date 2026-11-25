@@ -238,9 +238,57 @@ async function copyStatic() {
   await copyFile(join(ROOT, 'LICENSE'), join(DIST, 'LICENSE.txt'));
 }
 
-async function copyPdfWorker() {
-  await mkdir(join(DIST, 'pdfjs'), { recursive: true });
-  await copyFile(join(PDFJS_DIR, PDFJS_WORKER), join(DIST, 'pdfjs', PDFJS_WORKER));
+/**
+ * pdf.js assets the reader loads from the extension (never from the network): the worker, the
+ * standard fonts (for PDFs that don't embed Helvetica/Times/…), the WebAssembly image decoders
+ * (JPEG 2000, JBIG2) and color-management module, the ICC profile, and the text-layer rules of
+ * pdf_viewer.css. The QuickJS scripting engine and the non-WASM decoder fallbacks are left out.
+ */
+const PDFJS_ROOT = join(ROOT, 'node_modules', 'pdfjs-dist');
+const PDFJS_ASSET_DIRS = {
+  standard_fonts: (name) => /\.(pfb|ttf)$|^LICENSE/.test(name),
+  wasm: (name) => /^(openjpeg|jbig2|qcms_bg)\.wasm$|^LICENSE_(OPENJPEG|JBIG2|QCMS|PDFJS_OPENJPEG|PDFJS_JBIG2|PDFJS_QCMS)$/.test(name),
+  iccs: () => true,
+};
+
+/**
+ * The first `.textLayer { … }` block and the `[data-main-rotation]` rules of pdf_viewer.css, verbatim.
+ * The rest of that file styles pdf.js's full viewer UI, which the reader does not use.
+ */
+function extractTextLayerCss(css) {
+  const blocks = [];
+  const take = (start) => {
+    let depth = 0;
+    for (let index = css.indexOf('{', start); index < css.length; index += 1) {
+      if (css[index] === '{') depth += 1;
+      else if (css[index] === '}' && (depth -= 1) === 0) return css.slice(start, index + 1);
+    }
+    throw new Error('Unbalanced braces in pdf_viewer.css');
+  };
+  // The first .textLayer block is the layer itself; later ones style the annotation editor.
+  const layer = /^\.textLayer \{/m.exec(css);
+  if (layer === null) throw new Error('pdf_viewer.css has no .textLayer rule; check the pdfjs-dist version');
+  blocks.push(take(layer.index));
+  for (const match of css.matchAll(/^\[data-main-rotation="\d+"\] \{/gm)) blocks.push(take(match.index));
+  return blocks.join('\n\n');
+}
+
+async function copyPdfAssets() {
+  const target = join(DIST, 'pdfjs');
+  await mkdir(target, { recursive: true });
+  await copyFile(join(PDFJS_DIR, PDFJS_WORKER), join(target, PDFJS_WORKER));
+  for (const [dir, keep] of Object.entries(PDFJS_ASSET_DIRS)) {
+    await mkdir(join(target, dir), { recursive: true });
+    for (const name of await readdir(join(PDFJS_ROOT, dir))) {
+      if (keep(name)) await copyFile(join(PDFJS_ROOT, dir, name), join(target, dir, name));
+    }
+  }
+  const viewerCss = await readFile(join(PDFJS_ROOT, 'web', 'pdf_viewer.css'), 'utf8');
+  const license = viewerCss.slice(0, viewerCss.indexOf('*/') + 2);
+  await writeFile(
+    join(target, 'text_layer.css'),
+    `${license}\n\n/* Text-layer rules from pdfjs-dist/web/pdf_viewer.css, unmodified. */\n\n${extractTextLayerCss(viewerCss)}\n`,
+  );
 }
 
 async function copyOrt() {
@@ -264,7 +312,7 @@ function scheduleCopy() {
   copyQueue = copyQueue.then(async () => {
     await copyStatic();
     await copyOrt();
-    await copyPdfWorker();
+    await copyPdfAssets();
   });
   return copyQueue;
 }
@@ -300,7 +348,7 @@ function buildOptions(entry, outfile, format) {
 }
 
 async function summarize() {
-  const files = ['manifest.json', 'background.js', 'content.js', 'offscreen.html', 'offscreen.js', 'engine-worker.js', 'popup.html', 'options.html', 'pdf.html', 'pdf.js', `pdfjs/${PDFJS_WORKER}`];
+  const files = ['manifest.json', 'background.js', 'content.js', 'offscreen.html', 'offscreen.js', 'engine-worker.js', 'popup.html', 'options.html', 'pdf.html', 'pdf.js', `pdfjs/${PDFJS_WORKER}`, 'pdfjs/text_layer.css', 'pdfjs/wasm/openjpeg.wasm', 'pdfjs/standard_fonts/FoxitSerif.pfb', 'pdfjs/iccs/CGATS001Compat-v2-micro.icc'];
   for (const file of files) {
     try {
       const info = await stat(join(DIST, file));
@@ -338,7 +386,7 @@ async function main() {
   );
   await copyStatic();
   await copyOrt();
-  await copyPdfWorker();
+  await copyPdfAssets();
   // License notices for exactly the npm packages that ended up in the bundles.
   const packages = new Set();
   for (const result of results) {
