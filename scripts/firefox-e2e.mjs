@@ -53,7 +53,11 @@ async function harness({ hosts = true } = {}) {
   const origin = `http://127.0.0.1:${server.address().port}`;
 
   const port = 9800 + Math.floor(Math.random() * 400);
-  const ff = spawn(FIREFOX, ['--remote-debugging-port', String(port), '--profile', profile, '--no-remote', '--headless'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const ff = spawn(FIREFOX, ['--remote-debugging-port', String(port), '--profile', profile, '--no-remote', '--headless'], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    // Firefox >= 160 gates BiDi access to privileged (extension) contexts behind this variable.
+    env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' },
+  });
   await new Promise((ok, fail) => {
     const timer = setTimeout(() => fail(new Error('Firefox did not start WebDriver BiDi')), 30_000);
     ff.stderr.on('data', (d) => { if (String(d).includes('WebDriver BiDi listening')) { clearTimeout(timer); ok(); } });
