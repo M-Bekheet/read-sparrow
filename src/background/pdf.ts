@@ -9,7 +9,9 @@
  * wrapper document can fetch the PDF same-origin (with the user's cookies) — no host permission
  * and no prompt. The same injection doubles as the PDF test (`document.contentType`), so PDFs
  * without ".pdf" in the URL are recognised too. Large files and failures fall back to the reader
- * fetching the URL itself (per-site permission, asked in the reader).
+ * fetching the URL itself (per-site permission, asked in the reader). A local file:// PDF always
+ * takes that path: the tab cannot fetch or XHR its own file:// URL (measured, even with file
+ * access on), so the reader asks once for the optional `file:///*` permission and reads it itself.
  *
  * Firefox: injection is impossible on PDF tabs, so the reader fetches the URL and asks the user
  * for that one site's permission first (optional_host_permissions) when needed.

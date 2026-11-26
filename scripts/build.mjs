@@ -189,9 +189,10 @@ async function checkManifest() {
   if ('host_permissions' in manifest) {
     throw new Error('manifest.json must not declare host_permissions');
   }
-  // Optional, per-site, granted only by a click in the PDF reader (PERMISSIONS.md).
-  if (JSON.stringify(manifest.optional_host_permissions) !== JSON.stringify(['http://*/*', 'https://*/*'])) {
-    throw new Error('manifest.json optional_host_permissions must be exactly http://*/* and https://*/*');
+  // Optional, per-site (or local files, Chrome only; the Firefox manifest drops it), granted only by
+  // a click in the PDF reader (PERMISSIONS.md).
+  if (JSON.stringify(manifest.optional_host_permissions) !== JSON.stringify(['http://*/*', 'https://*/*', 'file:///*'])) {
+    throw new Error('manifest.json optional_host_permissions must be exactly http://*/*, https://*/* and file:///*');
   }
   // ORT's WASM thread pool needs SharedArrayBuffer, i.e. cross-origin isolation of the offscreen
   // document (and therefore of its engine worker). Losing these keys silently makes WASM

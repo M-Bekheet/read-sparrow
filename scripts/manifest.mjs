@@ -15,7 +15,8 @@ export const FIREFOX_MIN_VERSION = '140.0';
  * The Firefox manifest, derived from the Chrome template:
  *   - background: an event page (`scripts`); Firefox has no extension service workers. The page
  *     hosts offscreen.html in an iframe (src/background/offscreen.ts) instead of chrome.offscreen.
- *   - drops `offscreen` (no such permission), `minimum_chrome_version`, and the COOP/COEP keys
+ *   - drops `offscreen` (no such permission), the optional `file:///*` host (Firefox doesn't let
+ *     extensions read local files; the reader uses the file picker there), `minimum_chrome_version`, and the COOP/COEP keys
  *     (Chrome-only; Firefox extension pages are not cross-origin isolated, so WASM runs one thread).
  *   - options_ui instead of options_page (same page, opened in a tab).
  *   - browser_specific_settings.gecko: the add-on ID (required for MV3 on AMO), the minimum
@@ -25,6 +26,7 @@ export function firefoxManifest(chrome) {
   const manifest = structuredClone(chrome);
   manifest.background = { scripts: [chrome.background.service_worker], type: 'module' };
   manifest.permissions = chrome.permissions.filter((permission) => permission !== 'offscreen');
+  manifest.optional_host_permissions = chrome.optional_host_permissions.filter((host) => !host.startsWith('file:'));
   delete manifest.minimum_chrome_version;
   delete manifest.cross_origin_embedder_policy;
   delete manifest.cross_origin_opener_policy;

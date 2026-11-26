@@ -28,7 +28,10 @@ const EXPECTED_PERMISSIONS = {
   chrome: ['activeTab', 'offscreen', 'scripting', 'storage', 'unlimitedStorage'],
   firefox: ['activeTab', 'scripting', 'storage', 'unlimitedStorage'],
 };
-const EXPECTED_OPTIONAL_HOSTS = ['http://*/*', 'https://*/*'];
+const EXPECTED_OPTIONAL_HOSTS = {
+  chrome: ['http://*/*', 'https://*/*', 'file:///*'],
+  firefox: ['http://*/*', 'https://*/*'],
+};
 const OUT_DIRS = { chrome: 'dist', firefox: 'dist-firefox' };
 /** Zip entries get a fixed timestamp so a package depends only on the file contents. */
 const MTIME = new Date('2026-01-01T00:00:00Z');
@@ -94,9 +97,10 @@ async function packageBrowser(browser, version) {
   if ((manifest.host_permissions ?? []).length > 0) {
     throw new Error('Refusing to package: host permissions are not allowed (activeTab only)');
   }
-  // The PDF reader asks for one site at a time, on a click; nothing is granted at install.
-  if (JSON.stringify(manifest.optional_host_permissions ?? []) !== JSON.stringify(EXPECTED_OPTIONAL_HOSTS)) {
-    throw new Error('Refusing to package: optional_host_permissions differ from PERMISSIONS.md');
+  // The PDF reader asks for one site (or, in Chrome, local files) at a time, on a click; nothing
+  // is granted at install.
+  if (JSON.stringify(manifest.optional_host_permissions ?? []) !== JSON.stringify(EXPECTED_OPTIONAL_HOSTS[browser])) {
+    throw new Error(`Refusing to package ${browser}: optional_host_permissions differ from PERMISSIONS.md`);
   }
   if (browser === 'firefox' && JSON.stringify(manifest.browser_specific_settings?.gecko?.data_collection_permissions) !== '{"required":["none"]}') {
     throw new Error('Refusing to package firefox: data_collection_permissions must declare no data collection');

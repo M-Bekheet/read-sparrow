@@ -12,6 +12,7 @@ user's computer.
 | `activeTab`, `scripting`, `storage`, `unlimitedStorage` | yes | yes |
 | `offscreen` | yes | no (no such API; the background page hosts the playback document) |
 | optional `http://*/*`, `https://*/*` | yes (fallback only) | yes |
+| optional `file:///*` | yes (local PDFs only) | no (Firefox extensions cannot read local files) |
 | `host_permissions` | none | none |
 | `data_collection_permissions` | n/a | `{ "required": ["none"] }` |
 
@@ -52,8 +53,17 @@ extensions into its PDF viewer; in Chrome only for PDFs over 40 MB or when copyi
 fails), the reader shows an "Allow <site>" button. Clicking it asks the browser for permission for
 **that one site** (`https://<site>/*`), so the reader can download the PDF the user is already
 looking at. The PDF is processed on the computer and never sent anywhere. Users can revoke each site
-in the browser's extension settings at any time. Local files are read through a file picker and
-need no permission.
+in the browser's extension settings at any time.
+
+### Optional host permission: `file:///*` (Chrome only)
+**Nothing is granted at install.** When the user clicks the toolbar button on a PDF opened from
+their computer (`file://`), the PDF tab cannot copy its own file, so the reader shows an "Allow
+local files" button. Clicking it asks Chrome for permission to read local files, so the reader can
+open the PDF the user is already looking at. Chrome additionally requires the user to turn on
+"Allow access to file URLs" for the extension; nothing is read without both. Files are only read
+when the user asks to read that PDF, are processed on the computer and never sent anywhere. The
+permission can be revoked in the extension settings at any time. Without it, local files can still
+be opened through the reader's file picker, which needs no permission (the only way in Firefox).
 
 ## Other manifest keys
 

@@ -9,7 +9,7 @@
     "type": "module"
   },
   "permissions": ["activeTab", "scripting", "offscreen", "storage", "unlimitedStorage"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*", "file:///*"],
   "action": {
     "default_title": "Read Sparrow",
     "default_icon": {

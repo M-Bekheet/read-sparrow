@@ -40,4 +40,9 @@ describe('per-browser manifests', () => {
     }
     expect(firefox.host_permissions).toBeUndefined();
   });
+
+  it('asks for local files only in Chrome (Firefox extensions cannot read them)', () => {
+    expect(chrome.optional_host_permissions).toEqual(['http://*/*', 'https://*/*', 'file:///*']);
+    expect(firefox.optional_host_permissions).toEqual(['http://*/*', 'https://*/*']);
+  });
 });

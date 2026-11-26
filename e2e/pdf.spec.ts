@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /**
  * PDF reader end-to-end tests (fake-engine build, Chrome).
@@ -175,6 +175,38 @@ test('the reader opens a chosen local file without any permission', async () => 
     await expect(page.locator('#status')).toHaveText('Choose a PDF to read it aloud.');
     await page.locator('#choose').setInputFiles(join(FIXTURES, 'article.pdf'));
     await expect(page.locator('.reader-page')).toHaveCount(3);
+    await expect.poll(() => state(page), { timeout: 20_000 }).toBe('playing');
+  } finally {
+    await shutdown(harness);
+  }
+});
+
+test('a toolbar click on a local PDF (file://) opens it in the reader, which reads the file itself', async () => {
+  const harness = await launch();
+  try {
+    // "Allow access to file URLs" on (the test copy's <all_urls> stands in for the optional
+    // file:///* grant). Toggling it restarts the extension.
+    const settings = await harness.context.newPage();
+    await settings.goto('chrome://extensions');
+    await settings.evaluate(async (extensionId) => {
+      const api = (chrome as unknown as { developerPrivate: { updateExtensionConfiguration(update: object): Promise<void> } }).developerPrivate;
+      await api.updateExtensionConfiguration({ extensionId, fileAccess: true });
+    }, harness.extensionId);
+    await settings.close();
+    await expect.poll(() => harness.context.serviceWorkers().length, { timeout: 20_000 }).toBeGreaterThan(0);
+
+    const page = await harness.context.newPage();
+    const url = pathToFileURL(join(FIXTURES, 'article.pdf')).href;
+    await page.goto(url);
+    await activate(harness, url);
+
+    await expect.poll(() => page.url(), { timeout: 20_000 }).toContain(`chrome-extension://${harness.extensionId}/pdf.html`);
+    // The tab cannot fetch its own file:// URL, so there is no handoff token; the reader fetched it.
+    const reader = new URL(page.url());
+    expect(reader.searchParams.get('h')).toBeNull();
+    expect(reader.searchParams.get('src')).toBe(url);
+    await expect(page.locator('.reader-page')).toHaveCount(3);
+    await expect(page.locator('#allow')).toBeHidden();
     await expect.poll(() => state(page), { timeout: 20_000 }).toBe('playing');
   } finally {
     await shutdown(harness);

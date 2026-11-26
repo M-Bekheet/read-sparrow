@@ -8,7 +8,8 @@
  *   1. a handoff token (Chrome read the PDF out of the tab with activeTab; background/pdf.ts);
  *   2. fetching `src` from this page, which works when the server allows it or when the user has
  *      granted Read Sparrow that one site (optional host permission, asked here with a button);
- *   3. a file the user chooses or drops (local files, and anything the first two cannot reach).
+ *      in Chrome also a local file:// PDF, once the user allows local files (`file:///*`);
+ *   3. a file the user chooses or drops (anything the first two cannot reach).
  *
  * Privacy and safety: the bytes and the text stay in this page and the pdf.js worker. Text is put
  * into the DOM with textContent only (pdf.js's text layer). pdf.js runs with XFA and scripting off;
@@ -77,10 +78,16 @@ class Superseded extends Error {}
 
 // --- getting the bytes ---------------------------------------------------------------------
 
-function originPattern(src: string): string | null {
+/** Chrome: local files need the optional `file:///*` permission and "Allow access to file URLs". */
+const LOCAL_FILES = 'file:///*';
+
+/** The optional host permission that lets this page fetch `src`, or null when none can. */
+function permissionPattern(src: string): string | null {
   try {
     const url = new URL(src);
-    return url.protocol === 'http:' || url.protocol === 'https:' ? `${url.protocol}//${url.hostname}/*` : null;
+    if (url.protocol === 'http:' || url.protocol === 'https:') return `${url.protocol}//${url.hostname}/*`;
+    if (__BROWSER__ === 'chrome' && url.protocol === 'file:') return LOCAL_FILES;
+    return null;
   } catch {
     return null;
   }
@@ -92,43 +99,63 @@ async function fetchPdf(src: string): Promise<Uint8Array> {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-/** Fetches `src`, asking for that one site's permission first when the browser requires it. */
+const FILE_ACCESS_OFF =
+  'Chrome could not open this local file. Turn on “Allow access to file URLs” for Read Sparrow (Manage extension), or choose the file with “Open a PDF file”.';
+
+/**
+ * Fetches `src`, asking for that one site's permission first when the browser requires it. Local
+ * files (Chrome): the PDF tab cannot fetch its own file:// URL, so the toolbar click lands here
+ * without bytes; this page reads the file once the user allows local files (one time).
+ */
 async function bytesFromUrl(src: string): Promise<Uint8Array | null> {
-  const pattern = originPattern(src);
+  const pattern = permissionPattern(src);
   if (pattern === null) {
-    // file:// (and anything else) cannot be fetched by an extension page.
+    // Firefox file:// (and anything else) cannot be fetched by an extension page.
     setStatus(
       `${BROWSER_NAME} doesn't let extensions open local files directly. Choose the file with “Open a PDF file” (it stays on this computer).`,
     );
     return null;
   }
+  const local = pattern === LOCAL_FILES;
   try {
     return await fetchPdf(src);
   } catch (error) {
     if (error instanceof ReaderError) throw error;
     if (await chrome.permissions.contains({ origins: [pattern] })) {
-      throw new ReaderError('The PDF could not be downloaded. Check the connection, or save the file and open it here.');
+      throw new ReaderError(
+        local ? FILE_ACCESS_OFF : 'The PDF could not be downloaded. Check the connection, or save the file and open it here.',
+      );
     }
   }
-  // Not allowed yet: the user grants just this site, with a click (permissions.request needs one).
-  const host = new URL(src).hostname;
-  setStatus(`To read this PDF, allow Read Sparrow to download files from ${host}. Nothing is sent anywhere.`);
+  // Not allowed yet: the user grants just this site (or local files), with a click
+  // (permissions.request needs one).
+  const host = local ? null : new URL(src).hostname;
+  setStatus(
+    host === null
+      ? 'To read this PDF, allow Read Sparrow to open local files. The file stays on this computer.'
+      : `To read this PDF, allow Read Sparrow to download files from ${host}. Nothing is sent anywhere.`,
+  );
   allowButton.hidden = false;
-  allowButton.textContent = `Allow ${host}`;
+  allowButton.textContent = host === null ? 'Allow local files' : `Allow ${host}`;
   return new Promise((resolve, reject) => {
     allowButton.onclick = () => {
       void chrome.permissions.request({ origins: [pattern] }).then(
         async (granted) => {
           if (!granted) {
-            setStatus('Permission not given. You can still save the PDF and open it with “Open a PDF file”.');
+            setStatus(
+              local
+                ? 'Permission not given. You can still open the file with “Open a PDF file”.'
+                : 'Permission not given. You can still save the PDF and open it with “Open a PDF file”.',
+            );
             return;
           }
           allowButton.hidden = true;
-          setStatus('Downloading the PDF…');
+          setStatus(local ? 'Opening the PDF…' : 'Downloading the PDF…');
           try {
             resolve(await fetchPdf(src));
           } catch (error) {
-            reject(error instanceof Error ? error : new Error(String(error)));
+            if (local && !(error instanceof ReaderError)) reject(new ReaderError(FILE_ACCESS_OFF));
+            else reject(error instanceof Error ? error : new Error(String(error)));
           }
         },
         (error: unknown) => reject(error instanceof Error ? error : new Error(String(error))),

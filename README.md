@@ -172,7 +172,7 @@ scripts/          build, per-browser manifest, package, probes, Firefox e2e, lic
 - Model files come from a pinned Hugging Face revision. They download in 8 MB resumable chunks, are
   checked against SHA-256 hashes, and are then kept in the Cache API.
 - Permissions: `activeTab`, `scripting`, `storage`, `unlimitedStorage`, plus `offscreen` in Chrome,
-  and optional per-site host permissions requested only by the PDF reader. See
+  and optional per-site host permissions (in Chrome also local files) requested only by the PDF reader. See
   [PERMISSIONS.md](PERMISSIONS.md).
 
 Engineering notes for contributors: [AGENTS.md](AGENTS.md). Product spec: [docs/PRD.md](docs/PRD.md).
