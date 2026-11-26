@@ -25,6 +25,8 @@ describe('settings defaults', () => {
     expect(DEFAULT_LOCAL_SETTINGS).toEqual({
       modelDownloaded: false,
       playerPosition: null,
+      playerMinimized: false,
+      bubblePosition: null,
       idleUnloadMin: 5,
       successfulSessions: 0,
       ratingPromptDone: false,
@@ -89,6 +91,8 @@ describe('settings defaults', () => {
     expect(normalizeLocalSettings({ backend: 'wasm', modelVariant: 'fp32', gpuFailed: true, modelDownloaded: true })).toEqual({
       modelDownloaded: true,
       playerPosition: null,
+      playerMinimized: false,
+      bubblePosition: null,
       idleUnloadMin: 5,
       successfulSessions: 0,
       ratingPromptDone: false,
@@ -96,6 +100,25 @@ describe('settings defaults', () => {
     expect(normalizeLocalSettings({ playerPosition: { x: 12, y: 8 } }).playerPosition).toEqual({ x: 12, y: 8 });
     expect(normalizeLocalSettings({ playerPosition: { x: 'left', y: 8 } }).playerPosition).toBeNull();
     expect(normalizeLocalSettings({ playerPosition: { x: Number.NaN, y: 0 } }).playerPosition).toBeNull();
+  });
+
+  it('normalizes the minimized player state and the bubble position', () => {
+    const normalized = normalizeLocalSettings({
+      playerMinimized: true,
+      bubblePosition: { x: 900, y: 600 },
+    });
+    expect(normalized.playerMinimized).toBe(true);
+    expect(normalized.bubblePosition).toEqual({ x: 900, y: 600 });
+
+    // Anything but a real boolean means "not minimized"; the next session opens the bar.
+    expect(normalizeLocalSettings({ playerMinimized: 'yes' }).playerMinimized).toBe(false);
+    expect(normalizeLocalSettings({ playerMinimized: 1 }).playerMinimized).toBe(false);
+
+    // Bubble positions use the same validation as the bar position.
+    expect(normalizeLocalSettings({ bubblePosition: { x: 1, y: 2 } }).bubblePosition).toEqual({ x: 1, y: 2 });
+    expect(normalizeLocalSettings({ bubblePosition: { x: 'a', y: 2 } }).bubblePosition).toBeNull();
+    expect(normalizeLocalSettings({ bubblePosition: { x: 1, y: Number.POSITIVE_INFINITY } }).bubblePosition).toBeNull();
+    expect(normalizeLocalSettings({ bubblePosition: 'corner' }).bubblePosition).toBeNull();
   });
 
   it('narrows overrides and engine preferences', () => {

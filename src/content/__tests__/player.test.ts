@@ -21,6 +21,7 @@ const baseInput: PlayerViewInput = {
   speed: 1,
   autoScrollPaused: false,
   theme: 'light',
+  minimized: false,
 };
 
 function view(overrides: Partial<PlayerViewInput> = {}): PlayerView {
@@ -56,6 +57,7 @@ describe('Player', () => {
       document: page.document,
       window: page.window as unknown as Window,
       position,
+      bubblePosition: null,
       onAction: (action) => actions.push(action),
     });
     player.mount();
@@ -78,7 +80,7 @@ describe('Player', () => {
     expect(player.hostElement.shadowRoot).toBeNull();
   });
 
-  it('renders exactly the seven toolbar controls with accessible names (UI-2)', () => {
+  it('renders the eight toolbar controls with accessible names (UI-2)', () => {
     const buttons = toolbarButtons();
     expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
       'Previous paragraph',
@@ -87,12 +89,16 @@ describe('Player', () => {
       'Voice and language: English, Eleanor',
       'Speed: 1.0x',
       'Settings',
+      'Minimize player',
       'Stop reading',
     ]);
     for (const button of buttons) {
       expect(button.tagName).toBe('BUTTON');
       expect(button.type).toBe('button');
     }
+    // Minimize sits directly before close.
+    expect(buttons[6]?.dataset['action']).toBe('minimize');
+    expect(buttons[7]?.dataset['action']).toBe('close');
   });
 
   it('mirrors playback state on the primary button', () => {
@@ -133,7 +139,7 @@ describe('Player', () => {
     click(page, buttons[1] ?? null);
     click(page, buttons[2] ?? null);
     click(page, buttons[5] ?? null);
-    click(page, buttons[6] ?? null);
+    click(page, buttons[7] ?? null);
     expect(actions).toEqual([
       { type: 'previous' },
       { type: 'togglePlay' },
@@ -335,6 +341,7 @@ describe('Player', () => {
       document: page.document,
       window: page.window as unknown as Window,
       position: null,
+      bubblePosition: null,
       onAction: (action) => actions.push(action),
     });
     compact.mount();
@@ -376,6 +383,200 @@ describe('Player', () => {
       expect(action.position.x).toBeGreaterThan(0);
       expect(action.position.y).toBe(12);
     }
+  });
+
+  it('expands back to where the bar was dragged, not where the session started', () => {
+    const panel = player.shadowRoot.querySelector<HTMLElement>('.panel');
+    if (panel === null) throw new Error('no panel');
+    const pointer = (type: string, clientX: number) =>
+      new page.window.PointerEvent(type, { bubbles: true, button: 0, clientX, pointerId: 1 }) as unknown as Event;
+    panel.dispatchEvent(pointer('pointerdown', 400));
+    player.hostElement.dispatchEvent(pointer('pointermove', 520));
+    player.hostElement.dispatchEvent(pointer('pointerup', 520));
+    const dragged = player.hostElement.style.left;
+    expect(dragged).not.toBe('50%');
+
+    player.render(view({ minimized: true }));
+    player.render(view({ minimized: false }));
+    expect(player.hostElement.style.left).toBe(dragged);
+  });
+
+  it('minimizes to the floating bubble and expands back with focus and announcements', () => {
+    const shadow = player.shadowRoot;
+    const panel = shadow.querySelector<HTMLElement>('.panel');
+    const bubble = shadow.querySelector<HTMLElement>('.bubble');
+    expect(bubble?.hidden).toBe(true);
+
+    click(page, shadow.querySelector('[data-action="minimize"]'));
+    expect(actions).toEqual([{ type: 'minimize' }]);
+
+    // The session persists the choice and re-renders the view as minimized.
+    player.render(view({ minimized: true }));
+    expect(panel?.hidden).toBe(true);
+    expect(bubble?.hidden).toBe(false);
+    expect(player.height()).toBe(0);
+    expect(shadow.activeElement).toBe(shadow.querySelector('.bubble-play'));
+    expect(player.statusText).toBe('Player minimized');
+
+    // Default placement: the bottom-right corner, 16 px inset.
+    expect(player.hostElement.style.left).toBe(`${page.window.innerWidth - 48 - 16}px`);
+    expect(player.hostElement.style.top).toBe(`${page.window.innerHeight - 48 - 16}px`);
+
+    // The bubble mirrors playing/paused/buffering and still toggles playback.
+    player.render(view({ minimized: true, state: 'playing' }));
+    const bubblePlay = shadow.querySelector<HTMLButtonElement>('.bubble-play');
+    expect(bubblePlay?.getAttribute('aria-label')).toBe('Pause');
+    expect(bubblePlay?.classList.contains('is-busy')).toBe(false);
+    player.render(view({ minimized: true, state: 'buffering' }));
+    expect(bubblePlay?.classList.contains('is-busy')).toBe(true);
+    expect(bubblePlay?.querySelector('.spinner')?.hasAttribute('hidden')).toBe(false);
+    player.render(view({ minimized: true, state: 'playing' }));
+    click(page, bubblePlay);
+    expect(actions).toEqual([{ type: 'minimize' }, { type: 'togglePlay' }]);
+
+    click(page, shadow.querySelector('[data-action="expand"]'));
+    expect(actions).toEqual([
+      { type: 'minimize' },
+      { type: 'togglePlay' },
+      { type: 'expand' },
+    ]);
+
+    player.render(view({ minimized: false, state: 'playing' }));
+    expect(panel?.hidden).toBe(false);
+    expect(bubble?.hidden).toBe(true);
+    expect(player.height()).toBe(44);
+    expect(shadow.activeElement).toBe(shadow.querySelector('[data-action="minimize"]'));
+    expect(player.statusText).toBe('Player expanded');
+  });
+
+  it('starts minimized without announcing or taking focus', () => {
+    player.destroy();
+    const restored = new Player({
+      document: page.document,
+      window: page.window as unknown as Window,
+      position: null,
+      bubblePosition: null,
+      onAction: (action) => actions.push(action),
+    });
+    restored.mount();
+    restored.render(view({ minimized: true }));
+    expect(restored.shadowRoot.querySelector<HTMLElement>('.panel')?.hidden).toBe(true);
+    expect(restored.shadowRoot.querySelector<HTMLElement>('.bubble')?.hidden).toBe(false);
+    expect(restored.statusText).not.toBe('Player minimized');
+    expect(restored.shadowRoot.activeElement).toBeNull();
+    expect(actions).toEqual([]);
+    restored.destroy();
+  });
+
+  it('conserves the theme on the bubble', () => {
+    player.render(view({ minimized: true, theme: 'dark' }));
+    const bubble = player.shadowRoot.querySelector<HTMLElement>('.bubble');
+    expect(bubble?.dataset['theme']).toBe('dark');
+    player.render(view({ minimized: true, theme: 'light' }));
+    expect(bubble?.dataset['theme']).toBe('light');
+  });
+
+  it('drags the bubble in both axes and suppresses the click that follows a drag', () => {
+    player.render(view({ minimized: true }));
+    const bubblePlay = player.shadowRoot.querySelector<HTMLButtonElement>('.bubble-play');
+    if (bubblePlay === null) return;
+    actions.length = 0;
+
+    const down = new page.window.PointerEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      clientX: 300,
+      clientY: 200,
+      pointerId: 2,
+    });
+    bubblePlay.dispatchEvent(down as unknown as Event);
+    const move = new page.window.PointerEvent('pointermove', {
+      bubbles: true,
+      clientX: 340,
+      clientY: 260,
+      pointerId: 2,
+    });
+    player.hostElement.dispatchEvent(move as unknown as Event);
+    const up = new page.window.PointerEvent('pointerup', {
+      bubbles: true,
+      clientX: 340,
+      clientY: 260,
+      pointerId: 2,
+    });
+    player.hostElement.dispatchEvent(up as unknown as Event);
+
+    // happy-dom has no layout, so the host's rect starts at (0, 0); only the deltas count.
+    expect(player.hostElement.style.left).toBe('40px');
+    expect(player.hostElement.style.top).toBe('60px');
+    expect(actions).toEqual([{ type: 'bubbleDragEnd', position: { x: 40, y: 60 } }]);
+
+    // A click (the one a real drag would still produce on the play button) does not toggle.
+    click(page, bubblePlay);
+    expect(actions).toHaveLength(1);
+
+    // A plain click without movement still toggles playback.
+    click(page, bubblePlay);
+    expect(actions).toEqual([
+      { type: 'bubbleDragEnd', position: { x: 40, y: 60 } },
+      { type: 'togglePlay' },
+    ]);
+  });
+
+  it('does not start a drag from the expand control', () => {
+    player.render(view({ minimized: true }));
+    const expand = player.shadowRoot.querySelector<HTMLButtonElement>('[data-action="expand"]');
+    if (expand === null) return;
+    const down = new page.window.PointerEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      clientX: 10,
+      clientY: 10,
+      pointerId: 3,
+    });
+    expand.dispatchEvent(down as unknown as Event);
+    const move = new page.window.PointerEvent('pointermove', {
+      bubbles: true,
+      clientX: 200,
+      clientY: 200,
+      pointerId: 3,
+    });
+    player.hostElement.dispatchEvent(move as unknown as Event);
+    expect(actions).toEqual([]);
+    click(page, expand);
+    expect(actions).toEqual([{ type: 'expand' }]);
+  });
+
+  it('restores a persisted bubble position and re-clamps it when the window shrinks', () => {
+    player.destroy();
+    Object.defineProperty(page.window, 'innerWidth', { configurable: true, value: 1000 });
+    Object.defineProperty(page.window, 'innerHeight', { configurable: true, value: 800 });
+    const positioned = new Player({
+      document: page.document,
+      window: page.window as unknown as Window,
+      position: null,
+      bubblePosition: { x: 990, y: 790 },
+      onAction: (action) => actions.push(action),
+    });
+    positioned.mount();
+    positioned.render(view({ minimized: true }));
+    expect(positioned.hostElement.style.left).toBe('944px');
+    expect(positioned.hostElement.style.top).toBe('744px');
+
+    Object.defineProperty(page.window, 'innerWidth', { configurable: true, value: 400 });
+    Object.defineProperty(page.window, 'innerHeight', { configurable: true, value: 300 });
+    page.window.dispatchEvent(new page.window.Event('resize'));
+    expect(positioned.hostElement.style.left).toBe('344px');
+    expect(positioned.hostElement.style.top).toBe('244px');
+    positioned.destroy();
+  });
+
+  it('keeps the default bubble at the bottom-right when the window is resized', () => {
+    player.render(view({ minimized: true }));
+    Object.defineProperty(page.window, 'innerWidth', { configurable: true, value: 400 });
+    Object.defineProperty(page.window, 'innerHeight', { configurable: true, value: 300 });
+    page.window.dispatchEvent(new page.window.Event('resize'));
+    expect(player.hostElement.style.left).toBe(`${400 - 48 - 16}px`);
+    expect(player.hostElement.style.top).toBe(`${300 - 48 - 16}px`);
   });
 
   it('announces state changes through a polite live region', () => {

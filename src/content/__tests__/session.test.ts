@@ -717,6 +717,47 @@ describe('Session player areas and settings', () => {
     expect(harness.saveSync).toHaveBeenCalledWith({ langOverride: 'es' });
     harness.cleanup();
   });
+
+  it('minimizes to the bubble, keeps commands working, and persists the choice', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const shadow = harness.shadow();
+    harness.emit(stateCommand('playing'));
+
+    click(page, shadow.querySelector('[data-action="minimize"]'));
+    expect(harness.saveLocal).toHaveBeenCalledWith({ playerMinimized: true });
+    expect(shadow.querySelector<HTMLElement>('.panel')?.hidden).toBe(true);
+    expect(shadow.querySelector<HTMLElement>('.bubble')?.hidden).toBe(false);
+    expect(harness.session.playerUi?.height()).toBe(0);
+
+    // The bubble's play button and the global shortcut still drive playback.
+    click(page, shadow.querySelector('.bubble-play'));
+    expect(harness.lastCommand()?.type).toBe('pause');
+    harness.emit(stateCommand('paused'));
+    harness.session.toggle();
+    expect(harness.lastCommand()?.type).toBe('resume');
+    click(page, shadow.querySelector('.bubble-play'));
+    expect(harness.lastCommand()?.type).toBe('resume');
+
+    click(page, shadow.querySelector('[data-action="expand"]'));
+    expect(harness.saveLocal).toHaveBeenCalledWith({ playerMinimized: false });
+    expect(shadow.querySelector<HTMLElement>('.panel')?.hidden).toBe(false);
+    expect(shadow.querySelector<HTMLElement>('.bubble')?.hidden).toBe(true);
+    expect(harness.session.playerUi?.height()).toBe(44);
+    harness.cleanup();
+  });
+
+  it('starts minimized when the previous session was minimized', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page, { local: { playerMinimized: true } });
+    const shadow = harness.shadow();
+    expect(shadow.querySelector<HTMLElement>('.panel')?.hidden).toBe(true);
+    expect(shadow.querySelector<HTMLElement>('.bubble')?.hidden).toBe(false);
+    expect(harness.session.playerUi?.height()).toBe(0);
+    // Reading still starts normally.
+    expect(harness.startCommand().sentences.length).toBeGreaterThan(0);
+    harness.cleanup();
+  });
 });
 
 describe('Session teardown', () => {

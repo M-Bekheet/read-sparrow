@@ -8,12 +8,28 @@
 
 import { getVoice, type Lang } from '../../shared/languages';
 import type { PlaybackError, PlaybackState } from '../../shared/messages';
-import { clampSpeed, type LangOverride } from '../../shared/settings';
+import { clampSpeed, type LangOverride, type PlayerPosition } from '../../shared/settings';
 import { downloadRateText } from '../../shared/rate';
 
 export { downloadRateText };
 
 export type PlayerTheme = 'light' | 'dark';
+
+/** Diameter of the minimized bubble (a comfortable touch target). */
+export const BUBBLE_SIZE = 48;
+/** Distance of the default bubble position from the viewport edges. */
+export const BUBBLE_INSET = 16;
+/** Distance the bubble keeps from the viewport edges while dragged. */
+export const BUBBLE_MARGIN = 8;
+
+export interface SafeAreaInsets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export const NO_SAFE_AREA: SafeAreaInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 export interface PlayerViewInput {
   state: PlaybackState;
@@ -32,6 +48,8 @@ export interface PlayerViewInput {
   speed: number;
   autoScrollPaused: boolean;
   theme: PlayerTheme;
+  /** The player is the compact floating bubble rather than the top bar. */
+  minimized: boolean;
   /** One-time "rate it" line (after the third successful session). */
   ratingPrompt?: boolean;
 }
@@ -61,6 +79,7 @@ export interface PlayerView {
   langOverride: LangOverride;
   voiceByLang: Record<Lang, string>;
   theme: PlayerTheme;
+  minimized: boolean;
   ratingPrompt: boolean;
 }
 
@@ -116,6 +135,47 @@ export function clampPlayerLeft(
   return Math.min(Math.max(margin, left), max);
 }
 
+/** Keeps the dragged bubble fully inside the viewport, on both axes. */
+export function clampBubblePosition(
+  position: PlayerPosition,
+  size: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  margin = BUBBLE_MARGIN,
+): PlayerPosition {
+  const clamp = (value: number, max: number): number => {
+    if (!Number.isFinite(value)) return margin;
+    return Math.min(Math.max(margin, value), max);
+  };
+  const diameter = Math.max(0, size);
+  return {
+    x: clamp(position.x, Math.max(margin, viewportWidth - diameter - margin)),
+    y: clamp(position.y, Math.max(margin, viewportHeight - diameter - margin)),
+  };
+}
+
+/**
+ * First-run bubble position: the bottom-right corner, inset from the viewport edges and clear of
+ * the device's safe areas (notch, rounded corners, home indicator) when the page exposes them.
+ */
+export function defaultBubblePosition(
+  viewportWidth: number,
+  viewportHeight: number,
+  size = BUBBLE_SIZE,
+  inset = BUBBLE_INSET,
+  safeArea: SafeAreaInsets = NO_SAFE_AREA,
+): PlayerPosition {
+  return clampBubblePosition(
+    {
+      x: viewportWidth - size - inset - safeArea.right,
+      y: viewportHeight - size - inset - safeArea.bottom,
+    },
+    size,
+    viewportWidth,
+    viewportHeight,
+  );
+}
+
 export function buildPlayerView(input: PlayerViewInput): PlayerView {
   const speed = clampSpeed(input.speed);
   const voice = input.voiceByLang[input.lang];
@@ -162,6 +222,7 @@ export function buildPlayerView(input: PlayerViewInput): PlayerView {
     langOverride: input.langOverride,
     voiceByLang: input.voiceByLang,
     theme: input.theme,
+    minimized: input.minimized,
     ratingPrompt: input.ratingPrompt === true,
   };
 }

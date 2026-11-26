@@ -162,7 +162,7 @@ voices, default voice). Only `en` and `es`. Kitten's voices: 10 US English (defa
   highlightColor: '#rrggbb' (default marker yellow `#eab308`) }`. The highlighter derives fills and a >= 3:1 underline from the color
   per page background (`chooseHighlightPalette`).
 - IndexedDB `read-sparrow-pdf`: transient PDF handoffs (Chrome), deleted when taken.
-- `chrome.storage.local`: `{ modelDownloaded, playerPosition, idleUnloadMin: 1|5|15|30|0 }`
+- `chrome.storage.local`: `{ modelDownloaded, playerPosition, playerMinimized, bubblePosition, idleUnloadMin: 1|5|15|30|0 }`
   (normalized in `src/shared/settings.ts`).
 - Model binaries: Cache API store `read-sparrow-models`, keyed by pinned-revision URL.
 

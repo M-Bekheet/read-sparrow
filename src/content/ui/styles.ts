@@ -114,6 +114,92 @@ export const PLAYER_CSS = `
   ${paletteVariables('dark')}
 }
 
+/* Minimized player: a free-floating circular bubble (48 px touch target). */
+.bubble {
+  ${paletteVariables('light')}
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  color-scheme: light;
+  color: var(--fg);
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  animation: ra-bubble-in 140ms ease-out;
+}
+.bubble:active { cursor: grabbing; }
+.bubble[data-theme="dark"] {
+  color-scheme: dark;
+  ${paletteVariables('dark')}
+}
+
+.bubble-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: var(--shadow);
+  /* The play circle is the drag handle; a touch drag must not scroll the page. */
+  touch-action: none;
+}
+.bubble-play:hover { filter: brightness(1.08); }
+.bubble-play .icon { width: 20px; height: 20px; }
+.bubble-play .spinner { display: block; }
+
+.bubble-expand {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--fg);
+}
+/* A small visual button with a full-size hit area, so the touch target stays >= 32 px. */
+.bubble-expand::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+.bubble-expand:hover { background: var(--chip-hover); }
+.bubble-expand .icon { width: 12px; height: 12px; }
+
+@keyframes ra-bubble-in {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Zero-size probe: computed padding carries the device's safe-area insets. */
+.safe-area-probe {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
 .row {
   display: flex;
   align-items: center;
@@ -441,5 +527,6 @@ input:focus-visible {
 @media (forced-colors: active) {
   .panel { border: 1px solid CanvasText; }
   .play, .action.primary, .lang-option[aria-pressed="true"] { border: 1px solid ButtonText; }
+  .bubble-play, .bubble-expand { border: 1px solid ButtonText; }
 }
 `;

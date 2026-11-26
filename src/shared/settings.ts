@@ -1,6 +1,6 @@
 /**
  * Typed settings over `chrome.storage.sync` (small, follows the user) and `chrome.storage.local`
- * (machine-specific: download state, player position, idle unload).
+ * (machine-specific: download state, player position and minimized bubble, idle unload).
  *
  * The pure `normalize*` functions are the single place where stored data is validated; a
  * corrupted or outdated value must never crash a context.
@@ -30,6 +30,7 @@ export const HIGHLIGHT_STYLES: readonly HighlightStyle[] = ['word', 'sentence', 
 export const IDLE_UNLOAD_CHOICES = [1, 5, 15, 30, 0] as const;
 export type IdleUnloadMinutes = (typeof IDLE_UNLOAD_CHOICES)[number];
 
+/** Top-left offset in viewport CSS pixels (the bar's top-edge position or the bubble's corner). */
 export interface PlayerPosition {
   x: number;
   y: number;
@@ -50,6 +51,10 @@ export interface LocalSettings {
   /** The voice model pack is downloaded (a hint for onboarding; the cache is the source of truth). */
   modelDownloaded: boolean;
   playerPosition: PlayerPosition | null;
+  /** The player is shown as the compact floating bubble instead of the top bar. */
+  playerMinimized: boolean;
+  /** Bubble top-left in viewport pixels; null keeps the default bottom-right corner. */
+  bubblePosition: PlayerPosition | null;
   idleUnloadMin: IdleUnloadMinutes;
   /** Listening sessions that finished or lasted a minute (for the one-time rating prompt). */
   successfulSessions: number;
@@ -78,6 +83,8 @@ export const LEGACY_LOCAL_KEYS: readonly string[] = ['backend', 'modelVariant', 
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   modelDownloaded: false,
   playerPosition: null,
+  playerMinimized: false,
+  bubblePosition: null,
   idleUnloadMin: 5,
   successfulSessions: 0,
   ratingPromptDone: false,
@@ -140,6 +147,8 @@ export function normalizeLocalSettings(raw: unknown): LocalSettings {
         ? source.modelDownloaded
         : DEFAULT_LOCAL_SETTINGS.modelDownloaded,
     playerPosition: isPlayerPosition(source.playerPosition) ? source.playerPosition : null,
+    playerMinimized: source.playerMinimized === true,
+    bubblePosition: isPlayerPosition(source.bubblePosition) ? source.bubblePosition : null,
     idleUnloadMin: isIdleUnload(source.idleUnloadMin) ? source.idleUnloadMin : DEFAULT_LOCAL_SETTINGS.idleUnloadMin,
     successfulSessions:
       typeof source.successfulSessions === 'number' && Number.isInteger(source.successfulSessions) && source.successfulSessions >= 0

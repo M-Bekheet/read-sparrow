@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { contrastRatio, parseCssColor } from '../highlight/color';
 import {
+  BUBBLE_SIZE,
   buildPlayerView,
+  clampBubblePosition,
   clampPlayerLeft,
   consentPrompt,
+  defaultBubblePosition,
   downloadProgressText,
   formatMegabytes,
   formatSpeed,
@@ -29,6 +32,7 @@ const baseInput: PlayerViewInput = {
   speed: 1,
   autoScrollPaused: false,
   theme: 'light',
+  minimized: false,
 };
 
 function color(value: string): { r: number; g: number; b: number } {
@@ -78,6 +82,40 @@ describe('formatting', () => {
     expect(clampPlayerLeft(Number.NaN, 300, 1000)).toBe(8);
     expect(clampPlayerLeft(0, 1200, 1000)).toBe(8);
   });
+
+  it('clamps the dragged bubble inside the viewport on both axes', () => {
+    expect(clampBubblePosition({ x: -100, y: 5000 }, BUBBLE_SIZE, 1000, 800)).toEqual({
+      x: 8,
+      y: 744,
+    });
+    expect(clampBubblePosition({ x: 500, y: 400 }, BUBBLE_SIZE, 1000, 800)).toEqual({
+      x: 500,
+      y: 400,
+    });
+    expect(clampBubblePosition({ x: 5000, y: -100 }, BUBBLE_SIZE, 1000, 800)).toEqual({
+      x: 944,
+      y: 8,
+    });
+    expect(
+      clampBubblePosition({ x: Number.NaN, y: Number.POSITIVE_INFINITY }, BUBBLE_SIZE, 1000, 800),
+    ).toEqual({ x: 8, y: 8 });
+    // A bubble larger than the viewport still lands at a stable, visible corner.
+    expect(clampBubblePosition({ x: 0, y: 0 }, BUBBLE_SIZE, 20, 20)).toEqual({ x: 8, y: 8 });
+  });
+
+  it('defaults the bubble to the bottom-right corner, clear of safe areas', () => {
+    expect(defaultBubblePosition(1000, 800)).toEqual({ x: 936, y: 736 });
+    expect(
+      defaultBubblePosition(1000, 800, BUBBLE_SIZE, 16, {
+        top: 0,
+        right: 34,
+        bottom: 21,
+        left: 0,
+      }),
+    ).toEqual({ x: 902, y: 715 });
+    // A tiny viewport keeps the bubble inside (clamped, not off screen).
+    expect(defaultBubblePosition(100, 80)).toEqual({ x: 36, y: 16 });
+  });
 });
 
 describe('buildPlayerView', () => {
@@ -124,6 +162,11 @@ describe('buildPlayerView', () => {
     expect(view.voiceLabel).toBe('ES · Sofia');
     expect(view.speedLabel).toBe('1.3x');
     expect(view.theme).toBe('dark');
+  });
+
+  it('passes the minimized flag through to the view', () => {
+    expect(buildPlayerView({ ...baseInput, minimized: true }).minimized).toBe(true);
+    expect(buildPlayerView({ ...baseInput, minimized: false }).minimized).toBe(false);
   });
 });
 

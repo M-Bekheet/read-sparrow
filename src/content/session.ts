@@ -268,6 +268,7 @@ export class Session {
       document: this.document,
       window: this.window,
       position: this.settings.local.playerPosition,
+      bubblePosition: this.settings.local.bubblePosition,
       onAction: (action) => this.handlePlayerAction(action),
     });
     this.player.mount();
@@ -647,7 +648,25 @@ export class Session {
         this.settings.local = { ...this.settings.local, playerPosition: action.position };
         this.persistLocal({ playerPosition: action.position });
         break;
+      case 'minimize':
+        this.setPlayerMinimized(true);
+        break;
+      case 'expand':
+        this.setPlayerMinimized(false);
+        break;
+      case 'bubbleDragEnd':
+        this.settings.local = { ...this.settings.local, bubblePosition: action.position };
+        this.persistLocal({ bubblePosition: action.position });
+        break;
     }
+  }
+
+  /** Minimize/expand is sticky: the next session on any page opens the same way. */
+  private setPlayerMinimized(minimized: boolean): void {
+    if (this.settings.local.playerMinimized === minimized) return;
+    this.settings.local = { ...this.settings.local, playerMinimized: minimized };
+    this.persistLocal({ playerMinimized: minimized });
+    this.render();
   }
 
   // --- external settings -----------------------------------------------------------------------
@@ -1077,6 +1096,7 @@ export class Session {
       speed: this.settings.sync.speed,
       autoScrollPaused: this.autoScrollPaused,
       theme: this.theme,
+      minimized: this.settings.local.playerMinimized,
       ratingPrompt: this.ratingPrompt,
     });
     player.render(view);

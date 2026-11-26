@@ -19,10 +19,16 @@ import { DebouncedValue } from './debounce';
 import { createIcon } from './icons';
 import { playerKeyAction } from './keyboard';
 import {
+  BUBBLE_INSET,
+  BUBBLE_SIZE,
+  NO_SAFE_AREA,
+  clampBubblePosition,
   clampPlayerLeft,
+  defaultBubblePosition,
   formatSpeed,
   stateAnnouncement,
   type PlayerView,
+  type SafeAreaInsets,
 } from './model';
 import { PLAYER_CSS } from './styles';
 import { STORE_NAME } from '../../shared/platform';
@@ -49,13 +55,18 @@ export type PlayerAction =
   | { type: 'readWholePage' }
   | { type: 'selectText' }
   | { type: 'backToReading' }
-  | { type: 'dragEnd'; position: PlayerPosition };
+  | { type: 'minimize' }
+  | { type: 'expand' }
+  | { type: 'dragEnd'; position: PlayerPosition }
+  | { type: 'bubbleDragEnd'; position: PlayerPosition };
 
 export interface PlayerOptions {
   document: Document;
   window: Window;
   /** Persisted top-edge position from `chrome.storage.local`, or null to centre the player. */
   position: PlayerPosition | null;
+  /** Persisted bubble top-left, or null for the default bottom-right corner. */
+  bubblePosition: PlayerPosition | null;
   onAction: (action: PlayerAction) => void;
 }
 
@@ -74,6 +85,13 @@ export class Player {
   private readonly playIcon: SVGSVGElement;
   private readonly pauseIcon: SVGSVGElement;
   private readonly busySpinner: HTMLSpanElement;
+  private readonly minimizeButton: HTMLButtonElement;
+  private readonly bubble: HTMLElement;
+  private readonly bubblePlay: HTMLButtonElement;
+  private readonly bubblePlayIcon: SVGSVGElement;
+  private readonly bubblePauseIcon: SVGSVGElement;
+  private readonly bubbleBusySpinner: HTMLSpanElement;
+  private readonly bubbleExpand: HTMLButtonElement;
   private readonly voiceButton: HTMLButtonElement;
   private readonly speedButton: HTMLButtonElement;
   private readonly voiceMenu: HTMLElement;
@@ -110,17 +128,29 @@ export class Player {
   private mediaQuery: MediaQueryList | null = null;
   private drag: {
     pointerId: number;
+    /** Element holding pointer capture; events keep coming to it after the pointer leaves. */
+    capture: Element;
     startX: number;
+    startY: number;
     startLeft: number;
+    startTop: number;
     width: number;
+    /** The bubble moves in both axes; the top bar only along the top edge. */
+    vertical: boolean;
     moved: boolean;
   } | null = null;
+  /** A drag on the bubble's play button must not also toggle playback on release. */
+  private suppressClick = false;
+  private minimized = false;
+  private persistedBubblePosition: PlayerPosition | null;
+  private safeAreaInsets: SafeAreaInsets | null = null;
   private destroyed = false;
 
   constructor(options: PlayerOptions) {
     this.document = options.document;
     this.window = options.window;
     this.onAction = options.onAction;
+    this.persistedBubblePosition = options.bubblePosition;
     this.speedDebounce = new DebouncedValue<number>({
       delayMs: SPEED_DEBOUNCE_MS,
       emit: (speed) => this.onAction({ type: 'setSpeed', speed }),
@@ -162,6 +192,11 @@ export class Player {
     this.speedButton.classList.add('speed-chip');
 
     const settings = this.toolbarButton('settings', 'Settings', createIcon(this.document, 'settings'));
+    this.minimizeButton = this.toolbarButton(
+      'minimize',
+      'Minimize player',
+      createIcon(this.document, 'minimize'),
+    );
     const close = this.toolbarButton('close', 'Stop reading', createIcon(this.document, 'close'));
 
     const firstDivider = this.element('span', 'divider');
@@ -178,6 +213,7 @@ export class Player {
       this.speedButton,
       secondDivider,
       settings,
+      this.minimizeButton,
       close,
     );
 
@@ -269,6 +305,33 @@ export class Player {
     backArea.append(backButton);
     this.backArea = backArea;
 
+    // Minimized bubble: the play/pause circle is also the drag handle (a click still toggles),
+    // and the small corner control restores the full bar.
+    this.bubblePlayIcon = createIcon(this.document, 'play');
+    this.bubblePauseIcon = createIcon(this.document, 'pause');
+    this.bubblePauseIcon.setAttribute('hidden', '');
+    this.bubbleBusySpinner = this.spinner();
+    this.bubbleBusySpinner.hidden = true;
+    this.bubblePlay = this.element('button', 'bubble-play');
+    this.bubblePlay.type = 'button';
+    this.bubblePlay.dataset['action'] = 'play';
+    this.bubblePlay.setAttribute('aria-label', 'Play');
+    this.bubblePlay.title = 'Play';
+    this.bubblePlay.append(this.bubblePlayIcon, this.bubblePauseIcon, this.bubbleBusySpinner);
+
+    this.bubbleExpand = this.element('button', 'bubble-expand');
+    this.bubbleExpand.type = 'button';
+    this.bubbleExpand.dataset['action'] = 'expand';
+    this.bubbleExpand.setAttribute('aria-label', 'Expand player');
+    this.bubbleExpand.title = 'Expand player';
+    this.bubbleExpand.append(createIcon(this.document, 'expand'));
+
+    this.bubble = this.element('div', 'bubble');
+    this.bubble.setAttribute('role', 'group');
+    this.bubble.setAttribute('aria-label', 'Read aloud player, minimized');
+    this.bubble.hidden = true;
+    this.bubble.append(this.bubblePlay, this.bubbleExpand);
+
     this.voiceMenu = this.buildVoiceMenu();
     this.speedMenu = this.buildSpeedMenu();
     this.langRow = this.voiceMenu.querySelector<HTMLElement>('[data-role="languages"]') ?? this.element('div');
@@ -297,9 +360,10 @@ export class Player {
       this.backArea,
       this.voiceMenu,
       this.speedMenu,
-      this.status,
     );
-    this.shadow.appendChild(this.panel);
+    // The live region lives outside the panel so announcements still reach screen readers while
+    // the bar is hidden (minimized).
+    this.shadow.append(this.panel, this.bubble, this.status);
 
     for (const area of [
       this.consentArea,
@@ -371,6 +435,8 @@ export class Player {
 
   /** Measured player height, used to keep auto-scroll below the player (one layout read). */
   height(): number {
+    // Minimized, the bubble floats at the bottom and never covers the top of the page.
+    if (this.minimized) return 0;
     return this.host.getBoundingClientRect().height || TOOLBAR_HEIGHT;
   }
 
@@ -394,13 +460,17 @@ export class Player {
     this.view = view;
 
     this.panel.dataset['theme'] = view.theme;
-    this.playButton.setAttribute('aria-label', view.primaryLabel);
-    this.playButton.title = view.primaryLabel;
-    this.playButton.classList.toggle('is-busy', view.busy);
-    // One glyph at a time: spinner while loading or buffering, otherwise play or pause.
-    this.busySpinner.hidden = !view.busy;
-    this.playIcon.toggleAttribute('hidden', view.busy || view.playing);
-    this.pauseIcon.toggleAttribute('hidden', view.busy || !view.playing);
+    this.bubble.dataset['theme'] = view.theme;
+    this.paintPrimary(
+      this.playButton,
+      { play: this.playIcon, pause: this.pauseIcon, spinner: this.busySpinner },
+      view,
+    );
+    this.paintPrimary(
+      this.bubblePlay,
+      { play: this.bubblePlayIcon, pause: this.bubblePauseIcon, spinner: this.bubbleBusySpinner },
+      view,
+    );
 
     this.voiceButton.textContent = view.voiceLabel;
     this.voiceButton.setAttribute('aria-label', view.voiceAriaLabel);
@@ -447,6 +517,7 @@ export class Player {
     if (previous !== null && previous.notice !== view.notice && view.notice !== null) {
       this.announce(view.notice);
     }
+    this.applyMinimized(view.minimized, previous);
   }
 
   destroy(): void {
@@ -547,6 +618,20 @@ export class Player {
     return spinner;
   }
 
+  /** Mirrors playback state on the bar's and the bubble's primary button (one glyph at a time). */
+  private paintPrimary(
+    button: HTMLButtonElement,
+    glyphs: { play: SVGSVGElement; pause: SVGSVGElement; spinner: HTMLElement },
+    view: PlayerView,
+  ): void {
+    button.setAttribute('aria-label', view.primaryLabel);
+    button.title = view.primaryLabel;
+    button.classList.toggle('is-busy', view.busy);
+    glyphs.spinner.hidden = !view.busy;
+    glyphs.play.toggleAttribute('hidden', view.busy || view.playing);
+    glyphs.pause.toggleAttribute('hidden', view.busy || !view.playing);
+  }
+
   private buildVoiceMenu(): HTMLElement {
     const menu = this.element('div', 'popover');
     menu.dataset['menu'] = 'voice';
@@ -631,6 +716,11 @@ export class Player {
   // --- interaction ---------------------------------------------------------------------------
 
   private readonly handleClick = (event: Event): void => {
+    // The click that follows a bubble drag must not also toggle playback.
+    if (this.suppressClick) {
+      this.suppressClick = false;
+      return;
+    }
     const target = event.target instanceof Element ? event.target : null;
     if (target === null) return;
 
@@ -712,6 +802,12 @@ export class Player {
       case 'backToReading':
         this.onAction({ type: 'backToReading' });
         break;
+      case 'minimize':
+        this.onAction({ type: 'minimize' });
+        break;
+      case 'expand':
+        this.onAction({ type: 'expand' });
+        break;
       default:
         break;
     }
@@ -756,7 +852,11 @@ export class Player {
 
   private readonly handleResize = (): void => {
     this.updateCollapsed();
-    if (this.host.classList.contains('dragged')) {
+    // Safe-area insets change with orientation and window size; re-read them when needed.
+    this.safeAreaInsets = null;
+    if (this.minimized) {
+      this.applyBubblePosition(this.persistedBubblePosition);
+    } else if (this.host.classList.contains('dragged')) {
       this.applyPosition(this.currentPosition());
     }
     if (this.openMenu === 'voice') this.positionMenu(this.voiceMenu);
@@ -907,33 +1007,68 @@ export class Player {
     if (pointer.button !== 0) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target === null) return;
-    if (target.closest('button, input, a, .popover') !== null) return;
+
+    const onBubble = this.minimized && target.closest('.bubble') !== null;
+    if (onBubble) {
+      // The play surface is also the drag handle; the small expand control never drags.
+      if (target.closest('[data-action="expand"]') !== null) return;
+    } else {
+      if (this.minimized) return;
+      if (target.closest('button, input, a, .popover') !== null) return;
+    }
+
     const rect = this.host.getBoundingClientRect();
+    // The bar captures on the host (nothing interactive under the pointer). The bubble captures
+    // on the pressed element: capturing on the host would retarget its play button's click to the
+    // host, and the button would never activate.
+    const capture = onBubble ? target : this.host;
     this.drag = {
       pointerId: pointer.pointerId,
+      capture,
       startX: pointer.clientX,
+      startY: pointer.clientY,
       startLeft: rect.left,
+      startTop: rect.top,
       width: rect.width,
+      vertical: onBubble,
       moved: false,
     };
+    this.suppressClick = false;
     try {
-      this.host.setPointerCapture(pointer.pointerId);
+      capture.setPointerCapture(pointer.pointerId);
     } catch {
       // Pointer capture is a nicety; dragging still works without it.
     }
-    event.preventDefault();
+    // The bubble's button must still receive its click; the bar has no button under the pointer.
+    if (!onBubble) event.preventDefault();
   };
 
   private readonly handlePointerMove = (event: Event): void => {
     const drag = this.drag;
     if (drag === null) return;
-    const delta = (event as PointerEvent).clientX - drag.startX;
-    if (Math.abs(delta) > 3) drag.moved = true;
+    const pointer = event as PointerEvent;
+    const deltaX = pointer.clientX - drag.startX;
+    const deltaY = pointer.clientY - drag.startY;
+    if (!drag.moved && (Math.abs(deltaX) > 3 || (drag.vertical && Math.abs(deltaY) > 3))) {
+      drag.moved = true;
+    }
     if (!drag.moved) return;
-    const left = clampPlayerLeft(drag.startLeft + delta, drag.width, this.window.innerWidth);
-    this.host.style.transform = 'none';
-    this.host.style.left = `${left}px`;
     this.host.classList.add('dragged');
+    this.host.style.transform = 'none';
+    if (drag.vertical) {
+      const next = clampBubblePosition(
+        { x: drag.startLeft + deltaX, y: drag.startTop + deltaY },
+        BUBBLE_SIZE,
+        this.window.innerWidth,
+        this.window.innerHeight,
+      );
+      this.host.style.left = `${next.x}px`;
+      this.host.style.top = `${next.y}px`;
+      event.preventDefault();
+      return;
+    }
+    const left = clampPlayerLeft(drag.startLeft + deltaX, drag.width, this.window.innerWidth);
+    this.host.style.left = `${left}px`;
   };
 
   private readonly handlePointerUp = (event: Event): void => {
@@ -941,20 +1076,122 @@ export class Player {
     if (drag === null) return;
     this.drag = null;
     try {
-      this.host.releasePointerCapture(drag.pointerId);
+      drag.capture.releasePointerCapture(drag.pointerId);
     } catch {
       // Already released.
     }
     if (!drag.moved) return;
+    if (drag.vertical) {
+      const clamped = clampBubblePosition(
+        { x: Number.parseFloat(this.host.style.left), y: Number.parseFloat(this.host.style.top) },
+        BUBBLE_SIZE,
+        this.window.innerWidth,
+        this.window.innerHeight,
+      );
+      const position = { x: Math.round(clamped.x), y: Math.round(clamped.y) };
+      this.host.style.left = `${position.x}px`;
+      this.host.style.top = `${position.y}px`;
+      this.persistedBubblePosition = position;
+      // The pointerup of a drag would otherwise also activate the play button.
+      this.suppressClick = true;
+      this.window.setTimeout(() => {
+        this.suppressClick = false;
+      }, 0);
+      this.onAction({ type: 'bubbleDragEnd', position });
+      event.preventDefault();
+      return;
+    }
     const left = clampPlayerLeft(
       this.host.getBoundingClientRect().left,
       drag.width,
       this.window.innerWidth,
     );
     this.host.style.left = `${left}px`;
-    this.onAction({ type: 'dragEnd', position: { x: Math.round(left), y: this.topOffset() } });
+    const position = { x: Math.round(left), y: this.topOffset() };
+    // Expanding from the bubble restores this position, not the one the session started with.
+    this.persistedPosition = position;
+    this.onAction({ type: 'dragEnd', position });
     event.preventDefault();
   };
+
+  // --- minimized bubble ----------------------------------------------------------------------
+
+  /** Switches between the bar and the bubble; focus follows the control that stayed visible. */
+  private applyMinimized(minimized: boolean, previous: PlayerView | null): void {
+    const changed = this.minimized !== minimized;
+    this.minimized = minimized;
+    this.panel.hidden = minimized;
+    this.bubble.hidden = !minimized;
+    this.host.classList.toggle('minimized', minimized);
+    if (!changed) return;
+    if (minimized) {
+      this.closeMenus();
+      this.applyBubblePosition(this.persistedBubblePosition);
+      // A session restored as minimized must not steal focus from the page on load.
+      if (previous !== null) {
+        this.bubblePlay.focus({ preventScroll: true });
+        this.announce('Player minimized');
+      }
+      return;
+    }
+    this.applyPosition(this.persistedPosition);
+    if (previous !== null) {
+      this.minimizeButton.focus({ preventScroll: true });
+      this.announce('Player expanded');
+    }
+  }
+
+  /** Clamps and applies the bubble's top-left; null recomputes the default bottom-right corner. */
+  private applyBubblePosition(position: PlayerPosition | null): void {
+    const next =
+      position === null
+        ? defaultBubblePosition(
+            this.window.innerWidth,
+            this.window.innerHeight,
+            BUBBLE_SIZE,
+            BUBBLE_INSET,
+            this.safeArea(),
+          )
+        : clampBubblePosition(
+            position,
+            BUBBLE_SIZE,
+            this.window.innerWidth,
+            this.window.innerHeight,
+          );
+    this.host.style.transform = 'none';
+    this.host.style.left = `${Math.round(next.x)}px`;
+    this.host.style.top = `${Math.round(next.y)}px`;
+  }
+
+  /**
+   * Device safe-area insets, read from a zero-size probe whose padding uses `env()`. Zero on
+   * browsers or pages that do not expose them (no notch, no rounded corners, no home bar).
+   */
+  private safeArea(): SafeAreaInsets {
+    if (this.safeAreaInsets !== null) return this.safeAreaInsets;
+    const probe = this.element('div', 'safe-area-probe');
+    probe.setAttribute('aria-hidden', 'true');
+    this.shadow.appendChild(probe);
+    let insets: SafeAreaInsets = NO_SAFE_AREA;
+    try {
+      const style = this.window.getComputedStyle(probe);
+      const read = (value: string): number => {
+        const pixels = Number.parseFloat(value);
+        return Number.isFinite(pixels) && pixels > 0 ? pixels : 0;
+      };
+      insets = {
+        top: read(style.paddingTop),
+        right: read(style.paddingRight),
+        bottom: read(style.paddingBottom),
+        left: read(style.paddingLeft),
+      };
+    } catch {
+      // An exotic document without computed styles: the default insets apply.
+    }
+    probe.remove();
+    this.safeAreaInsets = insets;
+    return insets;
+  }
 
   // --- position / responsive -----------------------------------------------------------------
 
