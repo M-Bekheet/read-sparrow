@@ -31,10 +31,11 @@ const PATHS: Readonly<Record<IconName, { d: string; fill: boolean }>> = {
   settings: { d: 'M4 8h9m4 0h3M15 6v4M4 16h3m4 0h9M9 14v4', fill: false },
   // A locate target: "go to where the reading is".
   follow: { d: 'M12 3v3M12 18v3M3 12h3M18 12h3M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10z', fill: false },
-  // Arrow down to a line: shrink the bar into the bubble.
-  minimize: { d: 'M12 4v9m0 0l-4-4m4 4l4-4M5 20h14', fill: false },
-  // Arrow up from a line: restore the full player.
-  expand: { d: 'M12 20v-9m0 0l-4 4m4-4l4 4M5 4h14', fill: false },
+  // Two diagonal arrows pointing inward: collapse the bar into the bubble. (A vertical arrow
+  // onto a line read as download/upload.)
+  minimize: { d: 'M20 4l-6 6M14 5v5h5M4 20l6-6M10 19v-5H5', fill: false },
+  // Two diagonal arrows pointing outward to the corners: restore the full player.
+  expand: { d: 'M14 10l6-6M15 4h5v5M10 14l-6 6M4 15v5h5', fill: false },
 };
 
 export function createIcon(document: Document, name: IconName): SVGSVGElement {
