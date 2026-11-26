@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { extract } from '../extract';
 import { detectMainContent } from '../readability';
+import type { Extraction } from '../types';
 import {
   allSentenceText,
   loadFixture,
@@ -202,5 +203,56 @@ describe('block boundaries', () => {
       );
       expect(blockSentences[0]?.id).toBe(start.id);
     }
+  });
+});
+
+/** The description of a shared deck: prose in a `shared-item-description` wrapper. */
+describe('shared deck page', () => {
+  const DESCRIPTION = [
+    'This deck takes a different approach',
+    'What makes this deck special',
+    'Each new card typically introduces',
+    'Other features:',
+    'Click any Spanish word for a helpful popup',
+    'You can listen to native pronunciation',
+    "While I've combined AI assistance",
+    'This is the deck variant for building your passive vocabulary',
+  ];
+
+  function expectDescriptionBetweenHeadings(extraction: Extraction): void {
+    const heading = (text: string): number =>
+      extraction.blocks.findIndex((block) => block.kind === 'heading' && block.text === text);
+    const blockOf = (needle: string): number =>
+      extraction.blocks.findIndex((block) => block.text.includes(needle));
+
+    const description = heading('Description');
+    const sample = heading('Sample (from 2261 notes)');
+    expect(description).toBeGreaterThanOrEqual(0);
+    expect(sample).toBeGreaterThan(description);
+
+    let previous = description;
+    for (const needle of DESCRIPTION) {
+      const index = blockOf(needle);
+      expect(index, `missing block: ${needle}`).toBeGreaterThan(previous);
+      expect(index, `out of order: ${needle}`).toBeLessThan(sample);
+      previous = index;
+    }
+
+    const listItem = extraction.blocks.find((block) =>
+      block.text.includes('native pronunciation'),
+    );
+    expect(listItem?.kind).toBe('listItem');
+    expect(blockOf('Este julio')).toBeGreaterThan(sample);
+  }
+
+  it('reads the description between the two headings in main-content mode', () => {
+    const extraction = extract(loadFixture('shared-deck.html'), { mode: 'main' });
+    expect(extraction.noMainContent).toBe(false);
+    expectDescriptionBetweenHeadings(extraction);
+  });
+
+  it('reads the description between the two headings in whole-page mode', () => {
+    const extraction = extract(loadFixture('shared-deck.html'), { mode: 'wholePage' });
+    expectDescriptionBetweenHeadings(extraction);
   });
 });

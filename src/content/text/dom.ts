@@ -199,26 +199,13 @@ const CHROME_TOKENS = new Set([
   'outbrain',
 ]);
 
-const CHROME_PREFIXES = [
-  'advert',
-  'sponsor',
-  'cookie',
-  'consent',
-  'gdpr',
-  'newsletter',
-  'related',
-  'social',
-  'share',
-  'promo',
-  'disqus',
-  'sidebar',
-  'pagination',
-  'breadcrumb',
-  'taboola',
-  'outbrain',
-];
-
 const TOKEN_SPLIT_RE = /[^\p{L}\p{N}]+/u;
+
+/**
+ * Class names glue words together without separators (`shareButtons`, `ShareButtons`, `ADSlot`),
+ * so a camel-case hump counts as a word boundary too.
+ */
+const WORD_BOUNDARY_RE = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu;
 
 export interface BlockInfo {
   element: Element;
@@ -512,26 +499,30 @@ export class LiveDomContext {
   }
 }
 
-/** Id/class heuristics for cookie banners, ads, share bars, related links and comments. */
+/**
+ * Id/class heuristics for cookie banners, ads, share bars, related links and comments.
+ *
+ * A chrome word only counts as a whole word: `shared-item-description` (AnkiWeb's shared-deck
+ * description) is prose, while `share-buttons` and `shareButtons` are widgets. Matching a chrome
+ * word as a prefix of a longer word also swallowed ordinary words (`shared`, `socialist`,
+ * `relatedness`), so words are split at separators and camel-case humps first.
+ */
 export function matchesChromeHeuristic(element: Element): boolean {
   const id = element.getAttribute('id') ?? '';
   const className = element.getAttribute('class') ?? '';
   if (id.length === 0 && className.length === 0) return false;
 
-  const raw = `${id} ${className}`.toLowerCase();
+  const words = `${id} ${className}`.replace(WORD_BOUNDARY_RE, ' ');
+  const raw = words.toLowerCase();
   // Layout modifiers such as "has-sidebar" or "ad-free" describe the page, not chrome content.
   const layoutSidebar = /(?:has|with|without|no)[-_ ]sidebar/iu.test(raw);
   const adFree = /(?:^|[^\p{L}\p{N}])(?:ad|ads|advert\p{L}*)[-_ ]free(?:[^\p{L}\p{N}]|$)/iu.test(raw);
 
-  const tokens = raw.split(TOKEN_SPLIT_RE);
-  for (const token of tokens) {
+  for (const token of raw.split(TOKEN_SPLIT_RE)) {
     if (token.length === 0) continue;
     if (token === 'sidebar' && layoutSidebar) continue;
     if (adFree && (token === 'ad' || token === 'ads' || token.startsWith('advert'))) continue;
     if (CHROME_TOKENS.has(token)) return true;
-    for (const prefix of CHROME_PREFIXES) {
-      if (token.length > prefix.length && token.startsWith(prefix)) return true;
-    }
   }
   return false;
 }

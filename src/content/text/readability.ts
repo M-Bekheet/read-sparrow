@@ -16,6 +16,58 @@ export const MIN_MAIN_CONTENT_CHARS = 250;
 
 const ELEMENT_NODE = 1;
 
+/** The Readability internals we adjust; not part of its public typings. */
+interface ReadabilityInternals {
+  REGEXPS: Record<string, RegExp>;
+  _cleanConditionally?: (element: Element, tag: string) => void;
+}
+
+/**
+ * Readability weights every element by class/id: its `negative` regex subtracts 25 and
+ * `_cleanConditionally` then removes any <div>/<ul> that ends up below zero, however much prose it
+ * holds. 0.6.0's `negative` matches `share` as a bare substring, so AnkiWeb's
+ * `shared-item-description` (the description of a shared deck) scores -25 and the whole block is
+ * deleted before we ever see its text nodes. `share` is an English word stem (`shared`, `shares`),
+ * so require it to be a word of its own. The real share widgets (`share`, `sharing`, `sharebar`)
+ * are still skipped by `matchesChromeHeuristic`.
+ */
+function withBoundedShare(regexps: Record<string, RegExp>): Record<string, RegExp> {
+  const upstream = regexps.negative;
+  if (upstream === undefined) return regexps;
+  const source = upstream.source.replace(/(^|\|)share(?=\|)/, '$1\\bshare\\b');
+  if (source === upstream.source) return regexps;
+  return { ...regexps, negative: new RegExp(source, upstream.flags) };
+}
+
+/**
+ * The same class weight also decides which element is the article: removing the -25 would make a
+ * long description block the top candidate and Readability would then drop its headings and
+ * siblings (AnkiWeb's "Sample" table and reviews). The penalty is therefore kept for scoring and
+ * bounded only while `_cleanConditionally` decides what to delete, so the block survives without
+ * changing the article Readability picked.
+ */
+function keepProseThroughClassCleaning(internals: ReadabilityInternals): void {
+  const clean = internals._cleanConditionally;
+  if (clean === undefined) return;
+  const scored = internals.REGEXPS;
+  const cleaned = withBoundedShare(scored);
+  if (cleaned === scored) return;
+
+  internals._cleanConditionally = function (
+    this: ReadabilityInternals,
+    element: Element,
+    tag: string,
+  ): void {
+    const saved = this.REGEXPS;
+    this.REGEXPS = cleaned;
+    try {
+      clean.call(this, element, tag);
+    } finally {
+      this.REGEXPS = saved;
+    }
+  };
+}
+
 export interface MainContent {
   /** Live text nodes that belong to the Readability result, in no particular order. */
   liveTextNodes: Set<Text>;
@@ -65,6 +117,7 @@ export function detectMainContent(document: Document): MainContent | null {
       // Return the element so its text nodes remain addressable (instead of an HTML string).
       serializer: (node) => node,
     });
+    keepProseThroughClassCleaning(reader as unknown as ReadabilityInternals);
     const article = reader.parse();
     const result = article?.content ?? null;
     if (result !== null && result.nodeType === ELEMENT_NODE) {
