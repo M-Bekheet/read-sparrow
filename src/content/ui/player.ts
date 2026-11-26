@@ -203,6 +203,9 @@ export class Player {
     firstDivider.setAttribute('aria-hidden', 'true');
     const secondDivider = this.element('span', 'divider');
     secondDivider.setAttribute('aria-hidden', 'true');
+    // Minimize and close sit together at the end of the bar, like a window's title-bar controls.
+    const windowControls = this.element('span', 'window-controls');
+    windowControls.append(this.minimizeButton, close);
 
     row.append(
       previous,
@@ -213,8 +216,7 @@ export class Player {
       this.speedButton,
       secondDivider,
       settings,
-      this.minimizeButton,
-      close,
+      windowControls,
     );
 
     this.consentText = this.element('span');

@@ -76,6 +76,10 @@ export const PLAYER_CSS = `
   position: fixed;
   top: 12px;
   left: 50%;
+  /* Without an explicit width a fixed box only gets the space right of "left" (half the
+     viewport when centred) and the toolbar would wrap onto a second line. */
+  width: max-content;
+  max-width: calc(100vw - 16px);
   transform: translateX(-50%);
   z-index: 2147483647;
   /* macOS, Windows, then common Linux desktop fonts; every platform ends on a real sans-serif. */
@@ -204,7 +208,7 @@ export const PLAYER_CSS = `
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 2px;
   padding: 1px;
 }
@@ -248,6 +252,24 @@ input:focus-visible {
 }
 .toolbar-button:hover { background: var(--chip-hover); }
 .toolbar-button:active { transform: translateY(1px); }
+
+/* Window controls: smaller, quieter buttons pinned to the end of the bar. */
+.window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin-left: 4px;
+  padding-left: 4px;
+  border-left: 1px solid var(--border);
+}
+.window-controls .toolbar-button {
+  width: 30px;
+  height: 30px;
+  color: var(--muted);
+}
+.window-controls .toolbar-button:hover { color: var(--fg); }
+.window-controls .toolbar-button.close:hover { color: var(--danger); }
+.window-controls .icon { width: 16px; height: 16px; }
 
 .play {
   width: 40px;
