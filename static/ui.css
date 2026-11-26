@@ -138,6 +138,13 @@ button {
   cursor: pointer;
 }
 
+/* A link styled as a button (e.g. "Open the PDF reader"). */
+a.button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 .button.quiet {
   background: transparent;
   color: var(--ink);
