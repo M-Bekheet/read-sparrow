@@ -26,6 +26,7 @@ function fakeMap(options: {
     sentences: options.sentences,
     rangeFor: options.rangeFor ?? (() => null),
     locate: () => null,
+    locateRange: () => null,
     revalidate: options.revalidate ?? (() => false),
     getSentence: (id) => options.sentences.find((sentence) => sentence.id === id),
     blockOf: (id) => options.blocks?.get(id),

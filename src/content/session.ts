@@ -839,26 +839,45 @@ export class Session {
     startSentence: number;
     startChar: number;
   } {
-    const extraction = extract(this.document, { mode: this.preferredMode() });
+    const mode = this.preferredMode();
+    const extraction = extract(this.document, { mode });
 
-    if (extraction.sentences.length === 0 && selection !== null) {
-      return { extraction: extract(this.document, { mode: 'selection', selection }), startSentence: 0, startChar: 0 };
-    }
-    if (selection === null || extraction.sentences.length === 0) {
-      return { extraction, startSentence: 0, startChar: 0 };
-    }
+    if (selection !== null) {
+      const at = this.startAtSelection(extraction, selection);
+      if (at !== null) return { extraction, ...at };
 
-    const at = extraction.segmentMap.locate(selection.startContainer, selection.startOffset);
-    if (at === null) {
-      // PB-1/US-2: a selection outside the article reads just the selection.
+      // PB-1/US-2: the selection can sit in text the article extractor dropped (a section the
+      // readability heuristics pruned, a sidebar-like block it did not pick). Reading the
+      // selection alone would stop at its end; read the whole page from the selection instead so
+      // playback continues past it.
+      if (mode !== 'wholePage') {
+        const wholePage = extract(this.document, { mode: 'wholePage' });
+        const wholeAt = this.startAtSelection(wholePage, selection);
+        if (wholeAt !== null) return { extraction: wholePage, ...wholeAt };
+      }
+
+      // Neither extraction contains the selection start: fall back to the selected text (EX-5).
       const selected = extract(this.document, { mode: 'selection', selection });
-      if (selected.sentences.length > 0) return { extraction: selected, startSentence: 0, startChar: 0 };
+      if (selected.sentences.length > 0) {
+        return { extraction: selected, startSentence: 0, startChar: 0 };
+      }
       return { extraction, startSentence: 0, startChar: 0 };
     }
 
+    return { extraction, startSentence: 0, startChar: 0 };
+  }
+
+  /** Where a session started from `selection` should begin inside `extraction`, or null. */
+  private startAtSelection(
+    extraction: Extraction,
+    selection: Range,
+  ): { startSentence: number; startChar: number } | null {
+    if (extraction.sentences.length === 0) return null;
+    const at = extraction.segmentMap.locateRange(selection);
+    if (at === null) return null;
     const index = extraction.sentences.findIndex((sentence) => sentence.id === at.sentenceId);
-    if (index < 0) return { extraction, startSentence: 0, startChar: 0 };
-    return { extraction, startSentence: index, startChar: at.charOffset };
+    if (index < 0) return null;
+    return { startSentence: index, startChar: at.charOffset };
   }
 
   private beginSession(extraction: Extraction, startSentence: number, startChar: number): void {

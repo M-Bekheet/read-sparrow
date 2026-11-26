@@ -160,6 +160,14 @@ function addSelection(page: TestPage, range: Range): void {
   selection?.addRange(range);
 }
 
+function firstTextNode(element: Element | null): Text {
+  if (element === null) throw new Error('element not found');
+  const walker = element.ownerDocument.createTreeWalker(element, 4);
+  const node = walker.nextNode();
+  if (node === null) throw new Error('no text node');
+  return node as Text;
+}
+
 function isVisible(element: Element | null): boolean {
   return element !== null && (element as HTMLElement).hidden === false;
 }
@@ -198,6 +206,80 @@ describe('Session start and toggle', () => {
     const start = harness.startCommand();
     expect(start.startSentence).toBe(index);
     expect(start.startChar).toBeGreaterThanOrEqual(4);
+    // US-2: reading continues past the selection, so the session carries the whole article.
+    expect(start.sentences).toHaveLength(extraction.sentences.length);
+    expect(start.sentences[start.sentences.length - 1]?.text).toBe(
+      extraction.sentences[extraction.sentences.length - 1]?.text,
+    );
+    harness.cleanup();
+  });
+
+  it('reads the whole page from a selection the article extractor dropped (PB-1/US-2)', () => {
+    const page = loadFixture('selection-outside.html');
+    const main = extract(page.document, { mode: 'main' });
+    expect(main.sentences.map((sentence) => sentence.text).join(' ')).not.toContain(
+      'dropped section',
+    );
+
+    const wholePage = extract(page.document, { mode: 'wholePage' });
+    const index = wholePage.sentences.findIndex((sentence) =>
+      sentence.text.startsWith('The dropped section introduction'),
+    );
+    expect(index).toBeGreaterThan(0);
+    const sentence = wholePage.sentences[index];
+    expect(sentence).toBeDefined();
+    if (sentence === undefined) return;
+    const offset = sentence.text.indexOf('background');
+    expect(offset).toBeGreaterThan(0);
+    const range = wholePage.segmentMap.rangeFor(sentence.id, offset, sentence.text.length);
+    expect(range).not.toBeNull();
+    if (range === null) return;
+    addSelection(page, range);
+
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    expect(start.startSentence).toBe(index);
+    expect(start.startChar).toBe(offset);
+    expect(start.sentences).toHaveLength(wholePage.sentences.length);
+    const after = start.sentences
+      .slice(start.startSentence + 1)
+      .map((item) => item.text)
+      .join(' ');
+    expect(after).toContain('The dropped section continues with a second sentence');
+    expect(after).toContain('playback continues to the end of the page');
+
+    // The old fallback read only the selected slice and stopped there.
+    const selected = extract(page.document, { mode: 'selection', selection: range });
+    expect(start.sentences.length).toBeGreaterThan(selected.sentences.length);
+    harness.cleanup();
+  });
+
+  it('resolves a selection that starts on an element boundary (PB-1/US-2)', () => {
+    const page = loadFixture('selection.html');
+    const extraction = extract(page.document, { mode: 'main' });
+    const expected = extraction.sentences.findIndex((sentence) =>
+      sentence.text.startsWith('The second paragraph is the one'),
+    );
+    expect(expected).toBeGreaterThan(0);
+
+    const second = page.document.getElementById('second');
+    expect(second).not.toBeNull();
+    if (second === null) return;
+    const article = second.parentElement;
+    expect(article).not.toBeNull();
+    if (article === null) return;
+    const index = [...article.childNodes].indexOf(second) - 1;
+    expect(article.childNodes[index]?.nodeType).toBe(3);
+
+    const range = page.document.createRange();
+    range.setStart(article, index);
+    range.setEnd(firstTextNode(second), 20);
+    addSelection(page, range);
+
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    expect(start.startSentence).toBe(expected);
+    expect(start.startChar).toBe(0);
     harness.cleanup();
   });
 

@@ -9,7 +9,7 @@
  */
 
 import type { Block, SegmentMapLike, Sentence, TextSegment } from './types';
-import type { LiveDomContext } from './dom';
+import { textSlicesInRange, type LiveDomContext } from './dom';
 
 export interface LocatedPosition {
   sentenceId: string;
@@ -182,6 +182,24 @@ export class SegmentMap implements SegmentMapLike {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The first sentence a live selection intersects, plus the selected character inside it.
+   *
+   * `locate()` resolves a single DOM point, so a point on a boundary node finds no block and
+   * returns null: the end of the previous block, an element offset that names a whitespace node,
+   * or a node the extractor skipped (chrome inside the article). A selection still has text, so
+   * walk the text nodes it covers in document order and take the first one the map knows. Used by
+   * "start at selection" (PB-1/US-2) so a leading boundary node never hides the selected words.
+   */
+  locateRange(range: Range): LocatedPosition | null {
+    if (range.collapsed) return this.locate(range.startContainer, range.startOffset);
+    for (const slice of textSlicesInRange(range)) {
+      const found = this.locate(slice.node, slice.start);
+      if (found !== null) return found;
+    }
+    return null;
   }
 
   /** Inverse of `rangeFor`: which sentence and character does a live DOM point fall on? */

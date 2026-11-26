@@ -122,6 +122,8 @@ export interface SegmentMapLike {
   readonly sentences: readonly Sentence[];
   rangeFor(sentenceId: string, charStart?: number, charEnd?: number): Range | null;
   locate(node: Node, offset: number): { sentenceId: string; charOffset: number } | null;
+  /** First sentence a live selection intersects, so a boundary start node cannot hide it. */
+  locateRange(range: Range): { sentenceId: string; charOffset: number } | null;
   revalidate(sentenceId: string): boolean;
   getSentence(sentenceId: string): Sentence | undefined;
   blockOf(sentenceId: string): Block | undefined;

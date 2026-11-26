@@ -1,0 +1,29 @@
+<!doctype html>
+<!--
+  Regression fixture for PB-1/US-2: Readability picks the <article> and drops the #extra
+  paragraph (a section the article heuristics pruned). The tests rely on that split: do not
+  "tidy" the prose or ids here, or Readability starts keeping #extra in the main extraction and
+  the scenario disappears.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Selection outside the extracted article</title>
+  </head>
+  <body>
+    <header>
+      <nav><a href="/">Home</a></nav>
+    </header>
+    <main>
+      <article>
+        <h1>Selection outside the extracted article</h1>
+        <p id="p1">The article opens with a long paragraph that the readability heuristics keep because it carries most of the page's prose and enough sentences to score. It mentions the river, the council and the planned park by name.</p>
+        <p id="p2">The second article paragraph continues the report with more detail about the vote. It also keeps the article comfortably above the minimum content length that the extractor requires.</p>
+        <p id="p3">A third article paragraph closes the report and gives the extractor one more block of prose to weigh. It describes the construction schedule and the riverside trail that opens first.</p>
+      </article>
+    </main>
+    <div id="extra">
+      <p id="x">The dropped section introduction explains the background of the story in its own words and is long enough to be a sentence on its own. The dropped section continues with a second sentence that must still be read after the selected text. A third sentence adds more detail about the same topic so the paragraph looks like ordinary prose. The dropped section closes with a final sentence so the reader can hear that playback continues to the end of the page.</p>
+    </div>
+  </body>
+</html>
