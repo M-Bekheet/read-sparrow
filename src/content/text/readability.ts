@@ -90,6 +90,73 @@ function mapCloneToLive(live: Node, clone: Node, mapping: Map<Node, Node>): void
 }
 
 /**
+ * Maps the article's text nodes to live ones by their text, in document order.
+ *
+ * Used when node identity was lost: when a pass finds less than `charThreshold` of text,
+ * Readability resets the clone with `page.innerHTML = pageCacheHtml` and retries, so every node of
+ * the final article is a fresh parse (Reddit: a Tailwind class `…--shreddit-header-height…` makes
+ * the first pass strip the whole post column as an unlikely "header"). The reparse keeps each text
+ * node's data and Readability keeps document order, so each article node takes the first live node
+ * after the previous match with identical data. Whitespace-only live nodes are kept when both
+ * neighbouring text nodes matched (the space between `<b>a</b> <i>b</i>`).
+ */
+function alignByText(content: Element, liveScope: Node): Set<Text> {
+  const live: Text[] = [];
+  const positions = new Map<string, number[]>();
+  forEachTextNode(liveScope, (node) => {
+    if (node.data.length === 0) return;
+    if (node.data.trim() !== '') {
+      const list = positions.get(node.data);
+      if (list === undefined) positions.set(node.data, [live.length]);
+      else list.push(live.length);
+    }
+    live.push(node);
+  });
+
+  const matched = new Set<number>();
+  let cursor = 0;
+  forEachTextNode(content, (node) => {
+    if (node.data.trim() === '') return;
+    const list = positions.get(node.data);
+    if (list === undefined) return;
+    const next = firstAtOrAfter(list, cursor);
+    if (next === undefined) return;
+    matched.add(next);
+    cursor = next + 1;
+  });
+
+  const result = new Set<Text>();
+  let previousMatched = false;
+  let pending: Text[] = [];
+  live.forEach((node, index) => {
+    if (node.data.trim() === '') {
+      if (previousMatched) pending.push(node);
+      return;
+    }
+    const isMatched = matched.has(index);
+    if (isMatched) {
+      for (const space of pending) result.add(space);
+      result.add(node);
+    }
+    pending = [];
+    previousMatched = isMatched;
+  });
+  return result;
+}
+
+/** Smallest value in the ascending `list` that is >= `min`. */
+function firstAtOrAfter(list: readonly number[], min: number): number | undefined {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((list[middle] ?? 0) < min) low = middle + 1;
+    else high = middle;
+  }
+  return list[low];
+}
+
+/**
  * Runs Readability on a clone and maps its surviving text nodes to the live document.
  * Returns null when parsing fails, yields nothing, or the result is shorter than the threshold.
  */
@@ -133,11 +200,16 @@ export function detectMainContent(document: Document): MainContent | null {
   const text = content.textContent ?? '';
   if (normalizePlainText(text).length < MIN_MAIN_CONTENT_CHARS) return null;
 
-  const liveTextNodes = new Set<Text>();
+  let liveTextNodes = new Set<Text>();
+  let unmapped = false;
   forEachTextNode(content, (node) => {
     const live = cloneToLive.get(node);
     if (live !== undefined && live.nodeType === 3) liveTextNodes.add(live as Text);
+    else if (node.data.trim() !== '') unmapped = true;
   });
+  if (unmapped) {
+    liveTextNodes = alignByText(content, document.body ?? liveRoot);
+  }
   if (liveTextNodes.size === 0) return null;
 
   return { liveTextNodes, text, title };

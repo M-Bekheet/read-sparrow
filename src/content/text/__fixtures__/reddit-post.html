@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>Shipping small apps, one at a time : r/buildinpublic</title>
+  </head>
+  <body>
+    <shreddit-app>
+      <div class="grid-container">
+        <!-- Tailwind arbitrary value: Readability's unlikely-candidate regex sees "header" and
+             strips the whole column on its first pass, then retries on an innerHTML reparse. -->
+        <div id="subgrid-container" class="subgrid-container flex min-h-[calc(100dvh_-_var(--shreddit-header-height))]">
+          <!-- A layout modifier, not a sidebar: this wrapper holds <main>. -->
+          <div class="main-container grid fixed-sidebar xs:[&amp;.fixed-sidebar]:grid-cols-2">
+            <main id="main-content" class="main w-full">
+              <shreddit-post id="t3_post">
+                <h1 id="post-title">Shipping small apps, one at a time</h1>
+                <shreddit-post-text-body>
+                  <div class="text-neutral-content" slot="text-body">
+                    <div id="t3_post-rtjson-content" class="md overflow-hidden">
+                      <p id="greeting">Hi everybody,</p>
+                      <p>
+                        I recently helped a couple of builders who reached out to me, asking how to
+                        start selling a small desktop app from nothing at all.
+                      </p>
+                      <p>
+                        It was <strong>amazingly</strong> <em>satisfying</em> to hear they got their
+                        first sales, so I thought I would write down every step I would take again.
+                      </p>
+                      <p>
+                        First, pick one narrow problem you have yourself and solve it in a weekend.
+                        Then put a landing page in front of real people before polishing anything.
+                      </p>
+                      <p id="closing">Happy to answer any question you have about the process.</p>
+                    </div>
+                  </div>
+                </shreddit-post-text-body>
+              </shreddit-post>
+            </main>
+            <div id="right-sidebar-container" class="sidebar">
+              <p id="sidebar-text">Community rules and related subreddits live in this column.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </shreddit-app>
+  </body>
+</html>

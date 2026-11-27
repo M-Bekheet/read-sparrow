@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { extract } from '../extract';
-import { loadFixture, textNodeOf } from './helpers';
+import { detectMainContent } from '../readability';
+import { allSentenceText, loadFixture, textNodeOf } from './helpers';
 
 function paragraphRange(document: Document, id: string): { range: Range; node: Text } {
   const element = document.getElementById(id);
@@ -192,5 +193,50 @@ describe('selection start resolution (PB-1/US-2)', () => {
     const extraction = extract(document, { mode: 'main' });
     const { range } = paragraphRange(document, 'sidebar');
     expect(extraction.segmentMap.locateRange(range)).toBeNull();
+  });
+});
+
+describe('selection on a Reddit post (US-2: reading continues past the selection)', () => {
+  function greetingRange(document: Document): Range {
+    const node = textNodeOf(document.getElementById('greeting'));
+    const start = node.data.indexOf('Hi everybody,');
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + 'Hi everybody,'.length);
+    return range;
+  }
+
+  it('maps the article back to the live page after Readability retries on a reparse', () => {
+    const document = loadFixture('reddit-post.html');
+    const main = detectMainContent(document);
+    expect(main).not.toBeNull();
+    const greeting = textNodeOf(document.getElementById('greeting'));
+    expect(main?.liveTextNodes.has(greeting)).toBe(true);
+    // Inline elements keep the space between them.
+    expect(allSentenceText(extract(document, { mode: 'main' }))).toContain(
+      'It was amazingly satisfying to hear',
+    );
+  });
+
+  it('starts at the selected words in the main content and reads on to the end of the post', () => {
+    const document = loadFixture('reddit-post.html');
+    const extraction = extract(document, { mode: 'main' });
+    const at = extraction.segmentMap.locateRange(greetingRange(document));
+    expect(at).not.toBeNull();
+    const index = extraction.sentences.findIndex((sentence) => sentence.id === at?.sentenceId);
+    expect(extraction.sentences[index]?.text).toBe('Hi everybody,');
+    const rest = extraction.sentences.slice(index + 1).map((sentence) => sentence.text).join(' ');
+    expect(rest).toContain('Happy to answer any question');
+    expect(rest).not.toContain('Community rules');
+  });
+
+  it('keeps the page in whole-page mode when a layout wrapper holding <main> says "sidebar"', () => {
+    const document = loadFixture('reddit-post.html');
+    const extraction = extract(document, { mode: 'wholePage' });
+    expect(extraction.segmentMap.locateRange(greetingRange(document))).not.toBeNull();
+    const text = allSentenceText(extraction);
+    expect(text).toContain('Happy to answer any question');
+    // The real sidebar column (no <main> inside) is still chrome.
+    expect(text).not.toContain('Community rules');
   });
 });

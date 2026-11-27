@@ -424,7 +424,9 @@ export class LiveDomContext {
 
     if (this.isHidden(element)) return true;
 
-    if (!this.lenient && matchesChromeHeuristic(element)) return true;
+    if (!this.lenient && matchesChromeHeuristic(element) && !containsMainLandmark(element)) {
+      return true;
+    }
 
     return false;
   }
@@ -525,6 +527,19 @@ export function matchesChromeHeuristic(element: Element): boolean {
     if (CHROME_TOKENS.has(token)) return true;
   }
   return false;
+}
+
+/**
+ * A wrapper around the page's main landmark is page layout, not chrome, whatever its classes say:
+ * Reddit's page grid is `main-container … fixed-sidebar` (a modifier saying the layout has a
+ * sidebar column) and skipping it dropped every word of the page.
+ */
+function containsMainLandmark(element: Element): boolean {
+  try {
+    return element.querySelector('main, [role="main"]') !== null;
+  } catch {
+    return false;
+  }
 }
 
 function rangeIntersectsText(range: Range, node: Text): boolean {
