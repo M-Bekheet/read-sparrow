@@ -994,8 +994,12 @@ body.welcome {
 
 /* Onboarding: the optional Chrome permission for PDFs from websites. */
 .optional-permission {
-  margin: var(--space-5) 0 0;
+  margin: var(--space-5) 0 var(--space-6);
   max-width: 60ch;
+}
+
+.optional-permission .button {
+  margin-top: var(--space-3);
 }
 
 .optional-permission .hint:empty {
