@@ -221,6 +221,10 @@ function cloneDefaultSync(): SyncSettings {
 
 /** The scope options/onboarding downloads run under; never a reading session's id. */
 const DOWNLOAD_SCOPE = { sessionId: 'ra_download', generationId: 0 } as const;
+
+/** Shown only after every download source failed; the player pairs it with Try again. */
+export const DOWNLOAD_FAILED_MESSAGE = "Couldn't download the voice. Check your internet connection, then try again.";
+export const OFFLINE_MESSAGE = "You're offline. Connect to the internet, then try again.";
 const CONTROL_SCOPE = { sessionId: 'ra_control', generationId: 0 } as const;
 
 async function defaultPersistStorage(): Promise<boolean> {
@@ -612,7 +616,7 @@ export class PlaybackController {
       // the recovery path already owns the next load.
       if (epoch !== this.engineEpoch) return;
       if (!this.disposed && token === this.sessionToken) {
-        this.fail('engine', 'The voice engine did not respond. Press play to try again.');
+        this.fail('engine', 'The voice engine did not respond. Try again.');
       }
       return;
     }
@@ -844,14 +848,22 @@ export class PlaybackController {
       if (this.controlDownload.variant === variant) return;
       throw new Error('Another model is downloading. Cancel it first.');
     }
-    // Best effort: ask the browser not to evict the model under storage pressure.
-    await this.persistStorage().catch(() => false);
-    this.ensureEngine();
-    const engine = this.engine;
-    if (engine === null) throw new Error('The voice engine could not start.');
-    this.controlDownload = { variant, loaded: 0, total: 0 };
+    // Claimed before the first await: a second request arriving meanwhile must see it, or it would
+    // post a second `download` whose cancellation of the first would orphan this one's events.
+    const download = { variant, loaded: 0, total: 0 };
+    this.controlDownload = download;
     this.controlRate.reset();
     this.syncLifecycleTimers();
+    // Best effort: ask the browser not to evict the model under storage pressure.
+    await this.persistStorage().catch(() => false);
+    if (this.controlDownload !== download) return;
+    this.ensureEngine();
+    const engine = this.engine;
+    if (engine === null) {
+      this.controlDownload = null;
+      this.syncLifecycleTimers();
+      throw new Error('The voice engine could not start.');
+    }
     engine.post({ type: 'download', ...DOWNLOAD_SCOPE, variant });
   }
 
@@ -947,6 +959,7 @@ export class PlaybackController {
         loaded: raw.loaded,
         total: raw.total,
         ...(rate === undefined ? {} : { bytesPerSecond: Math.round(rate) }),
+        ...(raw.backup === true ? { backup: true } : {}),
       });
       return true;
     }
@@ -972,6 +985,8 @@ export class PlaybackController {
   /** Options page: release the model + voices and reset download state. */
   async clearModel(): Promise<void> {
     if (this.scope !== null) this.stopSession();
+    // The worker also waits for the download to settle before deleting anything.
+    this.cancelModelDownload();
     this.ensureEngine();
     const engine = this.engine;
     if (engine === null) return;
@@ -1047,6 +1062,7 @@ export class PlaybackController {
           total: raw.total,
           ...(raw.file === undefined ? {} : { file: raw.file }),
           ...(bytesPerSecond === undefined ? {} : { bytesPerSecond: Math.round(bytesPerSecond) }),
+          ...(raw.backup === true ? { backup: true } : {}),
         });
         break;
       }
@@ -1196,42 +1212,55 @@ export class PlaybackController {
         this.fail(
           'storage',
           needed === ''
-            ? 'Not enough storage for the voice model. Free up space and press play to retry.'
-            : `Not enough storage for the voice model (${needed} needed). Free up space and press play to retry.`,
+            ? 'Not enough storage for the voice. Free up some space, then try again.'
+            : `Not enough storage for the voice (${needed} needed). Free up some space, then try again.`,
         );
         return;
       }
       case 'download-failed':
-        this.fail(
-          'network',
-          this.isOnline()
-            ? 'The voice model download failed. Press play to retry.'
-            : "You're offline. Connect to the internet and press play to retry.",
-        );
+        // Every source failed (a failing primary alone never gets here: the worker moves on to
+        // the backup by itself). The player offers Try again, which resumes what was saved.
+        this.fail('network', this.isOnline() ? DOWNLOAD_FAILED_MESSAGE : OFFLINE_MESSAGE);
         return;
       case 'load-failed':
-        this.fail('engine', 'The voice engine could not start. Press play to retry.');
+        this.fail('engine', 'The voice engine could not start. Try again.');
         return;
       case 'synthesis-failed':
-        this.fail('engine', 'The voice engine could not generate speech. Press play to retry.');
+        this.fail('engine', 'The voice engine could not generate speech. Try again.');
         return;
       case 'not-implemented':
       case 'voice-mismatch':
       case 'unknown':
       default:
-        this.fail('engine', error.message || 'The voice engine failed. Press play to retry.');
+        this.fail('engine', 'The voice engine stopped unexpectedly. Try again.');
         return;
     }
   }
 
+  /** An options/onboarding download whose worker died: tell the pages, or they wait forever. */
+  private failControlDownload(): void {
+    const download = this.controlDownload;
+    if (download === null) return;
+    this.controlDownload = null;
+    this.broadcast({
+      channel: MODEL_DOWNLOAD_CHANNEL,
+      variant: download.variant,
+      phase: 'error',
+      loaded: download.loaded,
+      total: download.total,
+      error: { code: 'download-failed', message: 'The voice engine stopped during the download.' },
+    });
+  }
+
   /** ER-8: recreate the worker once, reload from cache and resume the current sentence. */
   private handleEngineCrash(_error: unknown): void {
+    this.failControlDownload();
     if (this.scope === null) {
       this.destroyEngine();
       return;
     }
     if (this.workerRecoveryUsed) {
-      this.fail('engine', 'The voice engine stopped responding. Press play to try again.');
+      this.fail('engine', 'The voice engine stopped responding. Try again.');
       return;
     }
     this.workerRecoveryUsed = true;

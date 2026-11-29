@@ -11,8 +11,10 @@ offscreen, storage, unlimitedStorage, and the optional host permissions used onl
 reader).
 
 **Are you using remote code?** No. All JavaScript and WebAssembly are bundled in the package. The
-extension downloads model weights and voice vectors (data, not code) from huggingface.co after the
-user clicks Download; they are executed by the bundled ONNX Runtime.
+extension downloads model weights and voice vectors (data, not code) after the user clicks
+Download, from huggingface.co (primary, pinned revision) or raw.githubusercontent.com (backup: the
+same files in the project's repository). Each file must match the size and SHA-256 pinned in the
+code. They are read by the bundled ONNX Runtime.
 
 **Data usage: what user data do you collect?** None of the listed categories.
 
@@ -38,4 +40,4 @@ party.
 - **Data collection** is declared in the manifest: `browser_specific_settings.gecko.data_collection_permissions = { "required": ["none"] }`. Firefox shows "no data collection" at install.
 - **Source code**: upload `release/read-sparrow-<version>-source.zip` (built by `npm run package`); it contains `AMO_SOURCE.md` with build steps and notes on the known `web-ext lint` warnings.
 - **Privacy policy**: same URL as above.
-- **Reviewer notes** (paste): "Local text-to-speech. All code and WebAssembly are in the package (ONNX Runtime Web, pdf.js, eSpeak NG via phonemizer). After the user clicks Download, the add-on downloads model weights and voice vectors (data) from a pinned huggingface.co revision, verified with SHA-256. The PDF reader asks for a single site's host permission only when the user wants to read a PDF from that site. No data collection. Build: see AMO_SOURCE.md in the source upload. To test: open any article and click the toolbar button; accept the 42 MB download."
+- **Reviewer notes** (paste): "Local text-to-speech. All code and WebAssembly are in the package (ONNX Runtime Web, pdf.js, eSpeak NG via phonemizer). After the user clicks Download, the add-on downloads model weights and voice vectors (data) from a pinned huggingface.co revision, or from the identical copy on raw.githubusercontent.com if that fails; each file must match the size and SHA-256 pinned in src/engine/download.ts. The PDF reader asks for a single site's host permission only when the user wants to read a PDF from that site. No data collection. Build: see AMO_SOURCE.md in the source upload. To test: open any article and click the toolbar button; accept the 42 MB download."

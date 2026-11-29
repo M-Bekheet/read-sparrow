@@ -43,7 +43,7 @@ const DOWNLOAD_TIMEOUT = 10 * 60_000;
 /** Playback of a whole fixture (WASM can be slower than real time). */
 const PLAYBACK_TIMEOUT = 4 * 60_000;
 
-const CACHE_NAME = 'read-sparrow-models';
+const CACHE_NAME = 'read-sparrow-models-v2';
 const MODEL_BASE = 'https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d';
 const MODEL_PATHS = ['kitten_tts_2_nano_en.onnx', 'voices_en.npz', 'kitten_tts_2_nano_es.onnx', 'voices_es.npz'];
 const MODEL_FILES = MODEL_PATHS.map((path) => `${MODEL_BASE}/${path}`);

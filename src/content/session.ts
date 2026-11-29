@@ -26,7 +26,7 @@ import type {
 } from '../shared/messages';
 import { createSessionId } from '../shared/ids';
 import { OPEN_OPTIONS_CHANNEL } from '../shared/control';
-import { isSuccessfulSession, shouldShowRatingPrompt, storeUrl } from '../shared/feedback';
+import { browserVersion, issueUrl, isSuccessfulSession, shouldShowRatingPrompt, storeUrl } from '../shared/feedback';
 import {
   clampSpeed,
   getLocalSettings,
@@ -70,6 +70,8 @@ export interface SessionOptions {
   now?: () => number;
   /** Test seam for the CSS Custom Highlight API. */
   highlightApi?: HighlightApi | null;
+  /** Injectable extension version for bug reports (tests); defaults to the manifest's. */
+  extensionVersion?: () => string;
 }
 
 type WithoutScope<T> = T extends unknown ? Omit<T, 'sessionId' | 'generationId'> : never;
@@ -171,6 +173,7 @@ export class Session {
   private readonly saveLocal: (patch: Partial<LocalSettings>) => unknown;
   private readonly onTeardown: (() => void) | undefined;
   private readonly getUrl: () => string;
+  private readonly extensionVersion: () => string;
   private readonly now: () => number;
   private readonly highlightApi: HighlightApi | null | undefined;
 
@@ -192,7 +195,7 @@ export class Session {
   private noContent = false;
   private consent = false;
   private consentAnswered = false;
-  private download: { loaded: number; total: number; bytesPerSecond?: number } | null = null;
+  private download: { loaded: number; total: number; bytesPerSecond?: number; backup?: boolean } | null = null;
   private downloadSizeBytes: number | undefined;
   /** Rating prompt bookkeeping: time heard in this session and whether it already counted. */
   private playingSince: number | null = null;
@@ -229,6 +232,7 @@ export class Session {
     this.saveLocal = options.saveLocal ?? ((patch) => setLocalSettings(patch));
     this.onTeardown = options.onTeardown;
     this.getUrl = options.getUrl ?? (() => this.window.location.href);
+    this.extensionVersion = options.extensionVersion ?? (() => chrome.runtime.getManifest().version);
     this.now = options.now ?? (() => Date.now());
     this.highlightApi = options.highlightApi;
     this.seek = new DoubleClickSeek({
@@ -531,6 +535,7 @@ export class Session {
       loaded: message.loaded,
       total: message.total,
       ...(message.bytesPerSecond === undefined ? {} : { bytesPerSecond: message.bytesPerSecond }),
+      ...(message.backup === true ? { backup: true } : {}),
     };
     if (message.total > 0) this.downloadSizeBytes = message.total;
     this.render();
@@ -589,7 +594,15 @@ export class Session {
         break;
       case 'retry':
         this.send({ type: 'play' });
-        this.player?.announce('Retrying');
+        this.player?.announce('Trying again');
+        break;
+      case 'report':
+        // A prefilled GitHub issue: extension and browser version only, never the page.
+        this.window.open(
+          issueUrl({ version: this.extensionVersion(), browser: browserVersion(this.window.navigator), backend: 'wasm' }),
+          '_blank',
+          'noopener',
+        );
         break;
       case 'readAgain':
         this.finished = false;

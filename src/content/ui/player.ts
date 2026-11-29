@@ -51,6 +51,7 @@ export type PlayerAction =
   | { type: 'rate' }
   | { type: 'dismissRating' }
   | { type: 'retry' }
+  | { type: 'report' }
   | { type: 'readAgain' }
   | { type: 'readWholePage' }
   | { type: 'selectText' }
@@ -113,6 +114,7 @@ export class Player {
   private readonly noticeText: HTMLElement;
   private readonly errorArea: HTMLElement;
   private readonly errorText: HTMLElement;
+  private readonly reportButton: HTMLButtonElement;
   private readonly finishedArea: HTMLElement;
   private readonly stoppedArea: HTMLElement;
   private readonly noContentArea: HTMLElement;
@@ -259,7 +261,9 @@ export class Player {
     const errorArea = this.element('div', 'area error');
     errorArea.dataset['area'] = 'error';
     errorArea.setAttribute('role', 'alert');
-    errorArea.append(this.errorText, this.actionButton('retry', 'Retry'));
+    this.reportButton = this.actionButton('report', 'Report a problem');
+    this.reportButton.classList.add('link');
+    errorArea.append(this.errorText, this.actionButton('retry', 'Try again'), this.reportButton);
     this.errorArea = errorArea;
 
     const finishedArea = this.element('div', 'area ok');
@@ -499,6 +503,7 @@ export class Player {
 
     this.errorArea.hidden = view.errorMessage === null;
     this.errorText.textContent = view.errorMessage ?? '';
+    this.reportButton.hidden = !view.errorReportable;
 
     this.finishedArea.hidden = !view.finished;
     this.stoppedArea.hidden = !view.stopped;
@@ -791,6 +796,9 @@ export class Player {
         break;
       case 'retry':
         this.onAction({ type: 'retry' });
+        break;
+      case 'report':
+        this.onAction({ type: 'report' });
         break;
       case 'readAgain':
         this.onAction({ type: 'readAgain' });

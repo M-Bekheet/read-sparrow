@@ -43,7 +43,7 @@ describe('download progress labels', () => {
     expect(downloadProgressText(10 * MB, 92 * MB, 2 * MB)).toContain('10 of 92 MB · ');
   });
   it('omits the rate when unknown', () => {
-    expect(downloadProgressText(10 * MB, 92 * MB)).toBe('Downloading voice model, 10 of 92 MB');
+    expect(downloadProgressText(10 * MB, 92 * MB)).toBe('Downloading the voice, 10 of 92 MB');
   });
   it('keeps the same width as the rate and the clock change', () => {
     const a = downloadRateText(10 * MB, 92 * MB, 2 * MB);

@@ -253,6 +253,8 @@ export interface DownloadProgressMessage extends Scope {
   file?: string;
   /** Smoothed download rate, once enough samples exist to estimate it. */
   bytesPerSecond?: number;
+  /** True once the files come from the backup source ("Still downloading from a backup source…"). */
+  backup?: boolean;
 }
 
 export interface NoticeMessage extends Scope {
@@ -477,7 +479,8 @@ export function isOffscreenEvent(value: unknown): value is OffscreenEvent {
         isNumber(value.loaded) &&
         isNumber(value.total) &&
         (value.file === undefined || isString(value.file)) &&
-        (value.bytesPerSecond === undefined || isNumber(value.bytesPerSecond))
+        (value.bytesPerSecond === undefined || isNumber(value.bytesPerSecond)) &&
+        (value.backup === undefined || typeof value.backup === 'boolean')
       );
     case 'notice':
       return isString(value.kind) && (value.message === undefined || isString(value.message));
@@ -535,7 +538,8 @@ export function isEngineWorkerEvent(value: unknown): value is EngineWorkerEvent 
         (value.phase === 'download' || value.phase === 'load') &&
         isNumber(value.loaded) &&
         isNumber(value.total) &&
-        (value.file === undefined || isString(value.file))
+        (value.file === undefined || isString(value.file)) &&
+        (value.backup === undefined || typeof value.backup === 'boolean')
       );
     case 'result':
       return isString(value.jobId) && isSynthesisResult(value.result);

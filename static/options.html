@@ -136,8 +136,8 @@
           <header class="page-head">
             <h1 id="models-heading" tabindex="-1">Voice model</h1>
             <p class="page-intro">
-              Kitten TTS runs on this computer, so it is downloaded once from Hugging Face and kept
-              on disk. After that, reading works offline.
+              Kitten TTS runs on this computer, so it is downloaded once (from Hugging Face, or the
+              project's GitHub copy if that fails) and kept on disk. After that, reading works offline.
             </p>
           </header>
           <div class="panel"><div id="models-panel"></div></div>
@@ -222,7 +222,7 @@
           <div class="panel">
             <dl class="facts">
               <div><dt>Version</dt><dd id="version">—</dd></div>
-              <div><dt>Privacy</dt><dd>No analytics, no accounts. The only network requests download the voice model from huggingface.co (and, in the PDF reader, the PDF you open from its own site).</dd></div>
+              <div><dt>Privacy</dt><dd>No analytics, no accounts. The only network requests download the voice model from huggingface.co, or from the project's copy on raw.githubusercontent.com if that fails (and, in the PDF reader, the PDF you open from its own site). Every model file is checked against a SHA-256 built into the extension.</dd></div>
               <div><dt>Voice model</dt><dd>Kitten TTS 2 nano by KittenML, Apache License 2.0.</dd></div>
               <div><dt>License</dt><dd>GPL-3.0-or-later (includes eSpeak NG for English pronunciation).</dd></div>
             </dl>

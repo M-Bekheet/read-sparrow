@@ -36,7 +36,7 @@ export interface PlayerViewInput {
   /** First-run consent is visible (cleared optimistically when the user answers). */
   showConsent: boolean;
   downloadSizeBytes?: number | undefined;
-  download: { loaded: number; total: number; bytesPerSecond?: number } | null;
+  download: { loaded: number; total: number; bytesPerSecond?: number; backup?: boolean } | null;
   notice: string | null;
   error: PlaybackError | null;
   finished: boolean;
@@ -67,6 +67,8 @@ export interface PlayerView {
   downloadFraction: number | null;
   notice: string | null;
   errorMessage: string | null;
+  /** The error offers "Report a problem" (download and engine failures, not page limits). */
+  errorReportable: boolean;
   finished: boolean;
   stopped: boolean;
   noContent: boolean;
@@ -93,23 +95,28 @@ export function formatMegabytes(bytes: number): string {
   return `${rounded} MB`;
 }
 
+/**
+ * The first-run question. The size is what this download fetches (the pinned sizes of the files not
+ * on disk yet), computed by the worker; it is a one-time download unless the files are deleted.
+ */
 export function consentPrompt(sizeBytes?: number): string {
-  if (sizeBytes === undefined || !Number.isFinite(sizeBytes) || sizeBytes <= 0) {
-    return 'Download voice model (one time)?';
-  }
-  return `Download voice model (${formatMegabytes(sizeBytes)}, one time)?`;
+  const size = sizeBytes === undefined || !Number.isFinite(sizeBytes) || sizeBytes <= 0 ? '' : `${formatMegabytes(sizeBytes)}, `;
+  return `Download the voice (${size}one time)? Then it works offline.`;
 }
 
-export function downloadProgressText(loaded: number, total: number, bytesPerSecond?: number): string {
-  if (!Number.isFinite(total) || total <= 0) return 'Downloading voice model…';
+export const BACKUP_SOURCE_TEXT = 'Still downloading from a backup source…';
+
+export function downloadProgressText(loaded: number, total: number, bytesPerSecond?: number, backup = false): string {
+  if (!Number.isFinite(total) || total <= 0) return backup ? BACKUP_SOURCE_TEXT : 'Downloading the voice…';
   // Whole megabytes, with the loaded count padded to the total's digit count using FIGURE SPACE
   // (U+2007, same advance as a digit under tabular-nums), so the text width never changes while the
   // download runs. A width change would re-center the whole player and make it flicker.
   const toMb = (bytes: number): number => Math.round(Math.max(0, bytes) / 1_000_000);
   const totalMb = String(toMb(total));
   const loadedMb = String(Math.min(toMb(loaded), Number(totalMb))).padStart(totalMb.length, '\u2007');
+  if (backup) return `${BACKUP_SOURCE_TEXT} ${loadedMb} of ${totalMb} MB`;
   const rate = downloadRateText(loaded, total, bytesPerSecond);
-  return `Downloading voice model, ${loadedMb} of ${totalMb} MB${rate === '' ? '' : ` · ${rate}`}`;
+  return `Downloading the voice, ${loadedMb} of ${totalMb} MB${rate === '' ? '' : ` · ${rate}`}`;
 }
 
 export function voiceLabelOf(lang: Lang, voiceId: string): string {
@@ -192,6 +199,7 @@ export function buildPlayerView(input: PlayerViewInput): PlayerView {
       input.download.loaded,
       input.download.total,
       input.download.bytesPerSecond,
+      input.download.backup === true,
     );
     downloadFraction =
       input.download.total > 0
@@ -210,6 +218,7 @@ export function buildPlayerView(input: PlayerViewInput): PlayerView {
     downloadFraction,
     notice: input.notice,
     errorMessage: input.error?.message ?? null,
+    errorReportable: input.error?.code === 'network' || input.error?.code === 'engine',
     finished: input.finished,
     stopped: input.stopped,
     noContent: input.noContent,

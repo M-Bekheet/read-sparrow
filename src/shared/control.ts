@@ -95,6 +95,8 @@ export interface ModelDownloadEvent {
   loaded: number;
   total: number;
   bytesPerSecond?: number;
+  /** True once the files come from the backup source. */
+  backup?: boolean;
   error?: { code: string; message: string; neededBytes?: number };
 }
 

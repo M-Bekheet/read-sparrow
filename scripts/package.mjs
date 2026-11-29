@@ -3,9 +3,10 @@
  *
  *   release/read-sparrow-<version>-chrome.zip    Chrome Web Store upload (from a fresh dist/)
  *   release/read-sparrow-<version>-firefox.zip   AMO upload (from a fresh dist-firefox/)
- *   release/read-sparrow-<version>-source.zip    AMO source upload: every git-tracked file, so a
- *                                                 reviewer can rebuild the Firefox package exactly
- *                                                 (see AMO_SOURCE.md inside it)
+ *   release/read-sparrow-<version>-source.zip    AMO source upload: every git-tracked file except
+ *                                                 the committed model data (models/), so a reviewer
+ *                                                 can rebuild the Firefox package exactly (see
+ *                                                 AMO_SOURCE.md inside it)
  *
  * Each extension package is a clean production build (real engine, no test hooks, no source
  * maps) checked against the documented permissions; the Firefox one must also pass
@@ -17,6 +18,7 @@ import { readFile, readdir, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path';
 import { zipSync } from 'fflate';
 import { fileURLToPath } from 'node:url';
+import { isModelData, sourceZipFiles } from './source-files.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const RELEASE = join(ROOT, 'release');
@@ -105,7 +107,7 @@ async function packageBrowser(browser, version) {
   if (browser === 'firefox' && JSON.stringify(manifest.browser_specific_settings?.gecko?.data_collection_permissions) !== '{"required":["none"]}') {
     throw new Error('Refusing to package firefox: data_collection_permissions must declare no data collection');
   }
-  const forbidden = relative.filter((file) => /\.map$|\.DS_Store$/.test(file));
+  const forbidden = relative.filter((file) => /\.map$|\.DS_Store$/.test(file) || isModelData(file));
   if (forbidden.length > 0) throw new Error(`Refusing to package: ${forbidden.join(', ')}`);
   for (const required of ['manifest.json', 'background.js', 'content.js', 'engine-worker.js', 'pdf.js', 'LICENSE.txt', 'third-party-licenses.html']) {
     if (!relative.includes(required)) throw new Error(`${OUT_DIRS[browser]}/${required} is missing`);
@@ -127,7 +129,10 @@ async function packageSource(version) {
   const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean);
   const status = execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim();
   if (status !== '') console.warn('warning: the working tree has uncommitted changes; the source zip contains the files as they are on disk');
-  await zip(ROOT, tracked, join(RELEASE, `read-sparrow-${version}-source.zip`));
+  const files = sourceZipFiles(tracked);
+  const model = files.filter(isModelData);
+  if (model.length > 0) throw new Error(`Refusing to package source: model data outside models/: ${model.join(', ')}`);
+  await zip(ROOT, files, join(RELEASE, `read-sparrow-${version}-source.zip`));
 }
 
 async function main() {

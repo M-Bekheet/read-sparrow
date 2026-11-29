@@ -66,8 +66,10 @@ Paste from [PERMISSIONS.md](../PERMISSIONS.md).
 
 No remote code. All JavaScript, pdf.js and the ONNX Runtime WebAssembly files are bundled in the
 package.
-The extension downloads model weights (ONNX data) and voice embeddings from huggingface.co at a
-pinned revision, verified by SHA-256. These are data files, not executable code. The CSP is
+The extension downloads model weights (ONNX data) and voice embeddings after the user agrees: from
+huggingface.co at a pinned revision, or, only if that fails, from the identical copy in the
+project's GitHub repository (raw.githubusercontent.com). Every file must match the size and SHA-256
+pinned in the code, or it is deleted unused. These are data files, not executable code. The CSP is
 `script-src 'self' 'wasm-unsafe-eval'`, needed to run the bundled WebAssembly.
 
 ## Data use

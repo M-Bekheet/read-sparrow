@@ -169,8 +169,10 @@ scripts/          build, per-browser manifest, package, probes, Firefox e2e, lic
   pages). It turns text into phonemes (eSpeak NG for English, a rule-based converter for Spanish),
   synthesizes at 1×, time-stretches to the chosen speed, and derives word timings from the model's
   per-phoneme durations.
-- Model files come from a pinned Hugging Face revision. They download in 8 MB resumable chunks, are
-  checked against SHA-256 hashes, and are then kept in the Cache API.
+- Model files come from a pinned Hugging Face revision, with this repository's copy
+  (`models/kitten-2-nano-0843ae6/`, served by raw.githubusercontent.com) as the automatic backup.
+  They download in 8 MB resumable chunks, must match the size and SHA-256 pinned in
+  `src/engine/download.ts`, and are then kept in the Cache API.
 - Permissions: `activeTab`, `scripting`, `storage`, `unlimitedStorage`, plus `offscreen` in Chrome,
   and optional per-site host permissions (in Chrome also local files) requested only by the PDF reader. See
   [PERMISSIONS.md](PERMISSIONS.md).

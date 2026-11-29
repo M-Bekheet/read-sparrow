@@ -41,6 +41,8 @@ export interface EngineProgress {
   file?: string;
   /** `download` while fetching model files, `load` while initializing the ONNX sessions. */
   phase?: 'download' | 'load';
+  /** Download only: true once the files come from the backup source. */
+  backup?: boolean;
 }
 
 export interface LoadOptions {

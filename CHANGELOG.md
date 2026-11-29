@@ -43,12 +43,23 @@ All notable changes are listed here. The format follows
   different from links); violet is still available in Settings.
 - Onboarding: one main button per step (Download, then Next); Skip and the speed test are secondary.
 
+### Added
+
+- If the voice download from Hugging Face fails (network error, HTTP error, 30 s without data, or a
+  file that fails its SHA-256 check), it continues automatically from an identical copy in the
+  project's GitHub repository, resuming from the bytes already downloaded. The progress bar keeps
+  counting and shows "Still downloading from a backup source…". Only when both fail does the player
+  show an error, with Try again and Report a problem.
+
 ### Security
 
 - The four model files are checked against a size and SHA-256 built into the extension. A file is
   stored only when both match, otherwise it is deleted (before, the hash came from a Hugging Face
   API call, and the check fell back to the size alone when that call failed). The API call is gone.
-  Model files stored by earlier builds are deleted once on update and downloaded again.
+  Model files stored by earlier builds are deleted once on update and downloaded again. Stored
+  files are checked again each time the model loads; a damaged one is deleted and downloaded again.
+- A reading session and the settings page can no longer download the model at the same time (they
+  share one download).
 
 ### Fixed
 

@@ -11,13 +11,7 @@
 
 import { selectableVoices, curatedVoices, type Lang } from '../shared/languages';
 import { COFFEE_URL, PORTFOLIO_URL, PRIVACY_URL, PRODUCT_NAME, REPO_URL } from '../shared/brand';
-import {
-  CONTACT_REASONS,
-  browserVersion,
-  contactUrl,
-  issueUrl,
-  type ContactReason,
-} from '../shared/feedback';
+import { CONTACT_REASONS, contactUrl, type ContactReason } from '../shared/feedback';
 import {
   DEFAULT_SYNC_SETTINGS,
   clampSpeed,
@@ -29,7 +23,6 @@ import {
   setSyncSettings,
   type IdleUnloadMinutes,
 } from '../shared/settings';
-import { engineLabel } from '../shared/system-check';
 import {
   HIGHLIGHT_COLOR_PRESETS,
   highlightColorLabel,
@@ -45,6 +38,7 @@ import {
 import { requestControl } from '../ui/control-client';
 import { el, openTab } from '../ui/dom';
 import { mountModelsPanel } from '../ui/models-panel';
+import { openIssue } from '../ui/report';
 import { mountSystemPanel } from '../ui/system-panel';
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
@@ -277,25 +271,13 @@ async function renderShortcuts(): Promise<void> {
 
 // --- feedback ------------------------------------------------------------------------------------
 
-async function diagnostics(): Promise<{ version: string; browser: string; backend: string }> {
-  const version = chrome.runtime.getManifest().version;
-  const browser = browserVersion(navigator as Navigator & { userAgentData?: { brands?: { brand: string; version: string }[] } });
-  const response = await requestControl('systemInfo');
-  const backend = response.ok && 'system' in response ? engineLabel(response.system) : 'unknown';
-  return { version, browser, backend };
-}
-
 function wireFeedback(): void {
   const reason = byId<HTMLSelectElement>('contact-reason');
   if (reason !== null) {
     reason.replaceChildren(...CONTACT_REASONS.map((entry) => el('option', { value: entry.value, text: entry.label })));
   }
-  byId('report-bug')?.addEventListener('click', () => {
-    void diagnostics().then((info) => openTab(issueUrl(info, 'bug')));
-  });
-  byId('request-feature')?.addEventListener('click', () => {
-    void diagnostics().then((info) => openTab(issueUrl(info, 'feature')));
-  });
+  byId('report-bug')?.addEventListener('click', () => openIssue('bug'));
+  byId('request-feature')?.addEventListener('click', () => openIssue('feature'));
   byId('contact')?.addEventListener('click', () => {
     openTab(contactUrl((reason?.value ?? 'feedback') as ContactReason));
   });
@@ -367,7 +349,7 @@ function main(): void {
   const modelsRoot = byId('models-panel');
   const system = systemRoot === null ? null : mountSystemPanel(systemRoot, { announce });
   void system?.refresh();
-  const models = modelsRoot === null ? null : mountModelsPanel(modelsRoot, { announce });
+  const models = modelsRoot === null ? null : mountModelsPanel(modelsRoot, { announce, onReport: () => openIssue('bug') });
 
   async function refreshModels(): Promise<void> {
     await models?.refresh();

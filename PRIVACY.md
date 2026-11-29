@@ -9,8 +9,9 @@ a voice model that runs on your computer. It is free, open source and has no bac
 
 - The text of the pages and PDFs you listen to never leaves your computer.
 - There are no analytics, no tracking, no accounts and no ads.
-- The only network requests the extension makes download the voice model and voices from
-  huggingface.co and, when you use the PDF reader, the PDF you are reading from its own website.
+- The only network requests the extension makes download the voice model and voices (from
+  huggingface.co, or from the project's GitHub repository if that fails) and, when you use the PDF
+  reader, the PDF you are reading from its own website.
 
 ## What the extension processes
 
@@ -40,13 +41,21 @@ settings.
 
 ## Network requests
 
-The extension contacts `huggingface.co` (and the content delivery network it redirects to) only to
-download the voice model files (the model and all its voices) after you click Download. Each file
-is checked against a size and SHA-256 fingerprint built into the extension before it is used; a
-file that does not match is deleted and never loaded.
+The voice model files (the model and all its voices) are downloaded after you click Download, from
+one of two hosts:
+
+1. `huggingface.co` (and the content delivery network it redirects to): the model's official
+   location, at a fixed version. This is the first choice.
+2. `raw.githubusercontent.com`: an identical copy of the same files in the extension's own GitHub
+   repository. It is contacted only if the download from Hugging Face fails (for example, if
+   Hugging Face is unreachable from your network).
+
+Each file is checked against a size and SHA-256 fingerprint built into the extension before it is
+used; a file that does not match is deleted and never loaded, whichever host sent it.
 
 These requests contain no page text and no personal data beyond what any web request carries (such
-as your IP address, which Hugging Face receives as the host).
+as your IP address and browser version, which the host receives: Hugging Face, or GitHub for the
+backup copy).
 
 In the PDF reader, the extension also downloads the PDF you asked it to read from the website that
 serves it, exactly as your browser already did to show it, with your browser's normal cookies for

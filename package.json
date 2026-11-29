@@ -20,7 +20,7 @@
     "lint": "eslint .",
     "lint:firefox": "npm run build:firefox && web-ext lint --source-dir dist-firefox",
     "test": "vitest run",
-    "e2e": "npm run build:fake && playwright test",
+    "e2e": "npm run build:fake && npm run build && playwright test",
     "e2e:firefox": "npm run build:firefox:fake && node scripts/firefox-e2e.mjs",
     "icons": "node scripts/icons.mjs",
     "licenses": "node scripts/build.mjs --licenses-md",

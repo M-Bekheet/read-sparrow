@@ -85,6 +85,28 @@ export function modelFileUrl(path: string): string {
   return `${HF_BASE}/${KITTEN_REPO}/resolve/${KITTEN_REVISION}/${path}`;
 }
 
+/**
+ * Backup host: this project's own copy of the same four files, committed under
+ * `models/kitten-2-nano-0843ae6/`. Addressed by branch, not by commit: the repository history may be
+ * rewritten, and the pinned SHA-256 values (not the URL) are what make a file acceptable.
+ * raw.githubusercontent.com sends `Access-Control-Allow-Origin: *` and honours Range requests
+ * without a CORS preflight (checked in Chrome and Firefox); GitHub Release downloads send no CORS
+ * header, so they cannot be used from an extension page without host permissions.
+ */
+export const GITHUB_MODEL_BASE =
+  'https://raw.githubusercontent.com/M-Bekheet/read-sparrow/main/models/kitten-2-nano-0843ae6';
+
+export interface ModelSource {
+  id: 'huggingface' | 'github';
+  fileUrl(path: string): string;
+}
+
+/** Download order: Hugging Face at the pinned revision first, the project's copy as the backup. */
+export const MODEL_SOURCES: readonly ModelSource[] = [
+  { id: 'huggingface', fileUrl: modelFileUrl },
+  { id: 'github', fileUrl: (path) => `${GITHUB_MODEL_BASE}/${path}` },
+];
+
 function pinned(path: string): ModelFileSpec {
   const file = MODEL_FILES.find((entry) => entry.path === path);
   if (file === undefined) throw new Error(`Unknown model file ${path}`);
@@ -115,6 +137,8 @@ export interface DownloadProgress {
   loaded: number;
   total: number;
   file?: string;
+  /** True once the pack download has moved on to a backup source. */
+  backup?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -155,7 +179,24 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 // Errors
 // ---------------------------------------------------------------------------------------------
 
-export type DownloadErrorCode = 'network' | 'http' | 'size' | 'integrity' | 'quota';
+/**
+ * `network`, `http`, `timeout`: the host could not deliver (staged bytes are kept).
+ * `size`, `integrity`: the bytes are not the pinned file (staged bytes are discarded).
+ * `quota`: local storage is full. `unavailable`: every source failed for one file.
+ * `missing`: a file expected in the Cache API is not there (evicted or deleted meanwhile).
+ */
+export type DownloadErrorCode =
+  | 'network'
+  | 'http'
+  | 'timeout'
+  | 'size'
+  | 'integrity'
+  | 'quota'
+  | 'unavailable'
+  | 'missing';
+
+/** Failures that move the download to the next source; anything else ends the attempt. */
+const SOURCE_FAILURES: ReadonlySet<DownloadErrorCode> = new Set(['network', 'http', 'timeout', 'size', 'integrity']);
 
 export class DownloadError extends Error {
   readonly code: DownloadErrorCode;
@@ -325,13 +366,19 @@ function createCacheApi(): CacheLike {
 // Downloader
 // ---------------------------------------------------------------------------------------------
 
+/** A source that sends no byte (no headers, or no body data) for this long has failed. */
+export const STALL_TIMEOUT_MS = 30_000;
+
 export interface DownloadDeps {
   fetch?: FetchLike;
   store?: DownloadStore;
   cache?: CacheLike;
   chunkSize?: number;
+  /** The caller's cancel. Never treated as a source failure. */
   signal?: AbortSignal;
   onProgress?: (progress: DownloadProgress) => void;
+  /** Test seam (default `STALL_TIMEOUT_MS`). */
+  stallTimeoutMs?: number;
 }
 
 function sameIdentity(meta: PartialMeta | undefined, spec: ModelFileSpec, chunkSize: number): boolean {
@@ -350,43 +397,49 @@ async function discardStaged(store: DownloadStore, path: string): Promise<void> 
   await store.deleteMeta(path);
 }
 
+async function restartStaged(store: DownloadStore, spec: ModelFileSpec, chunkSize: number): Promise<void> {
+  await discardStaged(store, spec.path);
+  await store.putMeta({ path: spec.path, bytes: spec.bytes, sha256: spec.sha256, chunkSize });
+}
+
+interface Staged {
+  /** Number of complete chunks (each exactly `chunkSize`). */
+  full: number;
+  /** A shorter last chunk saved when a download was interrupted mid-chunk; resumed into. */
+  tail: Blob | null;
+  received: number;
+}
+
 /**
- * The staged chunks a download can continue from: the contiguous prefix of chunks of the expected
- * size whose meta matches the pinned file. Anything else (another pin, a gap, an oversized chunk,
- * more bytes than the file has) is discarded so the file starts from zero.
+ * What a download can continue from: chunks 0..n-1 of exactly `chunkSize` plus at most one
+ * shorter tail, no more bytes than the file has, under a meta that matches the pinned file.
+ * Anything else (another pin, a gap, an odd size) is discarded and the file starts from zero.
  */
-async function prepareStaged(
-  store: DownloadStore,
-  spec: ModelFileSpec,
-  chunkSize: number,
-): Promise<{ chunks: number; received: number }> {
-  const meta = await store.getMeta(spec.path);
-  if (!sameIdentity(meta, spec, chunkSize)) {
-    await discardStaged(store, spec.path);
-    await store.putMeta({ path: spec.path, bytes: spec.bytes, sha256: spec.sha256, chunkSize });
-    return { chunks: 0, received: 0 };
+async function prepareStaged(store: DownloadStore, spec: ModelFileSpec, chunkSize: number): Promise<Staged> {
+  const empty: Staged = { full: 0, tail: null, received: 0 };
+  if (!sameIdentity(await store.getMeta(spec.path), spec, chunkSize)) {
+    await restartStaged(store, spec, chunkSize);
+    return empty;
   }
   const indexes = await store.listChunkIndexes(spec.path);
-  let chunks = 0;
-  let received = 0;
+  const blobs: Blob[] = [];
   for (const [expected, index] of indexes.entries()) {
-    if (index !== expected) break;
-    const chunk = await store.getChunk(spec.path, index);
+    const chunk = index === expected ? await store.getChunk(spec.path, index) : undefined;
     if (chunk === undefined) break;
-    // Every staged chunk but the file's last is exactly one chunk long.
-    const last = received + chunk.size === spec.bytes;
-    if (chunk.size === 0 || chunk.size > chunkSize || (!last && chunk.size !== chunkSize)) break;
-    chunks += 1;
-    received += chunk.size;
-    if (last) break;
+    blobs.push(chunk);
   }
-  if (chunks < indexes.length) {
-    // Unusable staging data (a gap, an odd-sized chunk, extra chunks): start the file over.
-    await discardStaged(store, spec.path);
-    await store.putMeta({ path: spec.path, bytes: spec.bytes, sha256: spec.sha256, chunkSize });
-    return { chunks: 0, received: 0 };
+  const received = blobs.reduce((sum, blob) => sum + blob.size, 0);
+  const shapeOk =
+    blobs.length === indexes.length &&
+    received <= spec.bytes &&
+    blobs.every((blob, index) => (index < blobs.length - 1 ? blob.size === chunkSize : blob.size > 0 && blob.size <= chunkSize));
+  if (!shapeOk) {
+    await restartStaged(store, spec, chunkSize);
+    return empty;
   }
-  return { chunks, received };
+  const last = blobs.at(-1);
+  const tail = last !== undefined && last.size < chunkSize && received < spec.bytes ? last : null;
+  return { full: tail === null ? blobs.length : blobs.length - 1, tail, received };
 }
 
 /** Reads the staged chunks in order. */
@@ -404,41 +457,41 @@ async function readStaged(store: DownloadStore, spec: ModelFileSpec): Promise<Bl
 
 /**
  * Checks the staged file against its pinned size and SHA-256, then publishes it to the Cache API.
- * Any mismatch throws (`size` / `integrity`) and nothing is published. The staging data is removed
- * either way: verified bytes now live in the cache, rejected bytes must never be resumed from.
+ * A mismatch throws (`size` / `integrity`), publishes nothing and discards the staged bytes so they
+ * can never be resumed from. Any other failure (a full disk) keeps them for the next attempt.
  */
 async function verifyAndPublish(spec: ModelFileSpec, store: DownloadStore, cache: CacheLike): Promise<number> {
-  try {
-    const chunks = await readStaged(store, spec);
-    const blob = new Blob(chunks);
-    if (blob.size !== spec.bytes) {
-      throw new DownloadError('size', `Downloaded ${blob.size} bytes for ${spec.path}, expected ${spec.bytes}`);
-    }
-    const hasher = new Sha256();
-    for (const chunk of chunks) hasher.update(await chunk.arrayBuffer());
-    if (hasher.digestHex() !== spec.sha256) {
-      throw new DownloadError('integrity', `SHA-256 mismatch for ${spec.path}`);
-    }
-    const headers = new Headers({
-      'content-type': 'application/octet-stream',
-      'content-length': String(blob.size),
-    });
-    await cache.put(spec.url, new Response(blob, { headers }));
-    return blob.size;
-  } catch (error) {
-    if (isQuotaError(error)) {
-      throw new DownloadError('quota', 'Not enough storage for the model download', spec.bytes);
-    }
-    throw error;
-  } finally {
+  const chunks = await readStaged(store, spec);
+  const blob = new Blob(chunks);
+  const hasher = new Sha256();
+  for (const chunk of chunks) hasher.update(await chunk.arrayBuffer());
+  if (blob.size !== spec.bytes || hasher.digestHex() !== spec.sha256) {
     await discardStaged(store, spec.path);
+    throw blob.size !== spec.bytes
+      ? new DownloadError('size', `Downloaded ${blob.size} bytes for ${spec.path}, expected ${spec.bytes}`)
+      : new DownloadError('integrity', `SHA-256 mismatch for ${spec.path}`);
   }
+  try {
+    const headers = new Headers({ 'content-type': 'application/octet-stream', 'content-length': String(blob.size) });
+    await cache.put(spec.url, new Response(blob, { headers }));
+  } catch (error) {
+    if (isQuotaError(error)) throw new DownloadError('quota', 'Not enough storage for the model download', spec.bytes);
+    throw error;
+  }
+  await discardStaged(store, spec.path);
+  return blob.size;
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('Aborted', 'AbortError');
 }
 
 /**
- * Downloads one file into the Cache API from `url`, resuming from the chunks already staged in
- * IndexedDB. Returns the number of bytes published. Throws `DownloadError` (`network`, `http`,
- * `size`, `integrity`, `quota`) or the abort reason.
+ * Downloads one file from `url` into the Cache API, continuing from the bytes already staged in
+ * IndexedDB (from any source: both serve the same pinned bytes, and the final check decides).
+ * Returns the number of bytes published. Throws a `DownloadError` or, when the caller cancelled,
+ * the abort reason. An interrupted download keeps its bytes (the partial last chunk included); a
+ * file that turns out not to be the pinned one keeps nothing.
  */
 export async function downloadFile(
   spec: ModelFileSpec,
@@ -449,6 +502,7 @@ export async function downloadFile(
   const store = deps.store ?? createIndexedDbStore();
   const cache = deps.cache ?? createCacheApi();
   const chunkSize = deps.chunkSize ?? DEFAULT_CHUNK_BYTES;
+  const stallMs = deps.stallTimeoutMs ?? STALL_TIMEOUT_MS;
   const report = (loaded: number): void => deps.onProgress?.({ loaded, total: spec.bytes, file: spec.path });
 
   if ((await cache.match(spec.url)) !== undefined) {
@@ -456,7 +510,8 @@ export async function downloadFile(
     return spec.bytes;
   }
 
-  let { chunks: chunkIndex, received } = await prepareStaged(store, spec, chunkSize);
+  const staged = await prepareStaged(store, spec, chunkSize);
+  let received = staged.received;
   report(received);
   if (received === spec.bytes) {
     const size = await verifyAndPublish(spec, store, cache);
@@ -464,90 +519,116 @@ export async function downloadFile(
     return size;
   }
 
-  let response: Response;
-  try {
-    response = await fetchImpl(url, {
-      ...(received > 0 ? { headers: { Range: `bytes=${received}-` } } : {}),
-      ...(deps.signal === undefined ? {} : { signal: deps.signal }),
-    });
-  } catch (error) {
-    if (deps.signal?.aborted === true) throw error;
-    throw new DownloadError('network', `Could not reach the model host: ${String(error)}`);
-  }
-  if (!response.ok) {
-    throw new DownloadError('http', `Download failed with HTTP ${response.status} for ${spec.path}`);
-  }
-  // Content-Range is not readable cross-origin on every host (raw.githubusercontent.com does not
-  // expose it); when it is, it must start where the staged bytes end.
-  const rangeStart = response.headers.get('content-range')?.match(/^bytes\s+(\d+)-/)?.[1];
-  if (response.status === 206 && (received === 0 || (rangeStart !== undefined && Number(rangeStart) !== received))) {
-    // A range nobody asked for: the staged bytes stay, this response is not used.
-    await response.body?.cancel().catch(() => {});
-    throw new DownloadError('http', `Unexpected byte range for ${spec.path}`);
-  }
-  if (received > 0 && response.status !== 206) {
-    // The host ignored the Range header and sent the whole file: start over from this response.
-    await discardStaged(store, spec.path);
-    await store.putMeta({ path: spec.path, bytes: spec.bytes, sha256: spec.sha256, chunkSize });
-    chunkIndex = 0;
-    received = 0;
-  }
-
-  const reader = response.body?.getReader();
-  if (reader === undefined) throw new DownloadError('network', 'Download response has no body');
-
-  let loaded = received;
-  let buffer = new Uint8Array(chunkSize);
-  let filled = 0;
-  const flushChunk = async (length: number): Promise<void> => {
-    if (length <= 0) return;
-    const slice = length === buffer.length ? buffer : buffer.slice(0, length);
-    await store.putChunk(spec.path, chunkIndex, new Blob([slice]));
-    chunkIndex += 1;
+  // The stall timer has its own signal, so a slow host is a source failure, never a cancel.
+  const stall = new AbortController();
+  const signal = deps.signal === undefined ? stall.signal : AbortSignal.any([deps.signal, stall.signal]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stall.abort(new DownloadError('timeout', `No data from the model host for ${stallMs / 1000} s`)), stallMs);
+  };
+  const failure = (error: unknown, fallback: string): unknown => {
+    if (deps.signal?.aborted === true) return abortReason(deps.signal);
+    if (stall.signal.aborted) return stall.signal.reason;
+    if (isQuotaError(error)) return new DownloadError('quota', 'Not enough storage for the model download', spec.bytes);
+    if (error instanceof DownloadError) return error;
+    return new DownloadError('network', `${fallback}: ${String(error)}`);
   };
 
+  let chunkIndex = staged.full;
+  let buffer = new Uint8Array(chunkSize);
+  let filled = 0;
+  if (staged.tail !== null) {
+    buffer.set(new Uint8Array(await staged.tail.arrayBuffer()));
+    filled = staged.tail.size;
+  }
+
+  arm();
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
+    let response: Response;
+    try {
+      response = await fetchImpl(url, { ...(received > 0 ? { headers: { Range: `bytes=${received}-` } } : {}), signal });
+    } catch (error) {
+      throw failure(error, 'Could not reach the model host');
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new DownloadError('http', `Download failed with HTTP ${response.status} for ${spec.path}`);
+    }
+    // Some hosts do not expose Content-Range to an extension page (raw.githubusercontent.com); when
+    // a range header or length is readable it must match what was asked for.
+    const rangeStart = response.headers.get('content-range')?.match(/^bytes\s+(\d+)-/)?.[1];
+    const length = response.headers.get('content-length');
+    if (
+      response.status === 206 &&
+      (received === 0 ||
+        (rangeStart !== undefined && Number(rangeStart) !== received) ||
+        (length !== null && Number(length) !== spec.bytes - received))
+    ) {
+      await response.body?.cancel().catch(() => {});
+      throw new DownloadError('http', `Unexpected byte range for ${spec.path}`);
+    }
+    // A 200 to a Range request is the whole file: skip the bytes already staged instead of
+    // throwing them away, so an interruption of this response still leaves them.
+    let skip = response.status === 206 ? 0 : received;
+    reader = response.body?.getReader();
+    if (reader === undefined) throw new DownloadError('network', 'Download response has no body');
+    arm();
+
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value === undefined || value.length === 0) continue;
-      loaded += value.length;
-      if (loaded > spec.bytes) {
+      let next: ReadableStreamReadResult<Uint8Array>;
+      try {
+        next = await reader.read();
+      } catch (error) {
+        throw failure(error, 'Model download interrupted');
+      }
+      if (next.done) break;
+      arm();
+      let data = next.value;
+      if (skip > 0) {
+        const drop = Math.min(skip, data.length);
+        skip -= drop;
+        data = data.subarray(drop);
+      }
+      if (data.length === 0) continue;
+      if (received + data.length > spec.bytes) {
         // More bytes than the pinned file has: not our file. Stop reading at once.
         throw new DownloadError('size', `${spec.path} is larger than ${spec.bytes} bytes`);
       }
+      received += data.length;
       let offset = 0;
-      while (offset < value.length) {
-        const take = Math.min(buffer.length - filled, value.length - offset);
-        buffer.set(value.subarray(offset, offset + take), filled);
+      while (offset < data.length) {
+        const take = Math.min(buffer.length - filled, data.length - offset);
+        buffer.set(data.subarray(offset, offset + take), filled);
         filled += take;
         offset += take;
         if (filled === buffer.length) {
-          await flushChunk(filled);
+          await store.putChunk(spec.path, chunkIndex, new Blob([buffer]));
+          chunkIndex += 1;
           buffer = new Uint8Array(chunkSize);
           filled = 0;
         }
       }
-      report(loaded);
+      report(received);
     }
-    if (loaded !== spec.bytes) {
-      // The body ended early. The full chunks stay staged for a resume; the short tail is dropped.
-      throw new DownloadError('network', `Model download ended early (${loaded} of ${spec.bytes} bytes)`);
+    if (received !== spec.bytes) {
+      throw new DownloadError('network', `Model download ended early (${received} of ${spec.bytes} bytes)`);
     }
-    await flushChunk(filled);
+    if (filled > 0) await store.putChunk(spec.path, chunkIndex, new Blob([buffer.slice(0, filled)]));
   } catch (error) {
-    await reader.cancel().catch(() => {});
-    if (isQuotaError(error)) {
-      throw new DownloadError('quota', 'Not enough storage for the model download', spec.bytes);
+    await reader?.cancel().catch(() => {});
+    const reason = failure(error, 'Model download interrupted');
+    if (reason instanceof DownloadError && (reason.code === 'size' || reason.code === 'integrity')) {
+      await discardStaged(store, spec.path);
+    } else if (filled > 0) {
+      // Keep the partial chunk too, so the next source (or attempt) continues at this exact byte.
+      // It is resumed into, never treated as complete: `received` stays below the pinned size.
+      await store.putChunk(spec.path, chunkIndex, new Blob([buffer.slice(0, filled)])).catch(() => {});
     }
-    if (error instanceof DownloadError) {
-      if (error.code === 'size') await discardStaged(store, spec.path);
-      throw error;
-    }
-    if (deps.signal?.aborted === true) throw error;
-    throw new DownloadError('network', `Model download interrupted: ${String(error)}`);
+    throw reason;
   } finally {
-    reader.releaseLock();
+    clearTimeout(timer);
   }
 
   const published = await verifyAndPublish(spec, store, cache);
@@ -559,6 +640,12 @@ export async function downloadFile(
 // Public API used by the engine
 // ---------------------------------------------------------------------------------------------
 
+/** A cache entry counts only when it has the pinned length; entries are written after verification. */
+async function hasCachedFile(cache: CacheLike, file: ModelFileSpec): Promise<boolean> {
+  const response = await cache.match(file.url);
+  return response !== undefined && Number(response.headers.get('content-length')) === file.bytes;
+}
+
 /** True when every file of the pack is in the Cache API. Never touches the network. */
 export async function isModelCached(
   variant: ModelVariant = MODEL_VARIANT,
@@ -566,8 +653,7 @@ export async function isModelCached(
 ): Promise<boolean> {
   try {
     for (const file of modelFiles(variant)) {
-      const response = await cache.match(file.url);
-      if (response === undefined) return false;
+      if (!(await hasCachedFile(cache, file))) return false;
     }
     return true;
   } catch {
@@ -575,17 +661,34 @@ export async function isModelCached(
   }
 }
 
-async function checkStorageBudget(total: number): Promise<void> {
+/** Bytes a download would fetch now: the pinned sizes of the files not in the Cache API. */
+export async function missingBytes(
+  variant: ModelVariant = MODEL_VARIANT,
+  cache: CacheLike = createCacheApi(),
+): Promise<number> {
+  let missing = 0;
+  for (const file of modelFiles(variant)) {
+    try {
+      if (await hasCachedFile(cache, file)) continue;
+    } catch {
+      // An unreadable entry has to be downloaded again.
+    }
+    missing += file.bytes;
+  }
+  return missing;
+}
+
+async function checkStorageBudget(needed: number): Promise<void> {
   if (typeof navigator === 'undefined' || navigator.storage?.estimate === undefined) return;
   try {
     const { quota, usage } = await navigator.storage.estimate();
     if (quota === undefined || usage === undefined) return;
     const available = quota - usage;
-    if (available < total) {
+    if (available < needed) {
       throw new DownloadError(
         'quota',
-        `Not enough storage: ${Math.ceil(total / 1e6)} MB needed, ${Math.max(0, Math.floor(available / 1e6))} MB available`,
-        total,
+        `Not enough storage: ${Math.ceil(needed / 1e6)} MB needed, ${Math.max(0, Math.floor(available / 1e6))} MB available`,
+        needed,
       );
     }
   } catch (error) {
@@ -604,39 +707,105 @@ export function packProgress(total: number, completed: number, fileLoaded: numbe
   return { loaded: Math.min(total, Math.max(0, completed + fileLoaded)), total };
 }
 
-/** Downloads every file of the pack (resuming partial files). */
+export interface PackDownloadDeps extends DownloadDeps {
+  /** Test seam (default `MODEL_SOURCES`). */
+  sources?: readonly ModelSource[];
+  /** Test seam: a small synthetic pack instead of `modelFiles(variant)`. */
+  files?: readonly ModelFileSpec[];
+}
+
+/**
+ * Downloads every missing file of the pack: one attempt, each source tried at most once.
+ *
+ * Files are fetched from the current source. When it fails (network error, HTTP error, no data for
+ * `STALL_TIMEOUT_MS`, or bytes that are not the pinned file) the attempt moves on to the next source
+ * and never goes back, so a dead primary costs one failure, not one per file, and nothing loops.
+ * The next source continues from the staged bytes after a delivery failure, and from zero after a
+ * content failure (those bytes were discarded). When the last source fails the attempt ends with
+ * `unavailable`; the user's Try again starts a new attempt at the first source.
+ *
+ * Progress covers the whole pack: cached files plus the bytes of the current file actually staged.
+ * It continues across a switch, except that a file rejected by its size or SHA-256 drops out of the
+ * count again, because those bytes were deleted.
+ */
 export async function downloadModel(
   variant: ModelVariant = MODEL_VARIANT,
-  deps: DownloadDeps = {},
+  deps: PackDownloadDeps = {},
 ): Promise<void> {
-  const files = modelFiles(variant);
-  const knownTotal = files.reduce((sum, file) => sum + file.bytes, 0);
-  await checkStorageBudget(knownTotal);
-  let completed = 0;
+  const store = deps.store ?? createIndexedDbStore();
+  const cache = deps.cache ?? createCacheApi();
+  const sources = deps.sources ?? MODEL_SOURCES;
+  const files = deps.files ?? modelFiles(variant);
+  const total = files.reduce((sum, file) => sum + file.bytes, 0);
+  const missing: ModelFileSpec[] = [];
   for (const file of files) {
-    const size = await downloadFile(file, {
-      ...deps,
-      onProgress: (progress) => {
-        deps.onProgress?.({ ...packProgress(knownTotal, completed, progress.loaded), file: progress.file ?? file.path });
-      },
-    });
-    completed += size;
-    deps.onProgress?.({ ...packProgress(knownTotal, completed, 0), file: file.path });
+    if (!(await hasCachedFile(cache, file).catch(() => false))) missing.push(file);
+  }
+  const missingTotal = missing.reduce((sum, file) => sum + file.bytes, 0);
+  // Staging plus the cached copy of the largest file coexist until that file is published.
+  await checkStorageBudget(missingTotal + Math.max(0, ...missing.map((file) => file.bytes)));
+
+  let completed = total - missingTotal;
+  let current = 0;
+  let fileLoaded = 0;
+  const emit = (file: string): void =>
+    deps.onProgress?.({ ...packProgress(total, completed, fileLoaded), file, backup: current > 0 });
+
+  for (const file of missing) {
+    fileLoaded = 0;
+    for (;;) {
+      const source = sources[current];
+      if (source === undefined) {
+        throw new DownloadError('unavailable', `${file.path} could not be downloaded from any source`);
+      }
+      try {
+        const size = await downloadFile(
+          file,
+          {
+            ...deps,
+            store,
+            cache,
+            onProgress: (progress) => {
+              fileLoaded = progress.loaded;
+              emit(file.path);
+            },
+          },
+          source.fileUrl(file.path),
+        );
+        completed += size;
+        fileLoaded = 0;
+        emit(file.path);
+        break;
+      } catch (error) {
+        if (deps.signal?.aborted === true) throw error;
+        if (!(error instanceof DownloadError) || !SOURCE_FAILURES.has(error.code)) throw error;
+        if (error.code === 'size' || error.code === 'integrity') fileLoaded = 0;
+        current += 1;
+        if (current < sources.length) emit(file.path);
+      }
+    }
   }
 }
 
-/** A cached pack file's bytes; throws when the pack is not downloaded. */
+/**
+ * A cached pack file's bytes, checked against the pinned size and SHA-256 every time they are
+ * loaded (one native digest of a buffer that is read anyway). A file that no longer matches (a
+ * damaged profile) is deleted, so the next load downloads it again instead of failing forever.
+ */
 export async function readCachedBytes(
   file: ModelFileSpec,
   cache: CacheLike = createCacheApi(),
 ): Promise<ArrayBuffer> {
   const response = await cache.match(file.url);
   if (response === undefined) {
-    throw new DownloadError('http', `Model file ${file.path} is not cached`);
+    throw new DownloadError('missing', `Model file ${file.path} is not cached`);
   }
   const buffer = await response.arrayBuffer();
-  if (buffer.byteLength !== file.bytes) {
-    throw new DownloadError('size', `Model file ${file.path} has an unexpected size (${buffer.byteLength})`);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (buffer.byteLength !== file.bytes || hex !== file.sha256) {
+    await cache.delete(file.url).catch(() => false);
+    throw new DownloadError('integrity', `Cached model file ${file.path} does not match its pinned SHA-256`);
   }
   return buffer;
 }
@@ -646,17 +815,7 @@ export async function cachedBytes(
   variant: ModelVariant = MODEL_VARIANT,
   cache: CacheLike = createCacheApi(),
 ): Promise<number> {
-  let total = 0;
-  for (const file of modelFiles(variant)) {
-    try {
-      const response = await cache.match(file.url);
-      if (response === undefined) continue;
-      total += Number(response.headers.get('content-length') ?? 0) || 0;
-    } catch {
-      // A broken entry counts as absent.
-    }
-  }
-  return total;
+  return modelBytes(variant) - (await missingBytes(variant, cache));
 }
 
 /** Removes the pack's files (cached and staged). */

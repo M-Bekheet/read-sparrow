@@ -167,10 +167,10 @@ describe('Player', () => {
 
     const shadow = player.shadowRoot;
     expect(textOf(shadow.querySelector('[data-area="consent"]'))).toContain(
-      'Download voice model (92 MB, one time)?',
+      'Download the voice (92 MB, one time)? Then it works offline.',
     );
     expect(textOf(shadow.querySelector('[data-area="download"]'))).toContain(
-      'Downloading voice model, 12 of 92 MB',
+      'Downloading the voice, 12 of 92 MB',
     );
     expect(shadow.querySelector('.progress-track')?.getAttribute('aria-valuenow')).toBe('13');
     expect(textOf(shadow.querySelector('[data-area="notice"]'))).toBe('Slower mode');

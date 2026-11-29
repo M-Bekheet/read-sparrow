@@ -100,6 +100,7 @@ function createHarness(
     saveLocal,
     getUrl: () => url,
     highlightApi: api.api as HighlightApi,
+    extensionVersion: () => '1.0.0',
     ...options,
   });
   session.start();
@@ -620,7 +621,7 @@ describe('Session player areas and settings', () => {
     );
     const consent = harness.shadow().querySelector('[data-area="consent"]');
     expect(isVisible(consent)).toBe(true);
-    expect(consent?.textContent).toContain('Download voice model (92 MB, one time)?');
+    expect(consent?.textContent).toContain('Download the voice (92 MB, one time)? Then it works offline.');
 
     click(page, harness.shadow().querySelector('[data-action="consent"]'));
     expect(harness.lastCommand()?.type).toBe('consentDownload');
@@ -642,16 +643,51 @@ describe('Session player areas and settings', () => {
     });
     const progress = harness.shadow().querySelector('[data-area="download"]');
     expect(isVisible(progress)).toBe(true);
-    expect(progress?.textContent).toContain('Downloading voice model, 10 of 92 MB');
+    expect(progress?.textContent).toContain('Downloading the voice, 10 of 92 MB');
+
+    // The primary failed and the backup took over: one calm line, the count keeps going.
+    harness.transport.emit({
+      sessionId: start.sessionId,
+      generationId: 0,
+      type: 'downloadProgress',
+      loaded: 11 * 1_000_000,
+      total: 92 * 1_000_000,
+      backup: true,
+    });
+    expect(progress?.textContent).toContain('Still downloading from a backup source… 11 of 92 MB');
+    expect(isVisible(harness.shadow().querySelector('[data-area="error"]'))).toBe(false);
 
     harness.emit(
-      stateCommand('error', { error: { code: 'network', message: 'Download failed' } }),
+      stateCommand('error', { error: { code: 'network', message: "Couldn't download the voice. Check your internet connection, then try again." } }),
     );
     const error = harness.shadow().querySelector('[data-area="error"]');
     expect(isVisible(error)).toBe(true);
-    expect(error?.textContent).toContain('Download failed');
-    click(page, harness.shadow().querySelector('[data-action="retry"]'));
+    expect(error?.textContent).toContain("Couldn't download the voice");
+    const retry = harness.shadow().querySelector('[data-action="retry"]');
+    expect(retry?.textContent).toBe('Try again');
+    const report = harness.shadow().querySelector('[data-action="report"]');
+    expect(isVisible(report)).toBe(true);
+
+    // Report a problem: a prefilled issue with versions only, never the page's URL or text.
+    const opened: string[] = [];
+    const open = vi.spyOn(page.window, 'open').mockImplementation((url?: string | URL) => {
+      opened.push(String(url));
+      return null;
+    });
+    click(page, report);
+    expect(opened).toHaveLength(1);
+    const issue = new URL(opened[0] ?? '');
+    expect(`${issue.origin}${issue.pathname}`).toBe('https://github.com/M-Bekheet/read-sparrow/issues/new');
+    expect([...issue.searchParams.keys()].sort()).toEqual(['backend', 'browser', 'template', 'version']);
+    expect(opened[0]).not.toContain(encodeURIComponent(page.window.location.href));
+    open.mockRestore();
+
+    click(page, retry);
     expect(harness.lastCommand()?.type).toBe('play');
+
+    // Page limits are not a bug to report.
+    harness.emit(stateCommand('error', { error: { code: 'no-content', message: 'Nothing to read here.' } }));
+    expect(isVisible(harness.shadow().querySelector('[data-action="report"]'))).toBe(false);
     harness.cleanup();
   });
 

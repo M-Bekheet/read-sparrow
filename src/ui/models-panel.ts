@@ -25,6 +25,8 @@ export interface ModelsPanelOptions {
   compact?: boolean;
   onChange?: (installed: boolean) => void;
   announce?: (text: string, kind?: 'info' | 'error') => void;
+  /** Opens the prefilled bug report (the page knows how to collect its diagnostics). */
+  onReport?: () => void;
 }
 
 export interface ModelsPanel {
@@ -54,7 +56,14 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
   const statusText = el('p', { class: 'download-status', 'aria-live': 'polite' });
   const primary = el('button', { type: 'button', class: 'button primary', 'data-role': 'download-primary' });
   const secondary = el('button', { type: 'button', class: 'button quiet', 'data-role': 'download-secondary' });
-  const downloadBox = el('div', { class: 'download-box' }, statusText, progress, el('div', { class: 'row-actions' }, primary, secondary));
+  const report = el('button', { type: 'button', class: 'button quiet', 'data-role': 'download-report', text: 'Report a problem', hidden: true });
+  const downloadBox = el(
+    'div',
+    { class: 'download-box' },
+    statusText,
+    progress,
+    el('div', { class: 'row-actions' }, primary, secondary, report),
+  );
   const voices = el('p', { class: 'hint', 'data-role': 'voices' });
   const revision = el('p', { class: 'hint', 'data-role': 'revision' });
 
@@ -70,9 +79,13 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
     return inventory?.variants.find((entry) => entry.variant === variant)?.cached === true;
   }
 
-  /** The pack's size: the worker's answer, else the pinned sizes the worker would report anyway. */
+  /**
+   * What a download fetches now: the pinned sizes of the files not on disk yet (the worker's
+   * inventory), else the whole pack.
+   */
   function bytesOf(variant: ModelVariant): number {
-    return inventory?.variants.find((entry) => entry.variant === variant)?.bytes ?? modelBytes(variant);
+    const entry = inventory?.variants.find((candidate) => candidate.variant === variant);
+    return entry === undefined ? modelBytes(variant) : Math.max(0, entry.bytes - entry.onDisk);
   }
 
   async function startDownload(variant: ModelVariant = MODEL_VARIANT): Promise<void> {
@@ -110,6 +123,7 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
   }
 
   primary.addEventListener('click', () => void act(primary.dataset['action'] as DownloadAction));
+  report.addEventListener('click', () => options.onReport?.());
   secondary.addEventListener('click', () => void act(secondary.dataset['action'] as DownloadAction));
 
   const off = onModelDownload((event: ModelDownloadEvent) => {
@@ -121,6 +135,7 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
           loaded: event.loaded,
           total: event.total,
           ...(event.bytesPerSecond === undefined ? {} : { bytesPerSecond: event.bytesPerSecond }),
+          ...(event.backup === true ? { backup: true } : {}),
         });
         break;
       case 'done':
@@ -148,7 +163,7 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
       case 'resume':
         return 'Resume';
       case 'retry':
-        return 'Retry';
+        return 'Try again';
       default:
         return '';
     }
@@ -181,7 +196,7 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
       focus.kind === 'installed'
         ? 'The voice model is installed. Reading works offline.'
         : focus.kind === 'absent'
-          ? `The voice model (${megabytes(bytesOf(MODEL_VARIANT))}, English and Spanish) is not downloaded yet. It downloads once and stays on this computer.`
+          ? `The voice (${megabytes(bytesOf(MODEL_VARIANT))}, English and Spanish) is not downloaded yet. It's a one-time download; after that, reading works offline.`
           : view.text,
     );
     downloadBox.dataset['tone'] = view.tone;
@@ -197,6 +212,7 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
     secondary.hidden = view.secondary === null;
     secondary.dataset['action'] = view.secondary ?? '';
     setText(secondary, actionLabel(view.secondary, focusVariant));
+    report.hidden = !view.report;
 
     renderTable();
     const nowInstalled = installed();

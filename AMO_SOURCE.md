@@ -1,7 +1,14 @@
 # Building the Firefox package from source (for AMO review)
 
-This archive is the complete source of Read Sparrow. The uploaded Firefox package is built from it
-with open-source tools only, offline after `npm ci`, and the result is byte-for-byte identical.
+This archive is the complete source of Read Sparrow's code. The uploaded Firefox package is built
+from it with open-source tools only, offline after `npm ci`, and the result is byte-for-byte
+identical.
+
+The repository also holds a copy of the voice model (`models/kitten-2-nano-0843ae6/`, four files,
+42 MB), which is left out of this archive. It is not part of the add-on package or the build: the
+extension downloads those files at run time, after the user agrees, from huggingface.co or (as a
+backup) from that repository folder, and accepts a file only if its size and SHA-256 equal the
+values pinned in `src/engine/download.ts` (`MODEL_FILES`).
 
 ## Requirements
 
@@ -47,8 +54,10 @@ to third-party code; ONNX Runtime loads its WASM files from the extension's own 
 - **No remote code.** Every script and WebAssembly module is in the package. At runtime the
   extension downloads only data, after the user clicks Download: the Kitten TTS 2 nano ONNX
   models (English, Spanish) and their voice archives (`.npz` float arrays), from a pinned revision
-  on huggingface.co, verified with SHA-256. The PDF reader downloads the PDF the user is viewing, from that site, only after the
-  user grants that one site (optional host permission).
+  on huggingface.co or, if that fails, from the project's copy on raw.githubusercontent.com. Each
+  file must match the size and SHA-256 pinned in the code, or it is deleted unused. The PDF reader
+  downloads the PDF the user is viewing, from that site, only after the user grants that one site
+  (optional host permission).
 - **No data collection** (`data_collection_permissions: { required: ["none"] }`). Page and PDF text
   stays in the browser.
 - **Known `web-ext lint` warnings**, all in third-party code:

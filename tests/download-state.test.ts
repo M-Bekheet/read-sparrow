@@ -62,7 +62,7 @@ describe('download state machine', () => {
     expect(reduceDownload(state, { type: 'start', variant: 'int8' }).kind).toBe('checking');
   });
 
-  it('maps failures to plain-language errors with Retry', () => {
+  it('maps failures to plain-language errors with Try again', () => {
     const base = run([{ type: 'start', variant: 'int8' }, { type: 'space', neededBytes: 1, availableBytes: null }]);
     const offline = reduceDownload(base, { type: 'failed', code: 'offline', message: 'x' });
     expect(offline).toMatchObject({ kind: 'error', reason: 'offline' });
@@ -70,6 +70,26 @@ describe('download state machine', () => {
     expect(describeDownload(offline).primary).toBe('retry');
     expect(describeDownload(reduceDownload(base, { type: 'failed', code: 'storage-quota', message: 'x' })).text).toContain('disk space');
     expect(describeDownload(reduceDownload(base, { type: 'failed', code: 'boom', message: 'weird' })).text).toContain('weird');
+  });
+
+  it('every source failed: one plain message, Try again and Report a problem', () => {
+    const base = run([{ type: 'start', variant: 'int8' }, { type: 'space', neededBytes: 1, availableBytes: null }]);
+    const failed = describeDownload(reduceDownload(base, { type: 'failed', code: 'download-failed', message: 'voices_en.npz could not be downloaded from any source' }));
+    expect(failed.text).toBe("Couldn't download the voice. Check your internet connection, then try again. What was downloaded is kept.");
+    expect(failed).toMatchObject({ primary: 'retry', report: true, tone: 'error' });
+    // Nothing to report when the disk is full or the computer is offline.
+    expect(describeDownload(reduceDownload(base, { type: 'failed', code: 'storage-quota', message: 'x' })).report).toBe(false);
+    expect(describeDownload(reduceDownload(base, { type: 'failed', code: 'offline', message: 'x' })).report).toBe(false);
+  });
+
+  it('shows the backup source as one calm line, keeping the count', () => {
+    const state = run([
+      { type: 'start', variant: 'int8' },
+      { type: 'space', neededBytes: 92_000_000, availableBytes: null },
+      { type: 'progress', variant: 'int8', loaded: 46_000_000, total: 92_000_000, backup: true },
+    ]);
+    expect(describeDownload(state)).toMatchObject({ fraction: 0.5, secondary: 'cancel', report: false });
+    expect(describeDownload(state).text).toBe('Still downloading from a backup source… \u200750% · 46 of 92 MB');
   });
 
   it('an inventory answer never interrupts a running download', () => {

@@ -32,9 +32,11 @@ import {
   clearModel,
   downloadModel,
   isModelCached,
+  missingBytes,
   modelBytes,
   onnxFile,
 } from './download';
+import { createPackDownloads } from './pack-download';
 import { KittenEngine, wasmThreads } from './kitten';
 import type { EngineError, EngineProgress, TtsEngine } from './types';
 import type {
@@ -111,6 +113,7 @@ function postProgress(scope: Scope, progress: EngineProgress): void {
     loaded: progress.loaded,
     total: progress.total,
     ...(progress.file === undefined ? {} : { file: progress.file }),
+    ...(progress.backup === true ? { backup: true } : {}),
   };
   post(event);
 }
@@ -122,6 +125,7 @@ function postProgress(scope: Scope, progress: EngineProgress): void {
  */
 function progressPoster(scope: Scope): (progress: EngineProgress) => void {
   const gates = new Map<string, ProgressGate>();
+  let backup = false;
   return (progress) => {
     const phase = progress.phase ?? 'download';
     let gate = gates.get(phase);
@@ -129,12 +133,20 @@ function progressPoster(scope: Scope): (progress: EngineProgress) => void {
       gate = new ProgressGate();
       gates.set(phase, gate);
     }
-    if (gate.pass(performance.now(), progress.loaded, progress.total)) postProgress(scope, progress);
+    // A switch to the backup source is always shown, even inside the rate limit.
+    const switched = (progress.backup === true) !== backup;
+    backup = progress.backup === true;
+    if (gate.pass(performance.now(), progress.loaded, progress.total) || switched) postProgress(scope, progress);
   };
 }
 
+/** The worker's one pack download, shared by session loads and options/onboarding downloads. */
+const packDownloads = createPackDownloads((signal, onProgress) =>
+  downloadModel(MODEL_VARIANT, { signal, onProgress }),
+);
+
 function createEngine(): TtsEngine {
-  return __FAKE_ENGINE__ ? new FakeEngine() : new KittenEngine();
+  return __FAKE_ENGINE__ ? new FakeEngine() : new KittenEngine({ downloadPack: packDownloads.run });
 }
 
 function loadKey(options: EngineLoadRequest['opts']): string {
@@ -353,7 +365,8 @@ async function handleModelStatus(request: Extract<WorkerRequest, { type: 'modelS
       ...scope,
       variant: MODEL_VARIANT,
       cached,
-      bytes: modelBytes(),
+      // What a download would fetch now (consent states this size), not the whole pack.
+      bytes: __FAKE_ENGINE__ ? (fakeModelPresent ? 0 : modelBytes()) : await missingBytes(),
     };
     post(event);
   } catch (error) {
@@ -396,16 +409,15 @@ async function handleDownload(request: Extract<WorkerRequest, { type: 'download'
       fakeModelPresent = true;
     } else {
       const report = progressPoster(scope);
-      await downloadModel(request.variant, {
-        signal: abort.signal,
-        onProgress: (progress) =>
-          report({
-            loaded: progress.loaded,
-            total: progress.total,
-            ...(progress.file === undefined ? {} : { file: progress.file }),
-            phase: 'download',
-          }),
-      });
+      await packDownloads.run(abort.signal, (progress) =>
+        report({
+          loaded: progress.loaded,
+          total: progress.total,
+          ...(progress.file === undefined ? {} : { file: progress.file }),
+          ...(progress.backup === true ? { backup: true } : {}),
+          phase: 'download',
+        }),
+      );
     }
     const event: DownloadedEvent = { type: 'downloaded', ...scope, variant: request.variant };
     post(event);
@@ -440,7 +452,11 @@ async function removeModel(): Promise<void> {
   engine = null;
   loadedKey = null;
   if (__FAKE_ENGINE__) fakeModelPresent = false;
-  else await clearModel();
+  else {
+    // No download may write staged chunks or cache entries while (or after) they are deleted.
+    await packDownloads.stop();
+    await clearModel();
+  }
 }
 
 async function handleDeleteVariant(request: Extract<WorkerRequest, { type: 'deleteVariant' }>): Promise<void> {

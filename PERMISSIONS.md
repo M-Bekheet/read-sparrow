@@ -78,8 +78,9 @@ be opened through the reader's file picker, which needs no permission (the only 
   `read-sparrow@m-bekheet.github.io`, `strict_min_version` 140.0 (CSS Custom Highlight API), and
   `data_collection_permissions: { required: ["none"] }`: the extension collects and transmits no
   user data.
-- **No host permissions.** The model download from huggingface.co is a normal CORS request from the
-  extension's own pages; it does not need access to any website.
+- **No host permissions.** The model download (huggingface.co, or raw.githubusercontent.com as the
+  backup) is a normal CORS request from the extension's own pages; it does not need access to any
+  website.
 
 ## Content Security Policy
 
@@ -100,17 +101,26 @@ decoders (`pdfjs/wasm/`: JPEG 2000, JBIG2, color management) and color profile a
 package, addressed by extension URL; fonts embedded in a PDF are read from the PDF itself; XFA and
 PDF scripting are off. The build fails if a bundle references a code CDN.
 
-The only downloads are **data**, from `https://huggingface.co` (the pinned revision
-`0843ae614780b04e4260c91b601e374c4b81250d` of `KittenML/kitten-tts-2-nano`), all at once after the
-user clicks Download:
+The only downloads are **data**, all at once after the user clicks Download, from one of two hosts:
+
+1. **`https://huggingface.co`** (primary): the pinned revision
+   `0843ae614780b04e4260c91b601e374c4b81250d` of `KittenML/kitten-tts-2-nano`.
+2. **`https://raw.githubusercontent.com`** (backup, only when the primary fails): the identical
+   files committed to this repository under `models/kitten-2-nano-0843ae6/`. The downloader moves
+   on to it after a network error, an HTTP error, 30 s without data, or a file that fails the
+   check below, and continues from the bytes already downloaded where it can.
+
+Both are plain CORS requests from the extension's own pages (both hosts send
+`Access-Control-Allow-Origin: *`); neither needs a host permission. The files:
 
 - two ONNX model files, English and Spanish (computation graphs with weights, executed by the
   bundled ONNX Runtime),
 - two voice archives (`voices_en.npz`, `voices_es.npz`: arrays of floats, one per voice).
 
 **Verified by SHA-256:** the exact size and SHA-256 of each of the four files are constants in the
-extension (`MODEL_FILES` in `src/engine/download.ts`). A file is stored and loaded only when the
-downloaded bytes have that size and that SHA-256; on any mismatch the bytes are deleted and the
-file is never used. No hash or size is taken from the network.
+extension (`MODEL_FILES` in `src/engine/download.ts`). A file is stored only when the downloaded
+bytes have that size and that SHA-256, from either host; on any mismatch the bytes are deleted and
+the file is never used. The check is repeated every time the model is loaded from the browser's
+storage. No hash or size is taken from the network.
 
 Nothing downloads before the user clicks Download.

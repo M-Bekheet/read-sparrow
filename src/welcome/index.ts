@@ -4,6 +4,7 @@
  */
 
 import { PRODUCT_NAME } from '../shared/brand';
+import { openIssue } from '../ui/report';
 import { mountModelsPanel } from '../ui/models-panel';
 import { mountSystemPanel } from '../ui/system-panel';
 
@@ -58,6 +59,7 @@ function main(): void {
       : mountModelsPanel(modelsRoot, {
           compact: true,
           announce,
+          onReport: () => openIssue('bug'),
           onChange: (installed) => {
             // One filled button per step: Download while the model is missing (Skip is secondary),
             // then Next once it is installed.

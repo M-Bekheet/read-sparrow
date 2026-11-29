@@ -13,7 +13,9 @@ load-bearing technical decisions. Do not change them without being told to.
   browser's code is folded away. Code uses `chrome.*` (Firefox MV3 aliases it with promises).
 - Tests: `vitest` (+ `happy-dom` for DOM tests). `npm test`. Typecheck: `npm run typecheck`.
   Lint: `npm run lint` (eslint flat config, typescript-eslint).
-- e2e: Playwright with the unpacked extension (`npm run e2e`), using the fake engine (below).
+- e2e: Playwright with the unpacked extension (`npm run e2e`), using the fake engine (below), plus
+  `e2e/model-fallback.spec.ts`, which runs the production build's real downloader against a local
+  stand-in for raw.githubusercontent.com with huggingface.co unresolvable.
   Firefox: `npm run e2e:firefox` (WebDriver BiDi, installed Firefox). Store zips + AMO source zip:
   `npm run package` (fails on undocumented permissions or `web-ext lint` errors).
 
@@ -49,6 +51,12 @@ the chrome-API glue.
   (`kitten_tts_2_nano_{en,es}.onnx`, int8, 17.4 MB each) and one voice archive per language
   (`voices_{en,es}.npz`: uncompressed zip of `<f4` 510×256 arrays, parsed by `src/engine/npz.ts`).
   The four files (42.0 MB) are one pack with one consent; both language sessions are created at load.
+  Sources (`MODEL_SOURCES`): Hugging Face at the pinned revision, then this repo's committed copy in
+  `models/kitten-2-nano-0843ae6/` via raw.githubusercontent.com on `main` (no LFS; never GitHub
+  Release URLs, which send no CORS header). One attempt tries each source at most once, in order;
+  delivery failures keep staged bytes, size/SHA-256 failures discard them. One pack download runs
+  per worker (`pack-download.ts`); other callers join it. `models/` is excluded from the AMO source
+  zip.
   The int4 files do not load in ORT (duplicate node names); don't switch to them.
 - Run with `onnxruntime-web` directly (`import * as ort from 'onnxruntime-web/wasm'`, CPU-only build,
   no transformers.js, no WebGPU). Types come from `src/onnxruntime-web-wasm.d.ts` (ambient); never
@@ -193,5 +201,6 @@ voices, default voice). Only `en` and `es`. Kitten's voices: 10 US English (defa
 - All gates must pass before you finish: `npm run typecheck && npm run lint && npm test && npm run build`
   (and `npm run build:firefox` when touching anything browser-specific).
 - Prefer small pure functions with unit tests over clever glue.
-- No telemetry, no analytics, no network calls except model/voice downloads from huggingface.co
-  and, in the PDF reader, the PDF the user asked to read from its own site.
+- No telemetry, no analytics, no network calls except model/voice downloads (huggingface.co, and
+  raw.githubusercontent.com as the backup) and, in the PDF reader, the PDF the user asked to read
+  from its own site.

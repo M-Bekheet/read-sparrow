@@ -19,7 +19,7 @@ import {
   type EnginePort,
   type SettingsPort,
 } from '../src/offscreen/controller';
-import { DEFAULT_CONTROLLER_CONFIG } from '../src/offscreen/controller';
+import { DEFAULT_CONTROLLER_CONFIG, DOWNLOAD_FAILED_MESSAGE } from '../src/offscreen/controller';
 import { DEFAULT_LOCAL_SETTINGS, type LocalSettings } from '../src/shared/settings';
 
 const SESSION = 'ra_controller_test';
@@ -552,6 +552,39 @@ describe('controller: model consent', () => {
     expect(progress[0]).not.toHaveProperty('bytesPerSecond');
   });
 
+  it('passes the backup-source flag through to the player', async () => {
+    const h = await createHarness({ cached: false });
+    await h.start();
+    h.engine().holdLoad = true;
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    const scope = h.controller.getScope();
+    h.engine().send({ type: 'progress', phase: 'download', loaded: 5, total: 100, backup: true, ...scope });
+    await h.flush();
+    expect(h.events.filter((event) => event.type === 'downloadProgress').at(-1)).toMatchObject({ loaded: 5, total: 100, backup: true });
+    expect(h.lastState()).toBe('loadingModel');
+  });
+
+  it('after every source failed: a plain error, and Try again resumes without asking again', async () => {
+    const h = await createHarness({ cached: false });
+    await h.start();
+    h.engine().loadErrors.push({ code: 'download-failed', message: 'kitten_tts_2_nano_en.onnx could not be downloaded from any source' });
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    expect(h.lastState()).toBe('error');
+    expect(h.stateMessages().at(-1)?.error).toEqual({ code: 'network', message: DOWNLOAD_FAILED_MESSAGE });
+
+    // Try again (the player sends play), twice in a row: one new load, with the consent kept.
+    const loadsBefore = h.engine().posted.filter((message) => message.type === 'load').length;
+    h.command({ type: 'play' });
+    h.command({ type: 'play' });
+    await h.flush();
+    const loads = h.engine().posted.filter((message) => message.type === 'load');
+    expect(loads).toHaveLength(loadsBefore + 1);
+    expect(loads.at(-1)?.opts?.downloadVariant).toBe('int8');
+    expect(h.lastState()).toBe('playing');
+  });
+
   it('returns to idle with a message on declineDownload', async () => {
     const h = await createHarness({ cached: false });
     await h.start();
@@ -633,6 +666,46 @@ describe('controller: download manager (options / onboarding)', () => {
     port.send({ type: 'error', sessionId: scope, generationId: 0, error: { code: 'download-failed', message: 'fetch failed' } });
     await vi.advanceTimersByTimeAsync(0);
     expect(broadcasts.at(-1)).toMatchObject({ phase: 'error', error: { code: 'offline' } });
+  });
+
+  it('claims the download before awaiting storage persistence, so a second request cannot start another', async () => {
+    const port = new FakeEnginePort();
+    let release: (value: boolean) => void = () => {};
+    const controller = new PlaybackController({
+      emit: () => {},
+      createEngine: () => port,
+      createAudioContext: () => new FakeAudioContext(),
+      persistStorage: () => new Promise<boolean>((resolve) => (release = resolve)),
+      now: () => 0,
+    });
+    const first = controller.downloadModel('int8');
+    const second = controller.downloadModel('int8');
+    release(true);
+    await Promise.all([first, second]);
+    expect(port.posted.filter((message) => message.type === 'download')).toHaveLength(1);
+  });
+
+  it('reports a failed options download when the worker crashes, instead of leaving it running', async () => {
+    const port = new FakeEnginePort();
+    const broadcasts: Array<{ phase: string }> = [];
+    const controller = makeController(port, broadcasts);
+    await controller.downloadModel('int8');
+    port.triggerError(new Error('worker died'));
+    expect(broadcasts.at(-1)).toMatchObject({ phase: 'error' });
+    // Not stuck as "already downloading": Try again starts a new download.
+    await controller.downloadModel('int8');
+    expect(port.posted.filter((message) => message.type === 'download')).toHaveLength(2);
+  });
+
+  it('cancels an options download before deleting the model', async () => {
+    const port = new FakeEnginePort();
+    const controller = makeController(port, []);
+    await controller.downloadModel('int8');
+    void controller.clearModel().catch(() => {});
+    await Promise.resolve();
+    const types = port.posted.map((message) => message.type);
+    expect(types.indexOf('abortDownload')).toBeGreaterThan(-1);
+    expect(types.indexOf('abortDownload')).toBeLessThan(types.indexOf('clearModel'));
   });
 
   it('treats a second request for the same download as a no-op', async () => {

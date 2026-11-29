@@ -3,6 +3,8 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- plain ESM build helper without type declarations
 import { FIREFOX_MIN_VERSION, GECKO_ID, firefoxManifest } from '../scripts/manifest.mjs';
+// @ts-expect-error -- plain ESM build helper without type declarations
+import { isModelData, sourceZipFiles } from '../scripts/source-files.mjs';
 
 const chrome = JSON.parse(readFileSync(resolve(__dirname, '../static/manifest.json'), 'utf8'));
 const firefox = firefoxManifest(chrome);
@@ -44,5 +46,20 @@ describe('per-browser manifests', () => {
   it('asks for local files only in Chrome (Firefox extensions cannot read them)', () => {
     expect(chrome.optional_host_permissions).toEqual(['http://*/*', 'https://*/*', 'file:///*']);
     expect(firefox.optional_host_permissions).toEqual(['http://*/*', 'https://*/*']);
+  });
+});
+
+describe('AMO source zip', () => {
+  it('leaves out the committed model data and nothing else', () => {
+    const tracked = [
+      'AMO_SOURCE.md',
+      'models/kitten-2-nano-0843ae6/kitten_tts_2_nano_en.onnx',
+      'models/kitten-2-nano-0843ae6/voices_en.npz',
+      'models/kitten-2-nano-0843ae6/LICENSE',
+      'src/engine/download.ts',
+      'static/manifest.json',
+    ];
+    expect(sourceZipFiles(tracked)).toEqual(['AMO_SOURCE.md', 'src/engine/download.ts', 'static/manifest.json']);
+    expect(tracked.filter(isModelData)).toHaveLength(2);
   });
 });

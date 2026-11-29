@@ -61,7 +61,8 @@ const EXTRA = [
     name: 'Kitten TTS 2 nano model weights and voices (downloaded at runtime, not bundled)',
     how:
       'KittenML/kitten-tts-2-nano: kitten_tts_2_nano_{en,es}.onnx and voices_{en,es}.npz, ' +
-      'fetched from huggingface.co at a pinned revision after the user agrees to the download.',
+      'fetched at run time (huggingface.co at a pinned revision, or this repository\'s copy in ' +
+      'models/kitten-2-nano-0843ae6/) after the user agrees to the download.',
     license: 'Apache-2.0',
     url: 'https://huggingface.co/KittenML/kitten-tts-2-nano',
     textFrom: 'node_modules/phonemizer/LICENSE',

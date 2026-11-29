@@ -21,7 +21,7 @@ export type DownloadState =
   | { kind: 'installed' }
   | { kind: 'checking'; variant: ModelVariant }
   | { kind: 'lowSpace'; variant: ModelVariant; neededBytes: number; availableBytes: number }
-  | { kind: 'downloading'; variant: ModelVariant; loaded: number; total: number; bytesPerSecond?: number }
+  | { kind: 'downloading'; variant: ModelVariant; loaded: number; total: number; bytesPerSecond?: number; backup?: boolean }
   | { kind: 'cancelled'; variant: ModelVariant; loaded: number; total: number }
   | { kind: 'error'; variant: ModelVariant; reason: DownloadErrorReason; message: string };
 
@@ -30,7 +30,7 @@ export type DownloadEvent =
   | { type: 'start'; variant: ModelVariant }
   | { type: 'space'; neededBytes: number; availableBytes: number | null }
   | { type: 'proceed' }
-  | { type: 'progress'; variant: ModelVariant; loaded: number; total: number; bytesPerSecond?: number }
+  | { type: 'progress'; variant: ModelVariant; loaded: number; total: number; bytesPerSecond?: number; backup?: boolean }
   | { type: 'done' }
   | { type: 'cancelled' }
   | { type: 'failed'; code: string; message: string };
@@ -52,8 +52,10 @@ export function errorReason(code: string): DownloadErrorReason {
     case 'quota':
       return 'quota';
     case 'download-failed':
+    case 'unavailable':
     case 'network':
     case 'http':
+    case 'timeout':
       return 'network';
     case 'integrity':
     case 'size':
@@ -93,6 +95,7 @@ export function reduceDownload(state: DownloadState, event: DownloadEvent): Down
         loaded: event.loaded,
         total: event.total,
         ...(event.bytesPerSecond === undefined ? {} : { bytesPerSecond: event.bytesPerSecond }),
+        ...(event.backup === true ? { backup: true } : {}),
       };
     case 'done':
       return { kind: 'installed' };
@@ -124,6 +127,8 @@ export interface DownloadView {
   /** Shown as a secondary button (cancel while downloading or in the low-space warning). */
   secondary: DownloadAction;
   tone: 'neutral' | 'warning' | 'error' | 'success';
+  /** A failed download offers "Report a problem" (not for a full disk). */
+  report: boolean;
 }
 
 function megabytes(bytes: number): string {
@@ -134,11 +139,11 @@ function megabytes(bytes: number): string {
 export function describeDownload(state: DownloadState): DownloadView {
   switch (state.kind) {
     case 'absent':
-      return { text: 'Not downloaded', fraction: null, primary: 'download', secondary: null, tone: 'neutral' };
+      return { text: 'Not downloaded', fraction: null, primary: 'download', secondary: null, tone: 'neutral', report: false };
     case 'installed':
-      return { text: 'Installed on this device', fraction: null, primary: null, secondary: null, tone: 'success' };
+      return { text: 'Installed on this device', fraction: null, primary: null, secondary: null, tone: 'success', report: false };
     case 'checking':
-      return { text: 'Checking free space…', fraction: null, primary: null, secondary: null, tone: 'neutral' };
+      return { text: 'Checking free space…', fraction: null, primary: null, secondary: null, tone: 'neutral', report: false };
     case 'lowSpace':
       return {
         text: `Low disk space: ${megabytes(state.availableBytes)} free for a ${megabytes(state.neededBytes)} download. It may fail; free some space first if you can.`,
@@ -146,10 +151,18 @@ export function describeDownload(state: DownloadState): DownloadView {
         primary: 'proceed',
         secondary: 'cancel',
         tone: 'warning',
+        report: false,
       };
     case 'downloading': {
       const fraction = state.total > 0 ? Math.min(1, Math.max(0, state.loaded / state.total)) : null;
-      return { text: downloadingText(state.loaded, state.total, state.bytesPerSecond), fraction, primary: null, secondary: 'cancel', tone: 'neutral' };
+      return {
+        text: downloadingText(state.loaded, state.total, state.bytesPerSecond, state.backup === true),
+        fraction,
+        primary: null,
+        secondary: 'cancel',
+        tone: 'neutral',
+        report: false,
+      };
     }
     case 'cancelled':
       return {
@@ -158,11 +171,19 @@ export function describeDownload(state: DownloadState): DownloadView {
         primary: state.loaded > 0 ? 'resume' : 'download',
         secondary: null,
         tone: 'neutral',
+        report: false,
       };
     case 'error':
-      return { text: errorText(state.reason, state.message), fraction: null, primary: 'retry', secondary: null, tone: 'error' };
+      return {
+        text: errorText(state.reason, state.message),
+        fraction: null,
+        primary: 'retry',
+        secondary: null,
+        tone: 'error',
+        report: state.reason !== 'quota' && state.reason !== 'offline',
+      };
     default:
-      return { text: '', fraction: null, primary: null, secondary: null, tone: 'neutral' };
+      return { text: '', fraction: null, primary: null, secondary: null, tone: 'neutral', report: false };
   }
 }
 
@@ -173,26 +194,28 @@ const FIGURE_SPACE = '\u2007';
  * FIGURE SPACE (a digit's width under tabular-nums) so the line keeps its width for the whole
  * download; only the rate's first appearance lengthens it.
  */
-export function downloadingText(loaded: number, total: number, bytesPerSecond?: number): string {
-  if (!(total > 0)) return `Downloading… ${megabytes(loaded)}`;
+export function downloadingText(loaded: number, total: number, bytesPerSecond?: number, backup = false): string {
+  const lead = backup ? 'Still downloading from a backup source…' : 'Downloading…';
+  if (!(total > 0)) return `${lead} ${megabytes(loaded)}`;
   const fraction = Math.min(1, Math.max(0, loaded / total));
   const percent = String(Math.floor(fraction * 100)).padStart(3, FIGURE_SPACE);
   const totalMb = String(Math.round(total / 1_000_000));
   const loadedMb = String(Math.min(Math.round(Math.max(0, loaded) / 1_000_000), Number(totalMb))).padStart(totalMb.length, FIGURE_SPACE);
+  if (backup) return `${lead} ${percent}% · ${loadedMb} of ${totalMb} MB`;
   const rate = downloadRateText(loaded, total, bytesPerSecond);
-  return `Downloading… ${percent}% · ${loadedMb} of ${totalMb} MB${rate === '' ? '' : ` · ${rate}`}`;
+  return `${lead} ${percent}% · ${loadedMb} of ${totalMb} MB${rate === '' ? '' : ` · ${rate}`}`;
 }
 
 function errorText(reason: DownloadErrorReason, message: string): string {
   switch (reason) {
     case 'offline':
-      return "You're offline. Connect to the internet, then press Retry. Finished parts are kept.";
+      return "You're offline. Connect to the internet, then try again. What was downloaded is kept.";
     case 'quota':
-      return 'Not enough disk space for the model. Free some space, then press Retry.';
+      return 'Not enough disk space for the voice. Free up some space, then try again.';
     case 'network':
-      return 'The download was interrupted. Press Retry to continue where it stopped.';
+      return "Couldn't download the voice. Check your internet connection, then try again. What was downloaded is kept.";
     case 'integrity':
-      return 'The downloaded file failed verification and was discarded. Press Retry to download it again.';
+      return "A downloaded file didn't match the expected one and was deleted. Try again to download it.";
     default:
       return `The download failed: ${message}`;
   }

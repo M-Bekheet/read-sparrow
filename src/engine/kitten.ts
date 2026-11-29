@@ -27,11 +27,12 @@ import {
   MODEL_VARIANT,
   downloadModel,
   isModelCached,
-  modelBytes,
+  missingBytes,
   onnxFile,
   readCachedBytes,
   voicesFile,
   type CacheLike,
+  type DownloadProgress,
 } from './download';
 import { phonemizeText } from './g2p';
 import { readNpz } from './npz';
@@ -204,6 +205,11 @@ function tensorNumbers(tensor: ort.Tensor | undefined): number[] | undefined {
 export interface KittenEngineOptions {
   /** Test seam: override the cache the model files are read from. */
   cache?: CacheLike;
+  /**
+   * Downloads the pack. The worker passes its single shared download (`pack-download.ts`), so a
+   * reading session and the options page never download at the same time.
+   */
+  downloadPack?: (signal: AbortSignal | undefined, onProgress: (progress: DownloadProgress) => void) => Promise<void>;
 }
 
 interface LanguageModel {
@@ -216,12 +222,21 @@ export class KittenEngine implements TtsEngine {
   private readonly models = new Map<Lang, LanguageModel>();
   private readonly vocab: Vocab = kittenVocab();
   private readonly cache: CacheLike | undefined;
+  private readonly downloadPack: NonNullable<KittenEngineOptions['downloadPack']>;
   private loaded = false;
   private cancelled = false;
   private onProgress: ((progress: EngineProgress) => void) | null = null;
 
   constructor(options: KittenEngineOptions = {}) {
     this.cache = options.cache;
+    this.downloadPack =
+      options.downloadPack ??
+      ((signal, onProgress) =>
+        downloadModel(MODEL_VARIANT, {
+          ...(this.cache === undefined ? {} : { cache: this.cache }),
+          ...(signal === undefined ? {} : { signal }),
+          onProgress,
+        }));
   }
 
   get device(): 'wasm' | 'none' {
@@ -255,13 +270,25 @@ export class KittenEngine implements TtsEngine {
       this.loaded = true;
     } catch (error) {
       await this.dispose();
+      // DownloadError also has a string `code`; map it before the engine-error passthrough.
+      if (error instanceof DownloadError) throw await this.downloadFailure(error);
       if (hasCode(error)) throw error;
-      if (error instanceof DownloadError) {
-        throw error.code === 'quota'
-          ? engineError('storage-quota', error.message, error.neededBytes)
-          : engineError('download-failed', error.message);
-      }
       throw engineError('load-failed', `Could not load the voice model: ${messageOf(error)}`);
+    }
+  }
+
+  private async downloadFailure(error: DownloadError): Promise<Error> {
+    switch (error.code) {
+      case 'quota':
+        return engineError('storage-quota', error.message, error.neededBytes);
+      case 'missing':
+      case 'size':
+      case 'integrity':
+        // A cached file vanished or no longer matches its pinned SHA-256 (it was deleted): the
+        // user is asked to download what is missing again.
+        return engineError('download-required', error.message, await missingBytes(MODEL_VARIANT, this.cache));
+      default:
+        return engineError('download-failed', error.message);
     }
   }
 
@@ -269,20 +296,18 @@ export class KittenEngine implements TtsEngine {
   private async ensureFiles(options: LoadOptions): Promise<void> {
     if (await isModelCached(MODEL_VARIANT, this.cache)) return;
     if (options.downloadVariant !== MODEL_VARIANT) {
-      throw engineError('download-required', 'The voice model is not downloaded yet', modelBytes());
+      throw engineError('download-required', 'The voice model is not downloaded yet', await missingBytes(MODEL_VARIANT, this.cache));
     }
     try {
-      await downloadModel(MODEL_VARIANT, {
-        ...(this.cache === undefined ? {} : { cache: this.cache }),
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-        onProgress: (progress) =>
-          this.report({
-            loaded: progress.loaded,
-            total: progress.total,
-            ...(progress.file === undefined ? {} : { file: progress.file }),
-            phase: 'download',
-          }),
-      });
+      await this.downloadPack(options.signal, (progress) =>
+        this.report({
+          loaded: progress.loaded,
+          total: progress.total,
+          ...(progress.file === undefined ? {} : { file: progress.file }),
+          ...(progress.backup === true ? { backup: true } : {}),
+          phase: 'download',
+        }),
+      );
     } catch (error) {
       if (options.signal?.aborted === true) throw engineError('cancelled', 'Download cancelled');
       throw error;

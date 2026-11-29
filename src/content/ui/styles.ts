@@ -359,6 +359,16 @@ input:focus-visible {
   border-color: transparent;
 }
 .action.primary:hover { filter: brightness(1.08); background: var(--accent); }
+/* "Report a problem": a quiet text link next to Try again. */
+.action.link {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fg);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.action.link:hover { background: var(--chip-hover); }
 
 .progress-track {
   position: relative;

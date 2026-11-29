@@ -56,17 +56,17 @@ describe('formatting', () => {
   });
 
   it('builds the consent prompt and progress text with the size', () => {
-    expect(consentPrompt(326 * 1_000_000)).toBe('Download voice model (326 MB, one time)?');
-    expect(consentPrompt(undefined)).toBe('Download voice model (one time)?');
+    expect(consentPrompt(326 * 1_000_000)).toBe('Download the voice (326 MB, one time)? Then it works offline.');
+    expect(consentPrompt(undefined)).toBe('Download the voice (one time)? Then it works offline.');
     expect(downloadProgressText(12 * 1_000_000, 92 * 1_000_000)).toBe(
-      'Downloading voice model, 12 of 92 MB',
+      'Downloading the voice, 12 of 92 MB',
     );
     // Same width at every point of the download (no player flicker).
     const total = 326 * 1_000_000;
     const widths = [0, 5, 50, 150, 326].map((mb) => downloadProgressText(mb * 1_000_000, total).length);
     expect(new Set(widths).size).toBe(1);
-    expect(downloadProgressText(5 * 1_000_000, total)).toBe('Downloading voice model, \u2007\u20075 of 326 MB');
-    expect(downloadProgressText(0, 0)).toBe('Downloading voice model…');
+    expect(downloadProgressText(5 * 1_000_000, total)).toBe('Downloading the voice, \u2007\u20075 of 326 MB');
+    expect(downloadProgressText(0, 0)).toBe('Downloading the voice…');
   });
 
   it('labels voices as language plus voice name', () => {
@@ -154,8 +154,8 @@ describe('buildPlayerView', () => {
       theme: 'dark',
     });
     expect(view.showConsent).toBe(true);
-    expect(view.consentText).toBe('Download voice model (92 MB, one time)?');
-    expect(view.downloadText).toBe('Downloading voice model, 46 of 92 MB');
+    expect(view.consentText).toBe('Download the voice (92 MB, one time)? Then it works offline.');
+    expect(view.downloadText).toBe('Downloading the voice, 46 of 92 MB');
     expect(view.downloadFraction).toBeCloseTo(0.5, 5);
     expect(view.backToReading).toBe(true);
     expect(view.notice).toBe('Slower mode');
