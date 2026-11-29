@@ -64,9 +64,6 @@ to third-party code; ONNX Runtime loads its WASM files from the extension's own 
 - **No data collection** (`data_collection_permissions: { required: ["none"] }`). Page and PDF text
   stays in the browser.
 - **Known `web-ext lint` warnings**, all in third-party code:
-  - `DANGEROUS_EVAL` in `ort/ort-wasm-simd-threaded.jsep.mjs` and `engine-worker.js`: Emscripten's
-    `Function("return this")()` fallback, reached only when `globalThis` is missing. The CSP
-    (`script-src 'self' 'wasm-unsafe-eval'`) forbids eval in any case.
   - `UNSAFE_VAR_ASSIGNMENT` (dynamic `import()`) in `engine-worker.js`, `pdf.js` and
     `pdfjs/pdf.worker.min.mjs`: ONNX Runtime imports its own `.mjs` from the extension URL; pdf.js
     has a dynamic import for optional modules that this configuration never loads.
