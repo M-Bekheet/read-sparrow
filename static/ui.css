@@ -846,10 +846,12 @@ body.settings {
     padding: var(--space-4);
   }
 
+  /* Every page stays visible at phone widths: the links wrap instead of scrolling sideways, where
+     "Help and feedback" and "About and privacy" ended up off-screen. */
   .pages-nav {
-    grid-auto-flow: column;
-    overflow-x: auto;
-    padding-bottom: var(--space-1);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
   }
 
   .pages-nav a {

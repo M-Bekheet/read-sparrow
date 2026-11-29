@@ -83,6 +83,9 @@ All notable changes are listed here. The format follows
 
 ### Fixed
 
+- Settings on a narrow window (about 420 px): the page links wrap instead of scrolling sideways, so
+  "Help and feedback" and "About and privacy" are always on screen.
+
 - Voice download: a stored file of the wrong length is downloaded again instead of being reported
   as installed; a stored file that can no longer be read is deleted and downloaded again instead of
   failing on every play; the free-space check no longer counts already-downloaded bytes twice;

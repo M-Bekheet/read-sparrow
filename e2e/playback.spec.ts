@@ -402,6 +402,25 @@ test('onboarding opens on install and recognizes an installed model', async () =
   }
 });
 
+test('settings at 420 px: every page link, including Help and About, is on screen without scrolling', async () => {
+  const harness = await launch();
+  try {
+    const page = await harness.context.newPage();
+    await page.setViewportSize({ width: 420, height: 800 });
+    await page.goto(`chrome-extension://${harness.extensionId}/options.html#reading`);
+    for (const name of ['Help and feedback', 'About and privacy']) {
+      const box = await page.locator('.pages-nav a', { hasText: name }).boundingBox();
+      expect(box, name).not.toBeNull();
+      expect((box?.x ?? 0) + (box?.width ?? 0), name).toBeLessThanOrEqual(420);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(420);
+    await page.locator('.pages-nav a', { hasText: 'About and privacy' }).click();
+    await expect(page.locator('#page-about')).toBeVisible();
+  } finally {
+    await shutdown(harness);
+  }
+});
+
 test('options models panel: download with progress, delete, system check benchmark', async () => {
   const harness = await launch();
   try {
