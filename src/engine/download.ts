@@ -442,6 +442,13 @@ async function prepareStaged(store: DownloadStore, spec: ModelFileSpec, chunkSiz
   return { full: tail === null ? blobs.length : blobs.length - 1, tail, received };
 }
 
+/** Bytes staged for `spec` that a resume would keep (0 when they belong to another identity). */
+async function stagedBytes(store: DownloadStore, spec: ModelFileSpec, chunkSize: number): Promise<number> {
+  if (!sameIdentity(await store.getMeta(spec.path), spec, chunkSize)) return 0;
+  const chunks = await readStaged(store, spec);
+  return Math.min(spec.bytes, chunks.reduce((sum, blob) => sum + blob.size, 0));
+}
+
 /** Reads the staged chunks in order. */
 async function readStaged(store: DownloadStore, spec: ModelFileSpec): Promise<Blob[]> {
   const indexes = await store.listChunkIndexes(spec.path);
@@ -505,10 +512,13 @@ export async function downloadFile(
   const stallMs = deps.stallTimeoutMs ?? STALL_TIMEOUT_MS;
   const report = (loaded: number): void => deps.onProgress?.({ loaded, total: spec.bytes, file: spec.path });
 
-  if ((await cache.match(spec.url)) !== undefined) {
+  // Same rule as everywhere else (`hasCachedFile`): only an entry of the pinned length counts. Any
+  // other entry under the pinned URL is dropped and the file downloaded, never reported as done.
+  if (await hasCachedFile(cache, spec)) {
     report(spec.bytes);
     return spec.bytes;
   }
+  await cache.delete(spec.url).catch(() => false);
 
   const staged = await prepareStaged(store, spec, chunkSize);
   let received = staged.received;
@@ -742,8 +752,11 @@ export async function downloadModel(
     if (!(await hasCachedFile(cache, file).catch(() => false))) missing.push(file);
   }
   const missingTotal = missing.reduce((sum, file) => sum + file.bytes, 0);
-  // Staging plus the cached copy of the largest file coexist until that file is published.
-  await checkStorageBudget(missingTotal + Math.max(0, ...missing.map((file) => file.bytes)));
+  // Staging plus the cached copy of the largest file coexist until that file is published. Bytes
+  // already staged are counted in the browser's usage, so they are not needed a second time.
+  let staged = 0;
+  for (const file of missing) staged += await stagedBytes(store, file, deps.chunkSize ?? DEFAULT_CHUNK_BYTES).catch(() => 0);
+  await checkStorageBudget(missingTotal - staged + Math.max(0, ...missing.map((file) => file.bytes)));
 
   let completed = total - missingTotal;
   let current = 0;
@@ -800,7 +813,15 @@ export async function readCachedBytes(
   if (response === undefined) {
     throw new DownloadError('missing', `Model file ${file.path} is not cached`);
   }
-  const buffer = await response.arrayBuffer();
+  let buffer: ArrayBuffer;
+  try {
+    buffer = await response.arrayBuffer();
+  } catch {
+    // The stored body cannot be read (damaged profile): same as a wrong file, so the next load
+    // downloads it again instead of failing the same way forever.
+    await cache.delete(file.url).catch(() => false);
+    throw new DownloadError('integrity', `Cached model file ${file.path} could not be read`);
+  }
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
   const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
   if (buffer.byteLength !== file.bytes || hex !== file.sha256) {

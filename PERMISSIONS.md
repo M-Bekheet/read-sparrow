@@ -71,7 +71,9 @@ its own file, so the reader reads it itself, which needs permission to read loca
 user clicks the toolbar button or presses the shortcut on such a PDF, Chrome shows its permission
 prompt right away, inside that click; if Chrome does not let the click ask, the reader shows an
 "Allow reading this PDF" button instead. If the user declines, the reader says so and points to its
-file picker; it does not ask again. Chrome additionally requires the user to turn on "Allow access
+file picker; it does not ask again for that PDF. A later toolbar click on a local PDF is a new
+request to read a local file, so Chrome asks again then (the service worker cannot look up a stored
+"no" without leaving the click, which the request needs). Chrome additionally requires the user to turn on "Allow access
 to file URLs" for the extension; nothing is read without both (the reader explains this when the
 setting is off). Files are only read when the user asks to read that PDF, are processed on the
 computer and never sent anywhere. The permission can be revoked in the extension settings at any
@@ -117,7 +119,9 @@ PDF scripting are off. The build fails if a bundle references a code CDN.
 The only downloads are **data**, all at once after the user clicks Download, from one of two hosts:
 
 1. **`https://huggingface.co`** (primary): the pinned revision
-   `0843ae614780b04e4260c91b601e374c4b81250d` of `KittenML/kitten-tts-2-nano`.
+   `0843ae614780b04e4260c91b601e374c4b81250d` of `KittenML/kitten-tts-2-nano`. Hugging Face answers
+   each file request with a redirect to its own CDN, a host under `hf.co` (for example
+   `us.aws.cdn.hf.co`; the exact host depends on the region), which serves the bytes.
 2. **`https://raw.githubusercontent.com`** (backup, only when the primary fails): the identical
    files committed to this repository under `models/kitten-2-nano-0843ae6/`. The downloader moves
    on to it after a network error, an HTTP error, 30 s without data, or a file that fails the

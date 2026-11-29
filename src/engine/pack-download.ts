@@ -9,7 +9,9 @@
  * Cancellation is per caller: a caller that aborts leaves at once, and the download itself is
  * aborted only when no caller is left. An aborted download may still be finishing its last
  * IndexedDB write when the next request arrives, so a new download always starts after the
- * previous one has settled; `stop()` waits for the same thing before the pack is deleted.
+ * previous one has settled. Deleting the pack goes through `exclusive()`: it stops the download in
+ * flight, waits for it to settle, and a download requested while the delete runs starts only after
+ * it, so nothing writes staged chunks or cache entries while (or after) they are deleted.
  */
 
 import type { DownloadProgress } from './download';
@@ -22,6 +24,8 @@ export interface PackDownloads {
   run(signal: AbortSignal | undefined, onProgress: PackProgressListener): Promise<void>;
   /** Aborts the download in flight, if any, and resolves once nothing is writing any more. */
   stop(): Promise<void>;
+  /** Like `stop()`, then runs `task` with no download running; later downloads wait for it. */
+  exclusive<T>(task: () => Promise<T>): Promise<T>;
 }
 
 interface Task {
@@ -91,9 +95,17 @@ export function createPackDownloads(runner: PackDownloadRunner): PackDownloads {
       });
     },
     async stop() {
+      await this.exclusive(async () => {});
+    },
+    exclusive<T>(task: () => Promise<T>): Promise<T> {
       active?.controller.abort();
       active = null;
-      await settled;
+      const result = settled.then(task);
+      settled = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      return result;
     },
   };
 }

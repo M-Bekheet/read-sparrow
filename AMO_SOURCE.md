@@ -8,7 +8,10 @@ The repository also holds a copy of the voice model (`models/kitten-2-nano-0843a
 42 MB), which is left out of this archive. It is not part of the add-on package or the build: the
 extension downloads those files at run time, after the user agrees, from huggingface.co or (as a
 backup) from that repository folder, and accepts a file only if its size and SHA-256 equal the
-values pinned in `src/engine/download.ts` (`MODEL_FILES`).
+values pinned in `src/engine/download.ts` (`MODEL_FILES`). Because the folder is left out, two unit
+tests in `tests/download.test.ts` that read it ("the files committed as the backup copy are exactly
+the pinned files" and "installs the real pack from the backup when Hugging Face is down") fail if
+`npm test` is run on this archive; they are not part of the build.
 
 ## Requirements
 

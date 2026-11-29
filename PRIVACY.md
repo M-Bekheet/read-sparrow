@@ -48,7 +48,7 @@ settings.
 The voice model files (the model and all its voices) are downloaded after you click Download, from
 one of two hosts:
 
-1. `huggingface.co` (and the content delivery network it redirects to): the model's official
+1. `huggingface.co` (and the content delivery network it redirects to, a host under `hf.co`): the model's official
    location, at a fixed version. This is the first choice.
 2. `raw.githubusercontent.com`: an identical copy of the same files in the extension's own GitHub
    repository. It is contacted only if the download from Hugging Face fails (for example, if

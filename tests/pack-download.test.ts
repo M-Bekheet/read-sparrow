@@ -142,6 +142,35 @@ describe('createPackDownloads', () => {
     await expect(running).rejects.toBeDefined();
   });
 
+  it('a download requested while the pack is being deleted starts only after the delete', async () => {
+    const control = controlledRunner();
+    const downloads = createPackDownloads(control.runner);
+    const order: string[] = [];
+    let finishDelete = (): void => {};
+    const deleting = downloads.exclusive(
+      () =>
+        new Promise<void>((resolve) => {
+          order.push('delete started');
+          finishDelete = () => {
+            order.push('delete done');
+            resolve();
+          };
+        }),
+    );
+    await tick();
+    const downloading = downloads.run(undefined, () => {});
+    await tick();
+    expect(control.runs).toHaveLength(0);
+    finishDelete();
+    await deleting;
+    await tick();
+    expect(control.runs).toHaveLength(1);
+    order.push('download started');
+    control.runs[0]?.finish();
+    await downloading;
+    expect(order).toEqual(['delete started', 'delete done', 'download started']);
+  });
+
   it('refuses a caller that is already cancelled', async () => {
     const control = controlledRunner();
     const downloads = createPackDownloads(control.runner);

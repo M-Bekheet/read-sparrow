@@ -75,6 +75,12 @@ All notable changes are listed here. The format follows
 
 ### Fixed
 
+- Voice download: a stored file of the wrong length is downloaded again instead of being reported
+  as installed; a stored file that can no longer be read is deleted and downloaded again instead of
+  failing on every play; the free-space check no longer counts already-downloaded bytes twice;
+  deleting the voice now also holds back a download requested while it runs; the player's download
+  asks the browser to keep the files, like the Settings download.
+
 - Firefox onboarding showed the download size as 0 MB (and an error) on first install.
 - The download progress bar filled up on the first file and then sat near 100% with a growing
   total; it now runs once from 0 to 42 MB, and the status line keeps a fixed width and position.

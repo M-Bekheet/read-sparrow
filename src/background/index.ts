@@ -229,7 +229,8 @@ chrome.commands.onCommand.addListener((command, tab) => {
   const localAccess = localAccessInGesture(tab);
   void (async () => {
     const [target] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (target !== undefined) await activateTab(target, localAccess);
+    // The answer only applies to the tab it was asked for (focus can move before the query).
+    if (target !== undefined) await activateTab(target, target.id === tab?.id ? localAccess : null);
   })().catch(() => {
     // Same as above: the tab may have gone away mid-flight.
   });

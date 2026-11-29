@@ -453,9 +453,9 @@ async function removeModel(): Promise<void> {
   loadedKey = null;
   if (__FAKE_ENGINE__) fakeModelPresent = false;
   else {
-    // No download may write staged chunks or cache entries while (or after) they are deleted.
-    await packDownloads.stop();
-    await clearModel();
+    // No download may write staged chunks or cache entries while (or after) they are deleted: the
+    // one in flight is stopped first, and one requested meanwhile starts after the delete.
+    await packDownloads.exclusive(() => clearModel());
   }
 }
 

@@ -9,15 +9,17 @@ computer, with sentence highlighting and a floating player.
 **Permission justifications**: use the paragraphs in `PERMISSIONS.md` (activeTab, scripting,
 offscreen, storage, unlimitedStorage, and the optional host permissions used only by the PDF
 reader). Optional permissions are never granted at install and are requested only from a click:
-`file:///*` on the toolbar click on a local PDF (or the reader's "Allow reading this PDF" button),
+`file:///*` on the toolbar click or keyboard shortcut on a local PDF (or the reader's "Allow
+reading this PDF" button),
 one site's `https://<site>/*` from that button when a PDF cannot be copied from its tab, and
 `http://*/*` + `https://*/*` only if the user presses the optional "Allow reading PDFs from websites"
 button during onboarding.
 
 **Are you using remote code?** No. All JavaScript and WebAssembly are bundled in the package. The
 extension downloads model weights and voice vectors (data, not code) after the user clicks
-Download, from huggingface.co (primary, pinned revision) or raw.githubusercontent.com (backup: the
-same files in the project's repository). Each file must match the size and SHA-256 pinned in the
+Download, from huggingface.co (primary, pinned revision; Hugging Face redirects each file to its
+CDN under hf.co, e.g. us.aws.cdn.hf.co) or raw.githubusercontent.com (backup: the same files in the
+project's repository). Each file must match the size and SHA-256 pinned in the
 code. They are read by the bundled ONNX Runtime.
 
 **Data usage: what user data do you collect?** Tick **Website content** and nothing else.

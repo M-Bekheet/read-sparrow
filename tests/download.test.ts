@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_CHUNK_BYTES,
   DownloadError,
@@ -313,6 +313,17 @@ describe('downloadFile', () => {
     const requests: Request[] = [];
     await expect(downloadFile(spec, { fetch: serve(bytes, requests), cache, store: createMemoryStore() })).resolves.toBe(5);
     expect(requests).toEqual([]);
+  });
+
+  it('never counts a cache entry of the wrong length as done: it is replaced by a real download', async () => {
+    const bytes = makeBytes(30);
+    const cache = createMemoryCache();
+    const spec = specFor(bytes);
+    await cache.put(spec.url, new Response('stale', { headers: { 'content-length': '5' } }));
+    const requests: Request[] = [];
+    await expect(downloadFile(spec, { fetch: serve(bytes, requests), cache, store: createMemoryStore(), chunkSize: 10 })).resolves.toBe(30);
+    expect(requests).toHaveLength(1);
+    expect(await readCached(cache, spec.url)).toEqual(bytes);
   });
 
   it('reports HTTP failures', async () => {
@@ -632,5 +643,47 @@ describe('model metadata', () => {
     await expect(readCachedBytes(spec, cache)).rejects.toMatchObject({ code: 'integrity' });
     expect(await cache.match(spec.url)).toBeUndefined();
     await expect(readCachedBytes(spec, cache)).rejects.toMatchObject({ code: 'missing' });
+  });
+
+  it('deletes a cached file whose body cannot be read, so the next load downloads it again', async () => {
+    const bytes = makeBytes(64);
+    const spec = specFor(bytes, 'voices_es.npz');
+    const cache = createMemoryCache();
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) {
+        setTimeout(() => controller.error(new TypeError('disk read failed')), 0);
+      },
+    });
+    await cache.put(spec.url, new Response(broken, { headers: { 'content-length': '64' } }));
+    await expect(readCachedBytes(spec, cache)).rejects.toMatchObject({ code: 'integrity' });
+    expect(await cache.match(spec.url)).toBeUndefined();
+  });
+});
+
+describe('downloadModel: storage budget', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('does not ask for room a second time for bytes that are already staged', async () => {
+    const pack = smallPack();
+    const store = createMemoryStore();
+    const cache = createMemoryCache();
+    const [first] = pack.files;
+    if (first === undefined) throw new Error('pack');
+    // 20 of a.onnx's 30 bytes arrive, then the connection drops on both hosts.
+    await expect(
+      downloadModel('int8', { files: [first], sources: SOURCES, fetch: hosts(pack, () => ({ failAfter: 20 }), () => ({ refuse: true }), []), cache, store, chunkSize: 10 }),
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    // Room for exactly what is left: a.onnx's last 10 bytes, all of b.npz, plus the largest file's
+    // cached copy. Counting the staged 20 bytes again would refuse this.
+    const left = pack.files.reduce((sum, file) => sum + file.bytes, 0) - 20 + Math.max(...pack.files.map((file) => file.bytes));
+    vi.stubGlobal('navigator', { storage: { estimate: async () => ({ quota: 1_000 + left, usage: 1_000 }) } });
+    await expect(
+      downloadModel('int8', { files: pack.files, sources: SOURCES, fetch: hosts(pack, () => ({}), () => ({}), []), cache, store, chunkSize: 10 }),
+    ).resolves.toBeUndefined();
+    vi.stubGlobal('navigator', { storage: { estimate: async () => ({ quota: 1_000 + left - 1, usage: 1_000 }) } });
+    await cache.delete(first.url);
+    await expect(
+      downloadModel('int8', { files: pack.files, sources: SOURCES, fetch: hosts(pack, () => ({}), () => ({}), []), cache, store: createMemoryStore(), chunkSize: 10 }),
+    ).rejects.toMatchObject({ code: 'quota' });
   });
 });

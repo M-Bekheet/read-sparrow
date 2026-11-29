@@ -269,6 +269,7 @@ async function createHarness(
     cached?: boolean;
     sentences?: SessionSentence[];
     config?: Partial<typeof DEFAULT_CONTROLLER_CONFIG>;
+    persistStorage?: () => Promise<boolean>;
   } = {},
 ): Promise<Harness> {
   closed = 0;
@@ -312,6 +313,7 @@ async function createHarness(
       closed += 1;
     },
     config: { ...DEFAULT_CONTROLLER_CONFIG, requestDelayMs: 0, ...options.config },
+    ...(options.persistStorage === undefined ? {} : { persistStorage: options.persistStorage }),
   });
 
   const harness: Harness = {
@@ -455,6 +457,23 @@ describe('controller: model consent', () => {
     await h.flush();
     expect(h.lastState()).toBe('playing');
     expect(h.engine().posted.some((message) => message.type === 'load')).toBe(true);
+  });
+
+  it('asks the browser to keep the model (persistent storage) when the user consents in the player', async () => {
+    let persisted = 0;
+    const h = await createHarness({
+      cached: false,
+      persistStorage: async () => {
+        persisted += 1;
+        return true;
+      },
+    });
+    await h.start();
+    expect(persisted).toBe(0);
+    h.command({ type: 'consentDownload' });
+    await h.flush();
+    expect(persisted).toBe(1);
+    expect(h.lastState()).toBe('playing');
   });
 
   it('passes the consented variant to the load', async () => {

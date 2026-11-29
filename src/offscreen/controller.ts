@@ -544,6 +544,8 @@ export class PlaybackController {
         if (this.machine.state !== 'downloadConsent') return;
         this.consentedVariant = this.pendingVariant;
         this.downloadRate.reset();
+        // Best effort, like the Settings download: ask the browser not to evict the model.
+        void this.persistStorage().catch(() => false);
         this.transition({ type: 'consent' });
         this.startEngineLoad();
         break;
