@@ -36,7 +36,7 @@ English
 <!-- full -->
 Listen to articles and PDFs instead of reading them, in a natural voice that runs on your own computer. Read Sparrow highlights each word as it's spoken, so you can follow along or look away.
 
-Click the sparrow icon (or press Alt+Shift+R) on any article. The first time, it asks to download the voice (42 MB, once). No account, no setup, no daily limit.
+Click the sparrow icon on any article. The first time, it asks to download the voice (42 MB, once). No account, no setup, no daily limit.
 
 WHY PEOPLE USE IT
 • Rest your eyes on long articles, reports and papers

@@ -37,6 +37,7 @@ import {
 } from '../content/highlight/color';
 import { requestControl } from '../ui/control-client';
 import { el, openTab } from '../ui/dom';
+import { openShortcutSettings, toggleShortcut } from '../ui/shortcuts';
 import { mountDonateCard } from '../ui/donate';
 import { mountModelsPanel } from '../ui/models-panel';
 import { openIssue } from '../ui/report';
@@ -253,21 +254,13 @@ function wireReading(): void {
 
 async function renderShortcuts(): Promise<void> {
   try {
-    const commands = await chrome.commands.getAll();
-    const toggle = commands.find((command) => command.name === 'toggle-reading');
+    const shortcut = await toggleShortcut();
     const target = byId('shortcut-toggle');
-    if (target !== null) target.textContent = toggle?.shortcut ? toggle.shortcut : 'Not set';
+    if (target !== null) target.textContent = shortcut ?? 'Not set';
   } catch {
-    // Keep the manifest default text.
+    // Keep "Not set": never name a key the browser has not confirmed.
   }
-  byId('edit-shortcuts')?.addEventListener('click', () => {
-    if (__BROWSER__ === 'firefox') {
-      // Firefox (137+) refuses extension links to about:addons but opens its shortcut editor here.
-      void (chrome.commands as unknown as { openShortcutSettings(): Promise<void> }).openShortcutSettings();
-    } else {
-      openTab('chrome://extensions/shortcuts');
-    }
-  });
+  byId('edit-shortcuts')?.addEventListener('click', openShortcutSettings);
 }
 
 // --- feedback ------------------------------------------------------------------------------------

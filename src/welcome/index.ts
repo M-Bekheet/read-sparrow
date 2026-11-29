@@ -8,6 +8,7 @@ import { PRODUCT_NAME } from '../shared/brand';
 import { openIssue } from '../ui/report';
 import { mountModelsPanel } from '../ui/models-panel';
 import { mountPdfSitesOffer } from '../ui/pdf-sites';
+import { toggleShortcut } from '../ui/shortcuts';
 import { mountSystemPanel } from '../ui/system-panel';
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
@@ -75,12 +76,15 @@ function main(): void {
         });
   void models?.refresh();
 
-  void chrome.commands
-    .getAll()
-    .then((commands) => {
-      const shortcut = commands.find((command) => command.name === 'toggle-reading')?.shortcut;
-      const target = byId('shortcut');
-      if (target !== null && shortcut) target.textContent = shortcut;
+  // Chrome leaves the shortcut unbound when another extension already uses the key, so the page
+  // names a key only once the browser confirms it is bound (welcome.html hides the hint).
+  void toggleShortcut()
+    .then((shortcut) => {
+      const hint = byId('shortcut-hint');
+      const key = byId('shortcut');
+      if (shortcut === null || hint === null || key === null) return;
+      key.textContent = shortcut;
+      hint.hidden = false;
     })
     .catch(() => {});
 

@@ -50,7 +50,9 @@ RTF 0.25 (time to generate speech divided by its length: lower is faster; below 
 playback). See [PERF.md](PERF.md). Windows and Linux are expected to behave the same way per the
 table above but have not been tested on real machines yet.
 
-Keyboard shortcut: `Alt+Shift+R` (`Option+Shift+R` on a Mac) in both browsers. Change it at
+Keyboard shortcut: `Alt+Shift+R` (`Option+Shift+R` on a Mac) in both browsers, unless another
+extension already uses that key at install (Chrome then leaves it unset; onboarding only shows a
+shortcut the browser reports as bound). Change it at
 `chrome://extensions/shortcuts` or in Firefox's add-on settings (Settings → Shortcuts has a button
 for both).
 
