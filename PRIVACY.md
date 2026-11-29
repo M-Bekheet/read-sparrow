@@ -40,10 +40,10 @@ settings.
 
 ## Network requests
 
-The extension contacts `huggingface.co` (and the content delivery network it redirects to) only to:
-
-1. download the voice model files (the model and all its voices) after you click Download,
-2. read the file list of the pinned model revision to verify downloads.
+The extension contacts `huggingface.co` (and the content delivery network it redirects to) only to
+download the voice model files (the model and all its voices) after you click Download. Each file
+is checked against a size and SHA-256 fingerprint built into the extension before it is used; a
+file that does not match is deleted and never loaded.
 
 These requests contain no page text and no personal data beyond what any web request carries (such
 as your IP address, which Hugging Face receives as the host).

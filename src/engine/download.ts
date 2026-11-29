@@ -2,24 +2,21 @@
  * Resumable downloader for the voice model pack.
  *
  * The pack (Kitten TTS 2 nano: one ONNX model and one voice archive per language) is downloaded
- * once — together with the repository metadata used to verify it, the only network access the
- * extension ever makes — and kept in the Cache API under its pinned-revision URL.
+ * once and kept in the Cache API. It is the only network access the extension makes on its own.
+ *
+ * Integrity: every file's size and SHA-256 are pinned below (`MODEL_FILES`, taken from the pinned
+ * revision and checked against the files themselves). A file is published to the Cache API only
+ * when the downloaded bytes have exactly the pinned size AND the pinned SHA-256; anything else is
+ * discarded. Nothing about the expected content comes from the network, so a host (or anything in
+ * between) can make a download fail, never make a wrong file load.
  *
  * Why a custom downloader instead of a plain `fetch()`:
  *   - ER-3 / AC-ER-2 require an interrupted download to *resume*; a plain `fetch()` restarts.
  *   - Progress must be reported while the files stream.
- *   - The pinned revision's files are verified (size + SHA-256) before publishing.
- *
- * Where the SHA-256 comes from: the huggingface.co `resolve` URL answers with a 302 whose
- * `x-linked-etag` is the LFS SHA-256, but `fetch` follows the redirect and exposes only the CDN
- * response. That response carries an Xet `etag` which is *not* the file SHA-256, so header-based
- * verification silently fails on the real host. The hash is therefore read from the repository's
- * tree API (one metadata request per download run, huggingface.co only) whenever the header is
- * not available; a plain `etag` is never treated as a SHA-256.
  *
  * Chunks are written to IndexedDB (8 MB each) and only assembled into a Blob when the file is
- * complete. A partial final chunk is deliberately kept in memory: if it were persisted, a resume
- * would treat it as complete and silently corrupt the file.
+ * complete. A partial final chunk is kept in memory until the response ends with exactly the
+ * pinned size; staged chunks are tied to the file's pinned identity (size + SHA-256), not to a URL.
  */
 
 import type { Lang } from '../shared/languages';
@@ -28,7 +25,13 @@ import { Sha256 } from './sha256';
 export const KITTEN_REPO = 'KittenML/kitten-tts-2-nano';
 export const KITTEN_REVISION = '0843ae614780b04e4260c91b601e374c4b81250d';
 export const HF_BASE = 'https://huggingface.co';
-export const MODEL_CACHE = 'read-sparrow-models';
+/**
+ * Cache API store of verified model files. Renamed from `read-sparrow-models`: builds before the
+ * pinned hashes could publish a file after a size check alone, so that store is deleted on update
+ * (`UNVERIFIED_MODEL_CACHE`) instead of being trusted.
+ */
+export const MODEL_CACHE = 'read-sparrow-models-v2';
+export const UNVERIFIED_MODEL_CACHE = 'read-sparrow-models';
 export const DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024;
 
 /** Where earlier versions (Kokoro-82M through transformers.js) kept their files. */
@@ -41,40 +44,71 @@ export const MODEL_VARIANT: ModelVariant = 'int8';
 export const MODEL_VARIANTS: readonly ModelVariant[] = [MODEL_VARIANT];
 
 export interface ModelFileSpec {
-  /** Repo-relative path, e.g. `kitten_tts_2_nano_en.onnx`. */
+  /** File name in the pinned revision, e.g. `kitten_tts_2_nano_en.onnx`; also the staging key. */
   path: string;
   /** Pinned-revision URL; also the Cache API key. */
   url: string;
-  /** Known size from the pinned revision; a HEAD request may refine it. */
-  bytes?: number;
+  /** Exact size in bytes. */
+  bytes: number;
+  /** SHA-256 of the file, lowercase hex. */
+  sha256: string;
 }
+
+/**
+ * The pack, in download order: size and SHA-256 of each file at `KITTEN_REVISION` (the LFS object
+ * ids of that revision, re-checked with `shasum -a 256` against the downloaded files).
+ */
+export const MODEL_FILES: ReadonlyArray<{ path: string; bytes: number; sha256: string }> = [
+  {
+    path: 'kitten_tts_2_nano_en.onnx',
+    bytes: 17364795,
+    sha256: '3a63a18b3f5cb1dbd99d7f53cb60fdb995e23a21e98d21f9f32d378668dab98e',
+  },
+  {
+    path: 'voices_en.npz',
+    bytes: 5224846,
+    sha256: '8dd673489b0130f23dd32d8c8b7cd49cf454cad029eaa6f0cd8c0f386c374e3e',
+  },
+  {
+    path: 'kitten_tts_2_nano_es.onnx',
+    bytes: 17364795,
+    sha256: '7efddfea453df71990aa8f89ba2cebb9d2e5cdba87175055cbb6af5e1079e9fa',
+  },
+  {
+    path: 'voices_es.npz',
+    bytes: 2089950,
+    sha256: 'e88542f65387a9b00700ba0b65361ac6329cfc35a97386a6cd232267f8e50052',
+  },
+];
 
 export function modelFileUrl(path: string): string {
   return `${HF_BASE}/${KITTEN_REPO}/resolve/${KITTEN_REVISION}/${path}`;
 }
 
-function spec(path: string, bytes: number): ModelFileSpec {
-  return { path, url: modelFileUrl(path), bytes };
+function pinned(path: string): ModelFileSpec {
+  const file = MODEL_FILES.find((entry) => entry.path === path);
+  if (file === undefined) throw new Error(`Unknown model file ${path}`);
+  return { ...file, url: modelFileUrl(path) };
 }
 
-/** The ONNX model of a language (pinned revision sizes). */
+/** The ONNX model of a language. */
 export function onnxFile(lang: Lang): ModelFileSpec {
-  return spec(`kitten_tts_2_nano_${lang}.onnx`, 17364795);
+  return pinned(`kitten_tts_2_nano_${lang}.onnx`);
 }
 
 /** The voice archive of a language: one float32 [510, 256] style table per voice. */
 export function voicesFile(lang: Lang): ModelFileSpec {
-  return spec(`voices_${lang}.npz`, lang === 'en' ? 5224846 : 2089950);
+  return pinned(`voices_${lang}.npz`);
 }
 
 /** Every file of the pack, in download order. */
 export function modelFiles(_variant: ModelVariant = MODEL_VARIANT): ModelFileSpec[] {
-  return [onnxFile('en'), voicesFile('en'), onnxFile('es'), voicesFile('es')];
+  return MODEL_FILES.map((file) => pinned(file.path));
 }
 
-/** Total bytes the pack needs (for the consent dialog / ER-4). */
+/** Total bytes of the pack. */
 export function modelBytes(variant: ModelVariant = MODEL_VARIANT): number {
-  return modelFiles(variant).reduce((sum, file) => sum + (file.bytes ?? 0), 0);
+  return modelFiles(variant).reduce((sum, file) => sum + file.bytes, 0);
 }
 
 export interface DownloadProgress {
@@ -87,15 +121,15 @@ export interface DownloadProgress {
 // Storage abstractions (swappable so the resume logic is testable without IndexedDB)
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * What a file's staged chunks belong to. Chunks are reused only when all four fields match the
+ * pinned file, so a pin change (or a chunk-size change) can never resume into stale bytes.
+ */
 export interface PartialMeta {
   path: string;
-  url: string;
+  bytes: number;
+  sha256: string;
   chunkSize: number;
-  /** Full file size when known. */
-  total: number | null;
-  /** Expected SHA-256 (hex) when the host provides one. */
-  sha256: string | null;
-  contentType: string | null;
 }
 
 export interface DownloadStore {
@@ -298,188 +332,65 @@ export interface DownloadDeps {
   chunkSize?: number;
   signal?: AbortSignal;
   onProgress?: (progress: DownloadProgress) => void;
-  /** Test seam for the repository metadata lookup (default: HF tree API, memoized). */
-  fileInfo?: (path: string) => Promise<RepoFileInfo | undefined>;
 }
 
-/** What the pinned revision says about one file (HF tree API). */
-export interface RepoFileInfo {
-  /** LFS SHA-256, absent for small non-LFS files (config.json, tokenizer files). */
-  sha256: string | null;
-  size: number | null;
+function sameIdentity(meta: PartialMeta | undefined, spec: ModelFileSpec, chunkSize: number): boolean {
+  return (
+    meta !== undefined &&
+    meta.path === spec.path &&
+    meta.bytes === spec.bytes &&
+    meta.sha256 === spec.sha256 &&
+    meta.chunkSize === chunkSize
+  );
 }
 
-interface Probe {
-  total: number | null;
-  sha256: string | null;
-  contentType: string | null;
-}
-
-/**
- * The only trusted header source. The `resolve` URL's 302 carries `x-linked-etag`; after the
- * redirect the CDN's `etag` is the Xet object hash, not the file's SHA-256.
- */
-function linkedSha256(headers: Headers): string | null {
-  const value = headers.get('x-linked-etag');
-  const match = value?.match(/^"?([0-9a-f]{64})"?$/i);
-  return match?.[1]?.toLowerCase() ?? null;
-}
-
-async function probeFile(fetchImpl: FetchLike, url: string): Promise<Probe> {
-  const fromResponse = (response: Response): Probe => {
-    const contentRange = response.headers.get('content-range');
-    const rangeTotal = contentRange?.match(/\/(\d+)\s*$/)?.[1];
-    const length = response.headers.get('content-length');
-    const total = rangeTotal !== undefined ? Number(rangeTotal) : length !== null ? Number(length) : null;
-    return {
-      total: total !== null && Number.isFinite(total) && total > 0 ? total : null,
-      sha256: linkedSha256(response.headers),
-      contentType: response.headers.get('content-type'),
-    };
-  };
-  try {
-    const head = await fetchImpl(url, { method: 'HEAD' });
-    if (head.ok) return fromResponse(head);
-  } catch {
-    // Some mirrors reject HEAD; fall through to a one-byte range request.
-  }
-  try {
-    const response = await fetchImpl(url, { headers: { Range: 'bytes=0-0' } });
-    if (response.ok) return fromResponse(response);
-  } catch {
-    // Report "unknown" rather than failing the probe: the download itself will surface the error.
-  }
-  return { total: null, sha256: null, contentType: null };
+/** Drops a file's staged chunks and meta. */
+async function discardStaged(store: DownloadStore, path: string): Promise<void> {
+  await store.deleteChunks(path);
+  await store.deleteMeta(path);
 }
 
 /**
- * One metadata request per download run: the pinned revision's tree lists every file's LFS
- * SHA-256 and size. Never fatal — without it the downloader falls back to size verification.
+ * The staged chunks a download can continue from: the contiguous prefix of chunks of the expected
+ * size whose meta matches the pinned file. Anything else (another pin, a gap, an oversized chunk,
+ * more bytes than the file has) is discarded so the file starts from zero.
  */
-let repoTree: Promise<Map<string, RepoFileInfo>> | null = null;
-
-function repoTreeUrl(): string {
-  return `${HF_BASE}/api/models/${KITTEN_REPO}/tree/${KITTEN_REVISION}?recursive=true`;
-}
-
-async function loadRepoTree(): Promise<Map<string, RepoFileInfo>> {
-  const files = new Map<string, RepoFileInfo>();
-  try {
-    const response = await (fetch as FetchLike)(repoTreeUrl());
-    if (!response.ok) return files;
-    const entries: unknown = await response.json();
-    if (!Array.isArray(entries)) return files;
-    for (const entry of entries as Array<Record<string, unknown>>) {
-      const path = entry['path'];
-      if (typeof path !== 'string') continue;
-      const size = entry['size'];
-      const lfs = entry['lfs'] as { oid?: unknown } | undefined;
-      const oid = lfs?.oid;
-      files.set(path, {
-        size: typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : null,
-        sha256: typeof oid === 'string' && /^[0-9a-f]{64}$/i.test(oid) ? oid.toLowerCase() : null,
-      });
-    }
-  } catch {
-    // Offline or a changed API shape: the caller verifies size only.
-  }
-  return files;
-}
-
-/** SHA-256 and size of a pinned-revision file (memoized; huggingface.co metadata only). */
-export function repoFileInfo(path: string): Promise<RepoFileInfo | undefined> {
-  repoTree ??= loadRepoTree();
-  return repoTree.then((files) => files.get(path));
-}
-
-/** Headers first (mock/mirror tests), then the repository metadata (the real host). */
-async function resolveProbe(
-  fetchImpl: FetchLike,
-  spec: ModelFileSpec,
-  deps: DownloadDeps,
-): Promise<Probe> {
-  const probe = await probeFile(fetchImpl, spec.url);
-  if (probe.sha256 !== null) return probe;
-  // A custom fetch is a test seam: never reach the real metadata API behind its back.
-  const lookup = deps.fileInfo ?? (deps.fetch === undefined ? repoFileInfo : undefined);
-  if (lookup === undefined) return probe;
-  let info: RepoFileInfo | undefined;
-  try {
-    info = await lookup(spec.path);
-  } catch {
-    info = undefined;
-  }
-  if (info === undefined) return probe;
-  return {
-    total: probe.total ?? info.size,
-    sha256: info.sha256,
-    contentType: probe.contentType,
-  };
-}
-
-interface PreparedDownload {
-  meta: PartialMeta;
-  /** Complete chunks on disk, in order. */
-  chunks: Blob[];
-  received: number;
-}
-
-async function prepareDownload(
+async function prepareStaged(
   store: DownloadStore,
   spec: ModelFileSpec,
   chunkSize: number,
-  probe: Probe,
-): Promise<PreparedDownload> {
-  const existing = await store.getMeta(spec.path);
-  const total = probe.total ?? spec.bytes ?? null;
-  const incompatible =
-    existing === undefined ||
-    existing.url !== spec.url ||
-    existing.chunkSize !== chunkSize ||
-    (existing.total !== null && total !== null && existing.total !== total);
-
-  let meta: PartialMeta;
-  if (incompatible || existing === undefined) {
-    await store.deleteChunks(spec.path);
-    await store.deleteMeta(spec.path);
-    meta = {
-      path: spec.path,
-      url: spec.url,
-      chunkSize,
-      total,
-      sha256: probe.sha256,
-      contentType: probe.contentType,
-    };
-    await store.putMeta(meta);
-  } else {
-    meta = existing;
-    meta.total = meta.total ?? total;
-    meta.sha256 = meta.sha256 ?? probe.sha256;
-    meta.contentType = meta.contentType ?? probe.contentType;
-    await store.putMeta(meta);
+): Promise<{ chunks: number; received: number }> {
+  const meta = await store.getMeta(spec.path);
+  if (!sameIdentity(meta, spec, chunkSize)) {
+    await discardStaged(store, spec.path);
+    await store.putMeta({ path: spec.path, bytes: spec.bytes, sha256: spec.sha256, chunkSize });
+    return { chunks: 0, received: 0 };
   }
-
   const indexes = await store.listChunkIndexes(spec.path);
-  const chunks: Blob[] = [];
+  let chunks = 0;
   let received = 0;
   for (const [expected, index] of indexes.entries()) {
     if (index !== expected) break;
     const chunk = await store.getChunk(spec.path, index);
     if (chunk === undefined) break;
-    if (chunk.size > chunkSize) {
-      await store.deleteChunks(spec.path);
-      chunks.length = 0;
-      received = 0;
-      break;
-    }
-    chunks.push(chunk);
+    // Every staged chunk but the file's last is exactly one chunk long.
+    const last = received + chunk.size === spec.bytes;
+    if (chunk.size === 0 || chunk.size > chunkSize || (!last && chunk.size !== chunkSize)) break;
+    chunks += 1;
     received += chunk.size;
+    if (last) break;
   }
-  return { meta, chunks, received };
+  if (chunks < indexes.length) {
+    // Unusable staging data (a gap, an odd-sized chunk, extra chunks): start the file over.
+    await discardStaged(store, spec.path);
+    await store.putMeta({ path: spec.path, bytes: spec.bytes, sha256: spec.sha256, chunkSize });
+    return { chunks: 0, received: 0 };
+  }
+  return { chunks, received };
 }
 
-/** Reads the contiguous chunk prefix (a gap means the staging data is unusable). */
-async function readAllChunks(store: DownloadStore, spec: ModelFileSpec): Promise<Blob[]> {
+/** Reads the staged chunks in order. */
+async function readStaged(store: DownloadStore, spec: ModelFileSpec): Promise<Blob[]> {
   const indexes = await store.listChunkIndexes(spec.path);
   const chunks: Blob[] = [];
   for (const [expected, index] of indexes.entries()) {
@@ -492,103 +403,71 @@ async function readAllChunks(store: DownloadStore, spec: ModelFileSpec): Promise
 }
 
 /**
- * Verifies the staged chunks, publishes them to the Cache API and clears the staging data. A failed
- * verification also clears the staging data so the next retry starts from scratch instead of
- * repeatedly re-verifying the same corrupt bytes.
+ * Checks the staged file against its pinned size and SHA-256, then publishes it to the Cache API.
+ * Any mismatch throws (`size` / `integrity`) and nothing is published. The staging data is removed
+ * either way: verified bytes now live in the cache, rejected bytes must never be resumed from.
  */
-async function publishAndCleanup(
-  spec: ModelFileSpec,
-  store: DownloadStore,
-  cache: CacheLike,
-  meta: PartialMeta,
-  loaded: number,
-): Promise<number> {
+async function verifyAndPublish(spec: ModelFileSpec, store: DownloadStore, cache: CacheLike): Promise<number> {
   try {
-    const chunks = await readAllChunks(store, spec);
-    const size = await verifyAndPublish(spec, chunks, meta, cache);
-    await store.deleteChunks(spec.path);
-    await store.deleteMeta(spec.path);
-    return size;
-  } catch (error) {
-    await store.deleteChunks(spec.path);
-    await store.deleteMeta(spec.path);
-    if (isQuotaError(error)) {
-      throw new DownloadError(
-        'quota',
-        'Not enough storage for the model download',
-        meta.total ?? loaded,
-      );
+    const chunks = await readStaged(store, spec);
+    const blob = new Blob(chunks);
+    if (blob.size !== spec.bytes) {
+      throw new DownloadError('size', `Downloaded ${blob.size} bytes for ${spec.path}, expected ${spec.bytes}`);
     }
-    throw error;
-  }
-}
-
-async function verifyAndPublish(
-  spec: ModelFileSpec,
-  chunks: Blob[],
-  meta: PartialMeta,
-  cache: CacheLike,
-): Promise<number> {
-  const blob = new Blob(chunks);
-  if (meta.total !== null && blob.size !== meta.total) {
-    throw new DownloadError(
-      'size',
-      `Downloaded ${blob.size} bytes for ${spec.path}, expected ${meta.total}`,
-    );
-  }
-  if (meta.sha256 !== null) {
     const hasher = new Sha256();
-    for (const chunk of chunks) {
-      hasher.update(await chunk.arrayBuffer());
-    }
-    const actual = hasher.digestHex();
-    if (actual !== meta.sha256) {
+    for (const chunk of chunks) hasher.update(await chunk.arrayBuffer());
+    if (hasher.digestHex() !== spec.sha256) {
       throw new DownloadError('integrity', `SHA-256 mismatch for ${spec.path}`);
     }
+    const headers = new Headers({
+      'content-type': 'application/octet-stream',
+      'content-length': String(blob.size),
+    });
+    await cache.put(spec.url, new Response(blob, { headers }));
+    return blob.size;
+  } catch (error) {
+    if (isQuotaError(error)) {
+      throw new DownloadError('quota', 'Not enough storage for the model download', spec.bytes);
+    }
+    throw error;
+  } finally {
+    await discardStaged(store, spec.path);
   }
-  const headers = new Headers({
-    'content-type': meta.contentType ?? 'application/octet-stream',
-    'content-length': String(blob.size),
-  });
-  await cache.put(spec.url, new Response(blob, { headers }));
-  return blob.size;
 }
 
 /**
- * Downloads one file into the Cache API, resuming from the chunks already in IndexedDB.
- * Returns the number of bytes published.
+ * Downloads one file into the Cache API from `url`, resuming from the chunks already staged in
+ * IndexedDB. Returns the number of bytes published. Throws `DownloadError` (`network`, `http`,
+ * `size`, `integrity`, `quota`) or the abort reason.
  */
-export async function downloadFile(spec: ModelFileSpec, deps: DownloadDeps = {}): Promise<number> {
+export async function downloadFile(
+  spec: ModelFileSpec,
+  deps: DownloadDeps = {},
+  url: string = spec.url,
+): Promise<number> {
   const fetchImpl = deps.fetch ?? (fetch as FetchLike);
   const store = deps.store ?? createIndexedDbStore();
   const cache = deps.cache ?? createCacheApi();
   const chunkSize = deps.chunkSize ?? DEFAULT_CHUNK_BYTES;
+  const report = (loaded: number): void => deps.onProgress?.({ loaded, total: spec.bytes, file: spec.path });
 
-  const cached = await cache.match(spec.url);
-  if (cached !== undefined) {
-    const length = Number(cached.headers.get('content-length') ?? 0);
-    deps.onProgress?.({ loaded: length, total: length, file: spec.path });
-    return length;
+  if ((await cache.match(spec.url)) !== undefined) {
+    report(spec.bytes);
+    return spec.bytes;
   }
 
-  const probe = await resolveProbe(fetchImpl, spec, deps);
-  const { meta, chunks, received } = await prepareDownload(store, spec, chunkSize, probe);
-  const total = meta.total;
-  deps.onProgress?.({ loaded: received, total: total ?? received, file: spec.path });
-
-  let chunkIndex = chunks.length;
-  if (total !== null && received >= total) {
-    const size = await publishAndCleanup(spec, store, cache, meta, received);
-    deps.onProgress?.({ loaded: size, total: size, file: spec.path });
+  let { chunks: chunkIndex, received } = await prepareStaged(store, spec, chunkSize);
+  report(received);
+  if (received === spec.bytes) {
+    const size = await verifyAndPublish(spec, store, cache);
+    report(size);
     return size;
   }
 
-  const headers: Record<string, string> = {};
-  if (received > 0) headers.Range = `bytes=${received}-`;
   let response: Response;
   try {
-    response = await fetchImpl(spec.url, {
-      headers,
+    response = await fetchImpl(url, {
+      ...(received > 0 ? { headers: { Range: `bytes=${received}-` } } : {}),
       ...(deps.signal === undefined ? {} : { signal: deps.signal }),
     });
   } catch (error) {
@@ -598,40 +477,26 @@ export async function downloadFile(spec: ModelFileSpec, deps: DownloadDeps = {})
   if (!response.ok) {
     throw new DownloadError('http', `Download failed with HTTP ${response.status} for ${spec.path}`);
   }
-  let startOffset = received;
+  // Content-Range is not readable cross-origin on every host (raw.githubusercontent.com does not
+  // expose it); when it is, it must start where the staged bytes end.
+  const rangeStart = response.headers.get('content-range')?.match(/^bytes\s+(\d+)-/)?.[1];
+  if (response.status === 206 && (received === 0 || (rangeStart !== undefined && Number(rangeStart) !== received))) {
+    // A range nobody asked for: the staged bytes stay, this response is not used.
+    await response.body?.cancel().catch(() => {});
+    throw new DownloadError('http', `Unexpected byte range for ${spec.path}`);
+  }
   if (received > 0 && response.status !== 206) {
-    // The server ignored the Range header; restart cleanly instead of appending duplicates.
-    await store.deleteChunks(spec.path);
-    chunks.length = 0;
-    startOffset = 0;
+    // The host ignored the Range header and sent the whole file: start over from this response.
+    await discardStaged(store, spec.path);
+    await store.putMeta({ path: spec.path, bytes: spec.bytes, sha256: spec.sha256, chunkSize });
     chunkIndex = 0;
-  } else if (response.status === 206) {
-    const contentRange = response.headers.get('content-range');
-    const rangeStart = contentRange?.match(/^bytes\s+(\d+)-/)?.[1];
-    if (rangeStart !== undefined && Number(rangeStart) !== received) {
-      await store.deleteChunks(spec.path);
-      chunks.length = 0;
-      startOffset = 0;
-      chunkIndex = 0;
-    }
+    received = 0;
   }
 
-  if (meta.total === null) {
-    const contentRange = response.headers.get('content-range');
-    const rangeTotal = contentRange?.match(/\/(\d+)\s*$/)?.[1];
-    const length = response.headers.get('content-length');
-    const inferred =
-      rangeTotal !== undefined ? Number(rangeTotal) : length !== null ? Number(length) + startOffset : null;
-    if (inferred !== null && Number.isFinite(inferred) && inferred > 0) {
-      meta.total = inferred;
-      await store.putMeta(meta);
-    }
-  }
-
-  let loaded = startOffset;
   const reader = response.body?.getReader();
   if (reader === undefined) throw new DownloadError('network', 'Download response has no body');
 
+  let loaded = received;
   let buffer = new Uint8Array(chunkSize);
   let filled = 0;
   const flushChunk = async (length: number): Promise<void> => {
@@ -645,8 +510,12 @@ export async function downloadFile(spec: ModelFileSpec, deps: DownloadDeps = {})
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value === undefined) continue;
+      if (value === undefined || value.length === 0) continue;
       loaded += value.length;
+      if (loaded > spec.bytes) {
+        // More bytes than the pinned file has: not our file. Stop reading at once.
+        throw new DownloadError('size', `${spec.path} is larger than ${spec.bytes} bytes`);
+      }
       let offset = 0;
       while (offset < value.length) {
         const take = Math.min(buffer.length - filled, value.length - offset);
@@ -659,17 +528,21 @@ export async function downloadFile(spec: ModelFileSpec, deps: DownloadDeps = {})
           filled = 0;
         }
       }
-      deps.onProgress?.({ loaded, total: total ?? loaded, file: spec.path });
+      report(loaded);
     }
-    // Only persist the final (possibly short) chunk once the stream ended successfully.
+    if (loaded !== spec.bytes) {
+      // The body ended early. The full chunks stay staged for a resume; the short tail is dropped.
+      throw new DownloadError('network', `Model download ended early (${loaded} of ${spec.bytes} bytes)`);
+    }
     await flushChunk(filled);
   } catch (error) {
+    await reader.cancel().catch(() => {});
     if (isQuotaError(error)) {
-      throw new DownloadError(
-        'quota',
-        'Not enough storage for the model download',
-        meta.total ?? loaded,
-      );
+      throw new DownloadError('quota', 'Not enough storage for the model download', spec.bytes);
+    }
+    if (error instanceof DownloadError) {
+      if (error.code === 'size') await discardStaged(store, spec.path);
+      throw error;
     }
     if (deps.signal?.aborted === true) throw error;
     throw new DownloadError('network', `Model download interrupted: ${String(error)}`);
@@ -677,8 +550,8 @@ export async function downloadFile(spec: ModelFileSpec, deps: DownloadDeps = {})
     reader.releaseLock();
   }
 
-  const published = await publishAndCleanup(spec, store, cache, meta, loaded);
-  deps.onProgress?.({ loaded: published, total: published, file: spec.path });
+  const published = await verifyAndPublish(spec, store, cache);
+  report(published);
   return published;
 }
 
@@ -724,11 +597,11 @@ async function checkStorageBudget(total: number): Promise<void> {
 /**
  * Progress of the whole pack while one file downloads. The total is the pack's pinned size, never
  * the current file's: reporting the file's size made the bar fill on the first file and then sit at
- * "X of X MB" for the rest of the pack.
+ * "X of X MB" for the rest of the pack. A download can never exceed its pinned size (the
+ * downloader stops an overlong response), so `loaded` is clamped only as a guard.
  */
-export function packProgress(knownTotal: number, completed: number, fileLoaded: number): { loaded: number; total: number } {
-  const loaded = completed + fileLoaded;
-  return { loaded, total: Math.max(knownTotal, loaded) };
+export function packProgress(total: number, completed: number, fileLoaded: number): { loaded: number; total: number } {
+  return { loaded: Math.min(total, Math.max(0, completed + fileLoaded)), total };
 }
 
 /** Downloads every file of the pack (resuming partial files). */
@@ -737,7 +610,7 @@ export async function downloadModel(
   deps: DownloadDeps = {},
 ): Promise<void> {
   const files = modelFiles(variant);
-  const knownTotal = files.reduce((sum, file) => sum + (file.bytes ?? 0), 0);
+  const knownTotal = files.reduce((sum, file) => sum + file.bytes, 0);
   await checkStorageBudget(knownTotal);
   let completed = 0;
   for (const file of files) {
@@ -748,7 +621,7 @@ export async function downloadModel(
       },
     });
     completed += size;
-    deps.onProgress?.({ loaded: completed, total: Math.max(knownTotal, completed), file: file.path });
+    deps.onProgress?.({ ...packProgress(knownTotal, completed, 0), file: file.path });
   }
 }
 
@@ -762,7 +635,7 @@ export async function readCachedBytes(
     throw new DownloadError('http', `Model file ${file.path} is not cached`);
   }
   const buffer = await response.arrayBuffer();
-  if (file.bytes !== undefined && buffer.byteLength !== file.bytes) {
+  if (buffer.byteLength !== file.bytes) {
     throw new DownloadError('size', `Model file ${file.path} has an unexpected size (${buffer.byteLength})`);
   }
   return buffer;
@@ -801,14 +674,17 @@ export async function clearModel(deps: Pick<DownloadDeps, 'store' | 'cache'> = {
 }
 
 /**
- * Deletes what earlier versions downloaded (the Kokoro model, 92–326 MB, and its voices) and their
- * staged partial downloads. Idempotent; failures are ignored (nothing depends on the old files).
+ * Deletes what earlier versions downloaded (the Kokoro model, 92–326 MB, and its voices; the Kitten
+ * files of builds that published without a pinned SHA-256) and their staged partial downloads.
+ * Idempotent; failures are ignored (nothing depends on the old files).
  */
 export async function removeLegacyModelFiles(): Promise<void> {
-  try {
-    if (typeof caches !== 'undefined') await caches.delete(LEGACY_CACHE);
-  } catch {
-    // Ignore: an inaccessible cache cannot be cleaned and is not used.
+  for (const name of [LEGACY_CACHE, UNVERIFIED_MODEL_CACHE]) {
+    try {
+      if (typeof caches !== 'undefined') await caches.delete(name);
+    } catch {
+      // Ignore: an inaccessible cache cannot be cleaned and is not used.
+    }
   }
   try {
     if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase(LEGACY_DOWNLOAD_DB);

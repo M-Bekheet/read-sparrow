@@ -106,8 +106,11 @@ user clicks Download:
 
 - two ONNX model files, English and Spanish (computation graphs with weights, executed by the
   bundled ONNX Runtime),
-- two voice archives (`voices_en.npz`, `voices_es.npz`: arrays of floats, one per voice),
-- one metadata request to the Hugging Face API for that revision's file list, used to verify each
-  download's SHA-256.
+- two voice archives (`voices_en.npz`, `voices_es.npz`: arrays of floats, one per voice).
+
+**Verified by SHA-256:** the exact size and SHA-256 of each of the four files are constants in the
+extension (`MODEL_FILES` in `src/engine/download.ts`). A file is stored and loaded only when the
+downloaded bytes have that size and that SHA-256; on any mismatch the bytes are deleted and the
+file is never used. No hash or size is taken from the network.
 
 Nothing downloads before the user clicks Download.

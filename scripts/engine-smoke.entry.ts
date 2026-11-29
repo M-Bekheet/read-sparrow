@@ -5,9 +5,11 @@
  * (Node cannot import the extension's TypeScript directly).
  *
  * The model files are fetched once from the pinned Hugging Face revision into a folder-backed cache
- * (the browser uses the Cache API); later runs are offline.
+ * (the browser uses the Cache API), checked against the pinned sizes and SHA-256; later runs are
+ * offline.
  */
 
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { modelFiles, type CacheLike } from '../src/engine/download';
@@ -42,10 +44,15 @@ function fileCache(dir: string): CacheLike {
 async function fill(cache: CacheLike): Promise<void> {
   for (const file of modelFiles()) {
     if ((await cache.match(file.url)) !== undefined) continue;
-    console.log(`Downloading ${file.path} (${((file.bytes ?? 0) / 1e6).toFixed(1)} MB)…`);
+    console.log(`Downloading ${file.path} (${(file.bytes / 1e6).toFixed(1)} MB)…`);
     const response = await fetch(file.url);
     if (!response.ok) throw new Error(`Cannot fetch ${file.path}: HTTP ${response.status}`);
-    await cache.put(file.url, response);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    // Same rule as the extension: only the pinned size and SHA-256 are accepted.
+    if (bytes.length !== file.bytes || createHash('sha256').update(bytes).digest('hex') !== file.sha256) {
+      throw new Error(`${file.path} does not match its pinned size and SHA-256`);
+    }
+    await cache.put(file.url, new Response(bytes));
   }
 }
 

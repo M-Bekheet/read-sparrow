@@ -43,6 +43,13 @@ All notable changes are listed here. The format follows
   different from links); violet is still available in Settings.
 - Onboarding: one main button per step (Download, then Next); Skip and the speed test are secondary.
 
+### Security
+
+- The four model files are checked against a size and SHA-256 built into the extension. A file is
+  stored only when both match, otherwise it is deleted (before, the hash came from a Hugging Face
+  API call, and the check fell back to the size alone when that call failed). The API call is gone.
+  Model files stored by earlier builds are deleted once on update and downloaded again.
+
 ### Fixed
 
 - Firefox onboarding showed the download size as 0 MB (and an error) on first install.

@@ -164,7 +164,10 @@ voices, default voice). Only `en` and `es`. Kitten's voices: 10 US English (defa
 - IndexedDB `read-sparrow-pdf`: transient PDF handoffs (Chrome), deleted when taken.
 - `chrome.storage.local`: `{ modelDownloaded, playerPosition, playerMinimized, bubblePosition, idleUnloadMin: 1|5|15|30|0 }`
   (normalized in `src/shared/settings.ts`).
-- Model binaries: Cache API store `read-sparrow-models`, keyed by pinned-revision URL.
+- Model binaries: Cache API store `read-sparrow-models-v2`, keyed by pinned-revision URL. Only files
+  whose size and SHA-256 equal the constants in `MODEL_FILES` (`src/engine/download.ts`) are ever
+  published there (fail closed; no hash comes from the network). The pre-pin store
+  `read-sparrow-models` is deleted on update.
 
 ## Brand assets
 
