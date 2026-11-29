@@ -693,7 +693,7 @@ export class Player {
     value.textContent = '1.0x';
 
     const sliderRow = this.element('div', 'slider-row');
-    const slow = this.text('span', '0.5x');
+    const slow = this.text('span', formatSpeed(MIN_SPEED));
     slow.className = 'edge-label';
     const slider = this.element('input');
     slider.type = 'range';
@@ -704,7 +704,7 @@ export class Player {
     slider.dataset['role'] = 'slider';
     slider.setAttribute('aria-label', 'Speed');
     slider.setAttribute('aria-valuetext', '1.0x');
-    const fast = this.text('span', '2.0x');
+    const fast = this.text('span', formatSpeed(MAX_SPEED));
     fast.className = 'edge-label';
     sliderRow.append(slow, slider, fast);
 

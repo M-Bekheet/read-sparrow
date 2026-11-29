@@ -276,6 +276,9 @@ describe('Player', () => {
       expect(slider.min).toBe('0.5');
       expect(slider.max).toBe('3');
       expect(slider.step).toBe('0.1');
+      // The labels at the ends of the slider name its real range.
+      const edges = [...player.shadowRoot.querySelectorAll('.edge-label')].map((label) => textOf(label));
+      expect(edges).toEqual(['0.5x', '3.0x']);
 
       for (const speed of ['1.1', '1.2', '1.3', '1.4']) {
         slider.value = speed;
