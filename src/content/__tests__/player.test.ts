@@ -353,6 +353,28 @@ describe('Player', () => {
     compact.destroy();
   });
 
+  it('starts below the page\'s own top bar when there is one, and follows it when it grows', () => {
+    expect(player.hostElement.style.top).toBe('12px');
+    player.destroy();
+    let bar = 64;
+    const below = new Player({
+      document: page.document,
+      window: page.window as unknown as Window,
+      position: null,
+      bubblePosition: null,
+      onAction: (action) => actions.push(action),
+      topInset: () => bar,
+    });
+    below.mount();
+    below.render(view());
+    expect(below.hostElement.style.top).toBe('76px');
+    // The bar wraps onto a second line in a narrower window.
+    bar = 112;
+    page.window.dispatchEvent(new page.window.Event('resize'));
+    expect(below.hostElement.style.top).toBe('124px');
+    below.destroy();
+  });
+
   it('drags horizontally and reports the persisted position', () => {
     const panel = player.shadowRoot.querySelector<HTMLElement>('.panel');
     expect(panel).not.toBeNull();

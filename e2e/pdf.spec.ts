@@ -106,6 +106,13 @@ test('a toolbar click on a PDF opens the reader, which extracts the text and rea
 
     await expect.poll(() => state(page), { timeout: 20_000 }).toBe('playing');
 
+    // The player starts below the reader's toolbar instead of covering its zoom buttons.
+    const layout = await page.evaluate(() => ({
+      bar: (document.querySelector('.reader-bar') as HTMLElement).getBoundingClientRect().bottom,
+      player: (document.querySelector('[data-read-sparrow-player]') as HTMLElement).getBoundingClientRect().top,
+    }));
+    expect(layout.player).toBeGreaterThanOrEqual(layout.bar);
+
     // The page looks as in the file: pdf.js draws it on a canvas, with its transparent text layer
     // on top; paragraphs are box-less wrappers, and the reading highlight is on that text layer.
     await expect.poll(() => page.evaluate(() => document.querySelector<HTMLCanvasElement>('.reader-page canvas')?.width ?? 0)).toBeGreaterThan(0);

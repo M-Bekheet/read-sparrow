@@ -69,9 +69,16 @@ export interface PlayerOptions {
   /** Persisted bubble top-left, or null for the default bottom-right corner. */
   bubblePosition: PlayerPosition | null;
   onAction: (action: PlayerAction) => void;
+  /**
+   * Height of the page's own bar at the top of the viewport (the PDF reader's toolbar), which the
+   * centred player starts below instead of covering. Zero (the default) on web pages.
+   */
+  topInset?: () => number;
 }
 
 const TOOLBAR_HEIGHT = 44;
+/** Gap between the top of the viewport (or the page's bar) and the centred player. */
+const DEFAULT_TOP = 12;
 const SPEED_DEBOUNCE_MS = 250;
 const TICK_VALUES = [1, 1.5, 2, 2.5, 3] as const;
 
@@ -79,6 +86,7 @@ export class Player {
   private readonly document: Document;
   private readonly window: Window;
   private readonly onAction: (action: PlayerAction) => void;
+  private readonly topInset: () => number;
   private readonly host: HTMLElement;
   private readonly shadow: ShadowRoot;
   private readonly panel: HTMLElement;
@@ -151,6 +159,7 @@ export class Player {
   constructor(options: PlayerOptions) {
     this.document = options.document;
     this.window = options.window;
+    this.topInset = options.topInset ?? (() => 0);
     this.onAction = options.onAction;
     this.persistedBubblePosition = options.bubblePosition;
     this.speedDebounce = new DebouncedValue<number>({
@@ -868,6 +877,9 @@ export class Player {
       this.applyBubblePosition(this.persistedBubblePosition);
     } else if (this.host.classList.contains('dragged')) {
       this.applyPosition(this.currentPosition());
+    } else {
+      // The page's bar can wrap onto a second line in a narrower window.
+      this.applyPosition(null);
     }
     if (this.openMenu === 'voice') this.positionMenu(this.voiceMenu);
     if (this.openMenu === 'speed') this.positionMenu(this.speedMenu);
@@ -1213,7 +1225,7 @@ export class Player {
       this.host.classList.remove('dragged');
       this.host.style.transform = 'translateX(-50%)';
       this.host.style.left = '50%';
-      this.host.style.top = '12px';
+      this.host.style.top = `${DEFAULT_TOP + Math.max(0, this.topInset())}px`;
       return;
     }
     const width = this.host.getBoundingClientRect().width;
@@ -1234,7 +1246,7 @@ export class Player {
 
   private topOffset(): number {
     const top = Number.parseFloat(this.host.style.top);
-    return Number.isFinite(top) ? Math.max(0, top) : 12;
+    return Number.isFinite(top) ? Math.max(0, top) : DEFAULT_TOP;
   }
 
   private updateCollapsed(): void {

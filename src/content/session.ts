@@ -332,9 +332,10 @@ export class Session {
       position: this.settings.local.playerPosition,
       bubblePosition: this.settings.local.bubblePosition,
       onAction: (action) => this.handlePlayerAction(action),
+      topInset: () => this.topInset(),
     });
     this.player.mount();
-    this.playerBottom = this.player.height();
+    this.playerBottom = this.coveredTop();
     this.theme = this.sampleTheme();
 
     this.autoScroll = new AutoScroll({
@@ -923,12 +924,30 @@ export class Session {
   private preferredMode(): 'main' | 'wholePage' {
     const root = this.document.documentElement;
     if (root?.dataset['readSparrowExtract'] !== 'whole-page') return 'main';
+    return this.isReaderPage() ? 'wholePage' : 'main';
+  }
+
+  private isReaderPage(): boolean {
     try {
-      const reader = chrome.runtime.getURL(READER_PAGE);
-      return isReaderUrl(this.window.location.href, reader) ? 'wholePage' : 'main';
+      return isReaderUrl(this.window.location.href, chrome.runtime.getURL(READER_PAGE));
     } catch {
-      return 'main';
+      return false;
     }
+  }
+
+  /**
+   * The reader page's sticky toolbar (`data-read-sparrow-top-bar`, honoured on the reader page
+   * only): the player starts below it, and auto-scroll keeps the sentence below both.
+   */
+  private topInset(): number {
+    if (!this.isReaderPage()) return 0;
+    const bar = this.document.querySelector('[data-read-sparrow-top-bar]');
+    return bar === null ? 0 : Math.max(0, Math.round(bar.getBoundingClientRect().bottom));
+  }
+
+  /** What covers the top of the viewport: the page's bar (reader) and the player under it. */
+  private coveredTop(): number {
+    return this.topInset() + (this.player?.height() ?? 0);
   }
 
   private prepare(from: StartPoint | null): {
@@ -1211,7 +1230,7 @@ export class Session {
       ratingPrompt: this.ratingPrompt,
     });
     player.render(view);
-    this.playerBottom = player.height();
+    this.playerBottom = this.coveredTop();
   }
 
   private sampleTheme(): PlayerTheme {
@@ -1312,7 +1331,7 @@ export class Session {
   };
 
   private readonly handleResize = (): void => {
-    this.playerBottom = this.player?.height() ?? 0;
+    this.playerBottom = this.coveredTop();
     const theme = this.sampleTheme();
     if (theme !== this.theme) {
       this.theme = theme;
