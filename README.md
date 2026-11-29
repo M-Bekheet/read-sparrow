@@ -198,4 +198,5 @@ Kitten TTS 2 nano model and voices are Apache-2.0; pdf.js is Apache-2.0. Full no
 
 ## Support
 
-If it's useful to you, you can [buy me a coffee](https://buymeacoffee.com/read-sparrow).
+Read Sparrow is free and stays free: no ads, no accounts, no tracking. If it saves you time, you
+can chip in on [Ko-fi](https://ko-fi.com/KOFI_PAGE_PLACEHOLDER). It's optional.

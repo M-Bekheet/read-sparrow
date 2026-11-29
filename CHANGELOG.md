@@ -8,6 +8,11 @@ All notable changes are listed here. The format follows
 
 ### Changed
 
+- Donations move from Buy Me a Coffee (which does not pay out to Egypt) to Ko-fi. The Settings card
+  is quieter (no fill, a hairline border, an outlined button), sits below the page content on
+  narrow screens, and appears only after a successful listening session and once the Ko-fi page is
+  set (`DONATE_URL`). The player's rating prompt stays the only ask in the reading UI.
+
 - The store name is "Read Sparrow: Offline Text to Speech" (manifest `name`; `short_name` stays
   "Read Sparrow"), with a new summary. Store, Product Hunt and Show HN copy describe the one-time
   voice download, and the privacy policy moved to the GitHub Pages root

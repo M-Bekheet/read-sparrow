@@ -11,5 +11,14 @@ export const REPO_URL = 'https://github.com/M-Bekheet/read-sparrow';
 export const PRIVACY_URL = 'https://m-bekheet.github.io/read-sparrow/';
 export const CONTACT_URL = 'https://bekheet.vercel.app/contact';
 export const PORTFOLIO_URL = 'https://bekheet.vercel.app';
-export const COFFEE_URL = 'https://buymeacoffee.com/read-sparrow';
+/**
+ * Ko-fi page for donations. PLACEHOLDER until the Ko-fi page exists: while it is, the Settings
+ * card stays hidden (`isDonateUrlSet`), so no build can send money to a page that is not ours.
+ */
+export const DONATE_URL = 'https://ko-fi.com/KOFI_PAGE_PLACEHOLDER';
+
+/** False while `url` is still the placeholder above. */
+export function isDonateUrlSet(url: string): boolean {
+  return !url.includes('PLACEHOLDER');
+}
 export const MODEL_CARD_URL = 'https://huggingface.co/KittenML/kitten-tts-2-nano';

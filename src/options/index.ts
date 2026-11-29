@@ -10,7 +10,7 @@
  */
 
 import { selectableVoices, curatedVoices, type Lang } from '../shared/languages';
-import { COFFEE_URL, PORTFOLIO_URL, PRIVACY_URL, PRODUCT_NAME, REPO_URL } from '../shared/brand';
+import { DONATE_URL, PORTFOLIO_URL, PRIVACY_URL, PRODUCT_NAME, REPO_URL } from '../shared/brand';
 import { CONTACT_REASONS, contactUrl, type ContactReason } from '../shared/feedback';
 import {
   DEFAULT_SYNC_SETTINGS,
@@ -37,6 +37,7 @@ import {
 } from '../content/highlight/color';
 import { requestControl } from '../ui/control-client';
 import { el, openTab } from '../ui/dom';
+import { mountDonateCard } from '../ui/donate';
 import { mountModelsPanel } from '../ui/models-panel';
 import { openIssue } from '../ui/report';
 import { mountSystemPanel } from '../ui/system-panel';
@@ -283,9 +284,24 @@ function wireFeedback(): void {
   });
   // Keep the hrefs in sync with the single source of truth for links.
   byId<HTMLAnchorElement>('work-with-me')?.setAttribute('href', PORTFOLIO_URL);
-  byId<HTMLAnchorElement>('coffee')?.setAttribute('href', COFFEE_URL);
   byId<HTMLAnchorElement>('privacy-link')?.setAttribute('href', PRIVACY_URL);
   byId<HTMLAnchorElement>('source-link')?.setAttribute('href', REPO_URL);
+}
+
+/** The donation card, once the user has heard the extension work (src/ui/donate.ts). */
+async function wireDonate(): Promise<void> {
+  const card = byId('donate');
+  const sidebar = document.querySelector('.sidebar');
+  const main = byId('main');
+  if (card === null || sidebar === null || main === null) return;
+  const local = await getLocalSettings().catch(() => null);
+  mountDonateCard(card, {
+    url: DONATE_URL,
+    successfulSessions: local?.successfulSessions ?? 0,
+    sidebar,
+    main,
+    narrow: window.matchMedia('(max-width: 760px)'),
+  });
 }
 
 // --- about / data --------------------------------------------------------------------------------
@@ -342,6 +358,7 @@ function main(): void {
   wireHighlightColor();
   wireReading();
   wireFeedback();
+  void wireDonate();
   void renderReading();
   void renderShortcuts();
 

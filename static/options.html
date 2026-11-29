@@ -29,18 +29,14 @@
           <a href="#about" data-page-link="about">About and privacy</a>
         </nav>
 
-        <section class="coffee" aria-labelledby="coffee-title">
-          <svg class="coffee-cup" viewBox="0 0 48 48" aria-hidden="true">
-            <path d="M18 6c-2 3 2 4 0 7M25 6c-2 3 2 4 0 7M32 6c-2 3 2 4 0 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
-            <path d="M9 18h28v10a12 12 0 0 1-12 12h-4A12 12 0 0 1 9 28z" fill="currentColor" />
-            <path d="M37 21h2a5 5 0 0 1 0 10h-2.6" fill="none" stroke="currentColor" stroke-width="3" />
-          </svg>
-          <h2 id="coffee-title" class="coffee-title">Enjoying it? Buy me a coffee</h2>
-          <p class="coffee-text">
-            No ads, no accounts, no tracking, and it stays free. One person builds it. A coffee helps
-            pay for the time.
+        <!-- Shown by options.ts only after a successful listening session (src/ui/donate.ts). -->
+        <section class="donate" id="donate" aria-labelledby="donate-title" hidden>
+          <h2 id="donate-title" class="donate-title">Free, and staying that way</h2>
+          <p class="donate-text">
+            No ads, no accounts, no tracking. One person builds and maintains Read Sparrow. If it saves
+            you time, you can chip in. It's optional, and it keeps the project going.
           </p>
-          <a id="coffee" class="coffee-button" href="https://buymeacoffee.com/read-sparrow" target="_blank" rel="noopener">Buy me a coffee</a>
+          <a class="donate-button" data-role="donate-link" href="https://ko-fi.com/KOFI_PAGE_PLACEHOLDER" target="_blank" rel="noopener">Support on Ko-fi</a>
         </section>
       </aside>
 

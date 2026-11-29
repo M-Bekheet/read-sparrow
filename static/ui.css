@@ -40,9 +40,6 @@
   --brand-page: #95f3b7;
   --brand-text: #e6f7ee;
   --brand-text-soft: #a9cbbb;
-  --coffee: #ffcf5a;
-  --coffee-ink: #2b1d00;
-  --coffee-deep: #f2b630;
   --warning: #8a5a00;
   --warning-wash: #fbf1dc;
   --danger: #b3261e;
@@ -225,7 +222,7 @@ body.settings {
   min-height: 100vh;
 }
 
-/* The one bold surface: the logo's deep green carries the brand, the nav and the coffee card. */
+/* The one bold surface: the logo's deep green carries the brand and the nav. */
 .sidebar {
   position: sticky;
   top: 0;
@@ -295,50 +292,64 @@ body.settings {
   outline-color: var(--brand-page);
 }
 
-.coffee {
+/* Donation card: quiet, in the sidebar's own colours; the nav stays the strongest thing there. */
+.donate {
   margin-top: auto;
   padding: var(--space-4);
+  border: 1px solid rgb(255 255 255 / 0.16);
   border-radius: var(--radius-md);
-  background: var(--coffee);
-  color: var(--coffee-ink);
-  box-shadow: 0 10px 24px rgb(0 0 0 / 0.25);
+  background: transparent;
+  color: var(--brand-text-soft);
 }
 
-.coffee-cup {
-  width: 36px;
-  height: 36px;
-  color: var(--coffee-ink);
-}
-
-.coffee-title {
-  margin: var(--space-2) 0 var(--space-1);
-  font-size: var(--text-md);
+.donate-title {
+  margin: 0 0 var(--space-1);
+  color: var(--brand-text);
+  font-size: var(--text-sm);
   line-height: 1.3;
 }
 
-.coffee-text {
+.donate-text {
   margin: 0 0 var(--space-3);
   font-size: var(--text-xs);
   line-height: 1.45;
 }
 
-.coffee-button {
+.donate-button {
   display: block;
   text-align: center;
   padding: var(--space-2) var(--space-3);
+  border: 1px solid rgb(255 255 255 / 0.32);
   border-radius: var(--radius-sm);
-  background: var(--coffee-ink);
-  color: var(--coffee);
-  font-weight: 700;
+  background: transparent;
+  color: var(--brand-text);
+  font-weight: 600;
   text-decoration: none;
 }
 
-.coffee-button:hover {
-  background: #000;
+.donate-button:hover {
+  background: rgb(255 255 255 / 0.08);
 }
 
-.coffee :focus-visible {
-  outline-color: var(--coffee-ink);
+/* Narrow screens: below the page content, on the page's own surface. */
+.donate[data-placement='below'] {
+  margin: 0 var(--space-4) var(--space-6);
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+.donate[data-placement='below'] .donate-title {
+  color: var(--ink);
+}
+
+.donate[data-placement='below'] .donate-button {
+  display: inline-block;
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.donate[data-placement='below'] .donate-button:hover {
+  background: var(--accent-wash);
 }
 
 .page-area {
@@ -843,32 +854,6 @@ body.settings {
 
   .pages-nav a {
     white-space: nowrap;
-  }
-
-  .coffee {
-    margin-top: 0;
-    display: grid;
-    grid-template-columns: auto 1fr;
-    column-gap: var(--space-3);
-    align-items: center;
-  }
-
-  .coffee-cup {
-    grid-row: span 2;
-  }
-
-  .coffee-title {
-    margin: 0;
-  }
-
-  .coffee-text {
-    display: none;
-  }
-
-  .coffee-button {
-    grid-column: 2;
-    justify-self: start;
-    margin-top: var(--space-2);
   }
 
   .page-area {
