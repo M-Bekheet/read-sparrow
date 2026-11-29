@@ -168,7 +168,7 @@ const PDFJS_DIR = join(ROOT, 'node_modules', 'pdfjs-dist', 'build');
 const PDFJS_ALIAS = { 'pdfjs-dist': join(PDFJS_DIR, 'pdf.min.mjs') };
 const PDFJS_WORKER = 'pdf.worker.min.mjs';
 
-const EXPECTED_PERMISSIONS = ['activeTab', 'scripting', 'offscreen', 'storage', 'unlimitedStorage'];
+const EXPECTED_PERMISSIONS = ['activeTab', 'contextMenus', 'scripting', 'offscreen', 'storage', 'unlimitedStorage'];
 
 async function checkManifest() {
   const path = join(STATIC, 'manifest.json');

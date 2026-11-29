@@ -47,7 +47,7 @@ WHY PEOPLE USE IT
 WHAT YOU GET
 • 14 natural voices: 10 US English, 4 Spanish
 • Word and sentence highlighting in the color you pick, readable on light and dark pages
-• Reads the article, not the menus. Select text to start there
+• Reads the article, not the menus. Right-click and choose "Read from here", or select text to start there
 • Double-click any word to jump to it
 • PDFs open in a built-in reader that keeps the page's look and reads two-column papers in order, skipping page numbers and running heads
 • A small floating player: play/pause, previous/next paragraph, voice, speed. Keyboard shortcuts and media keys work

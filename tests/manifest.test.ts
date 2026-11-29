@@ -13,6 +13,7 @@ describe('per-browser manifests', () => {
   it('keeps the Chrome template untouched', () => {
     expect(chrome.background).toEqual({ service_worker: 'background.js', type: 'module' });
     expect(chrome.permissions).toContain('offscreen');
+    expect(chrome.permissions).toContain('contextMenus');
     expect(chrome.browser_specific_settings).toBeUndefined();
   });
 
@@ -21,7 +22,9 @@ describe('per-browser manifests', () => {
   });
 
   it('drops Chrome-only permissions and keys for Firefox', () => {
-    expect(firefox.permissions).toEqual(chrome.permissions.filter((p: string) => p !== 'offscreen'));
+    expect(firefox.permissions).toEqual(['activeTab', 'menus', 'scripting', 'storage', 'unlimitedStorage']);
+    // Firefox's name for contextMenus; content scripts get menus.getTargetElement only with it.
+    expect(firefox.permissions).not.toContain('contextMenus');
     for (const key of ['minimum_chrome_version', 'cross_origin_embedder_policy', 'cross_origin_opener_policy', 'options_page']) {
       expect(firefox[key], key).toBeUndefined();
     }

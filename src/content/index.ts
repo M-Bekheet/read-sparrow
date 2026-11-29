@@ -1,9 +1,10 @@
 /**
  * Content-script entry point.
  *
- * Injected by the service worker on every action click / shortcut. The first injection starts
- * reading immediately; later clicks reach this script as an ACTION_CHANNEL `toggle` message, which
- * pauses/resumes/restarts the live session (UI-1). All page work lives in `Session`; this file only
+ * Injected by the service worker on every action click / shortcut / "Read from here". The first
+ * injection starts reading immediately; later clicks reach this script as an ACTION_CHANNEL
+ * message: `toggle` pauses/resumes/restarts the live session (UI-1), `readFromHere` seeks or starts
+ * at the right-clicked spot (read-from-here.ts). All page work lives in `Session`; this file only
  * loads settings, creates the transport and keeps the singleton installed across SPA navigations.
  */
 
@@ -12,17 +13,26 @@ import { isOffscreenEvent } from '../shared/messages';
 import {
   ACTION_CHANNEL,
   isActionEnvelope,
+  isTabAction,
   type ActionResponse,
+  type ReadFromHereRequest,
+  type TabAction,
 } from '../shared/control';
 import { getLocalSettings, getSyncSettings } from '../shared/settings';
-import { Session, type SessionSnapshot } from './session';
+import { Session, selectionRange, type SessionSnapshot } from './session';
+import { ContextMenuPoint, firefoxTargetElement, resolveStart, type StartPoint } from './read-from-here';
 import { createContentTransport } from './transport';
 
 const GLOBAL_KEY = '__readSparrow';
+/**
+ * Set by the service worker (scripting.executeScript `func`, this script's isolated world) right
+ * before it injects this file for "Read from here"; page scripts cannot see or set it.
+ */
+const LAUNCH_KEY = '__readSparrowLaunch';
 
 interface InjectedApi {
-  /** Called when the action/shortcut injects the script into an already-initialized tab. */
-  handleAction(): void;
+  /** Called when the action/shortcut/menu injects the script into an already-initialized tab. */
+  handleAction(action?: TabAction): void;
   /** Ends the session (the PDF reader calls it before replacing the document it shows). */
   stop(): void;
 }
@@ -85,6 +95,7 @@ interface RecordedSynthesisStats {
 declare global {
   interface Window {
     __readSparrow?: InjectedApi;
+    [LAUNCH_KEY]?: unknown;
     /** Fake build only: e2e observability and command helpers. */
     __readAloudTest?: ReadAloudTestApi;
   }
@@ -92,6 +103,7 @@ declare global {
 
 let session: Session | null = null;
 let starting: Promise<void> | null = null;
+let contextPoint: ContextMenuPoint | null = null;
 const recordedEvents: RecordedEvent[] = [];
 let recordedSeq = 0;
 const recordedStats: RecordedSynthesisStats[] = [];
@@ -162,8 +174,12 @@ function recordEvent(event: unknown): void {
   if (recordedEvents.length > MAX_RECORDED_EVENTS) recordedEvents.shift();
 }
 
-async function startSession(): Promise<void> {
-  if (starting !== null) return starting;
+async function startSession(from?: StartPoint): Promise<void> {
+  if (starting !== null) {
+    // A session is being created right now; move it to the requested spot once it exists.
+    if (from !== undefined) void starting.then(() => session?.readFrom(from));
+    return starting;
+  }
   starting = (async () => {
     const [sync, local] = await Promise.all([getSyncSettings(), getLocalSettings()]);
     const transport = createContentTransport();
@@ -180,19 +196,41 @@ async function startSession(): Promise<void> {
       },
     });
     session = created;
-    created.start();
+    created.start(from);
   })().finally(() => {
     starting = null;
   });
   return starting;
 }
 
-function handleAction(): void {
+function startPoint(request: ReadFromHereRequest): StartPoint {
+  return resolveStart(request, {
+    selection: () => selectionRange(document),
+    targetElement: firefoxTargetElement,
+    contextPoint: () => contextPoint?.take() ?? null,
+  });
+}
+
+function handleAction(action: TabAction = { action: 'toggle' }): void {
+  if (action.action === 'readFromHere') {
+    // Resolved now, before the player or any await changes the page.
+    const from = startPoint(action.request);
+    if (session !== null && session.isActive()) session.readFrom(from);
+    else void startSession(from);
+    return;
+  }
   if (session !== null && session.isActive()) {
     session.toggle();
     return;
   }
   void startSession();
+}
+
+/** The "Read from here" request the service worker left for this injection, once. */
+function takeLaunch(): TabAction | undefined {
+  const launch = window[LAUNCH_KEY];
+  delete window[LAUNCH_KEY];
+  return isTabAction(launch) ? launch : undefined;
 }
 
 // Compile-time branch: a normal build keeps an empty function (the hook never exists there).
@@ -218,6 +256,9 @@ const installTestHook: () => void = __FAKE_ENGINE__ || __TEST_HOOK__
 
 function install(): void {
   window[GLOBAL_KEY] = { handleAction, stop: () => session?.stopReading() };
+  // Chrome does not say where the menu was opened; remember the caret of each right-click here.
+  contextPoint = new ContextMenuPoint({ document, ignore: () => session?.playerHost ?? null });
+  contextPoint.attach();
   installTestHook();
   if (__FAKE_ENGINE__ || __TEST_HOOK__) {
     chrome.runtime.onMessage.addListener((raw: unknown) => {
@@ -229,8 +270,9 @@ function install(): void {
   chrome.runtime.onMessage.addListener(
     (raw: unknown, _sender: chrome.runtime.MessageSender, sendResponse: (response: unknown) => void) => {
       if (isActionEnvelope(raw)) {
-        // UI-1: the service worker found a live content script; toggle instead of injecting.
-        handleAction();
+        // UI-1: the service worker found a live content script; toggle (or read from here)
+        // instead of injecting.
+        handleAction(raw);
         const response: ActionResponse = { channel: ACTION_CHANNEL, handled: true };
         sendResponse(response);
         return false;
@@ -242,14 +284,14 @@ function install(): void {
     },
   );
 
-  void startSession();
+  handleAction(takeLaunch());
 }
 
 const existing = window[GLOBAL_KEY];
 if (existing !== undefined) {
-  // Injected twice (action click / shortcut): toggle instead of duplicating listeners.
+  // Injected twice (action click / shortcut / menu): act instead of duplicating listeners.
   installTestHook();
-  existing.handleAction();
+  existing.handleAction(takeLaunch());
 } else {
   install();
 }

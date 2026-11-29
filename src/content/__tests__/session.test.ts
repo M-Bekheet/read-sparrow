@@ -15,6 +15,7 @@ import {
 } from '../../shared/settings';
 import { IDLE_STOP_MS, Session, type SessionOptions } from '../session';
 import type { HighlightApi } from '../highlight/highlighter';
+import type { StartPoint } from '../read-from-here';
 import {
   createFakeTransport,
   installHighlightApiMock,
@@ -73,6 +74,8 @@ function createHarness(
   options: Partial<SessionOptions> & {
     sync?: Partial<SyncSettings>;
     local?: Partial<LocalSettings>;
+    /** "Read from here": where the first session starts. */
+    from?: StartPoint;
   } = {},
 ): Harness {
   const transport = createFakeTransport();
@@ -103,7 +106,7 @@ function createHarness(
     extensionVersion: () => '1.0.0',
     ...options,
   });
-  session.start();
+  session.start(options.from);
 
   return {
     page,
@@ -609,6 +612,160 @@ describe('Session double-click seek', () => {
       new page.window.MouseEvent('dblclick', { bubbles: true, clientX: 10, clientY: 10 }) as unknown as Event,
     );
     expect(transport.sent).toHaveLength(0);
+  });
+});
+
+describe('Session "Read from here"', () => {
+  function sentenceRange(page: TestPage, needle: string, offset = 0): { index: number; id: string; range: Range } {
+    const extraction = extract(page.document, { mode: 'main' });
+    const index = extraction.sentences.findIndex((sentence) => sentence.text.includes(needle));
+    const sentence = extraction.sentences[index];
+    if (sentence === undefined) throw new Error(`no sentence with ${needle}`);
+    const range = extraction.segmentMap.rangeFor(sentence.id, offset, offset);
+    if (range === null) throw new Error('no range');
+    return { index, id: sentence.id, range };
+  }
+
+  /** Places sentence boxes 100 px apart, the first `above` of them above the viewport. */
+  function layOutSentences(page: TestPage, above: number): void {
+    // Keyed by where each sentence's range starts (the session extracts the same live nodes again).
+    const extraction = extract(page.document, { mode: 'main' });
+    const starts = new Map<Node, Map<number, number>>();
+    extraction.sentences.forEach((sentence, index) => {
+      const range = extraction.segmentMap.rangeFor(sentence.id, 0, undefined);
+      if (range === null) return;
+      const offsets = starts.get(range.startContainer) ?? new Map<number, number>();
+      offsets.set(range.startOffset, index);
+      starts.set(range.startContainer, offsets);
+    });
+    vi.spyOn(page.window.Range.prototype as unknown as Range, 'getBoundingClientRect').mockImplementation(function (this: Range) {
+      const index = starts.get(this.startContainer)?.get(this.startOffset) ?? -1;
+      const top = index < 0 ? -10_000 : (index - above) * 100;
+      return { top, bottom: top + 20, left: 0, right: 100, width: 100, height: 20, x: 0, y: top } as DOMRect;
+    });
+  }
+
+  it('starts a new session at a right-clicked caret', () => {
+    const page = loadFixture('news-article.html');
+    const target = sentenceRange(page, 'playground', 6);
+    const harness = createHarness(page, { from: { kind: 'caret', range: target.range } });
+    const start = harness.startCommand();
+    expect(start.startSentence).toBe(target.index);
+    expect(start.startChar).toBe(6);
+    harness.cleanup();
+  });
+
+  it('starts with the first sentence on screen when the position is unknown', () => {
+    const page = loadFixture('news-article.html');
+    layOutSentences(page, 3);
+    const harness = createHarness(page, { from: { kind: 'viewport' } });
+    expect(harness.startCommand().startSentence).toBe(3);
+    expect(harness.startCommand().startChar).toBe(0);
+    harness.cleanup();
+  });
+
+  it('starts at a right-clicked element, or on screen inside it when it starts above', () => {
+    const page = loadFixture('news-article.html');
+    const extraction = extract(page.document, { mode: 'main' });
+    const late = extraction.segmentMap.blockOf(extraction.sentences[4]?.id ?? '')?.element;
+    if (late === undefined) throw new Error('no block');
+    layOutSentences(page, 2);
+    const atElement = page.document.createRange();
+    atElement.selectNodeContents(late);
+    atElement.collapse(true);
+    const first = createHarness(page, { from: { kind: 'element', range: atElement } });
+    const expected = extraction.sentences.findIndex((sentence) => extraction.segmentMap.blockOf(sentence.id)?.element === late);
+    expect(first.startCommand().startSentence).toBe(expected);
+    first.cleanup();
+
+    // The whole article (a container starting above the screen): start on screen.
+    const root = page.document.querySelector('article') ?? page.document.body;
+    const atRoot = page.document.createRange();
+    atRoot.selectNodeContents(root);
+    atRoot.collapse(true);
+    const second = createHarness(page, { from: { kind: 'element', range: atRoot } });
+    expect(second.startCommand().startSentence).toBe(2);
+    second.cleanup();
+  });
+
+  it('seeks inside a live session (playing or paused), painting the word at once', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    harness.emit(stateCommand('paused'));
+    const target = sentenceRange(page, 'city council', 0);
+
+    harness.session.readFrom({ kind: 'caret', range: target.range });
+    const seek = harness.lastCommand();
+    expect(seek?.type).toBe('seek');
+    if (seek?.type !== 'seek') return;
+    expect(seek.sentenceId).toBe(target.id);
+    expect(seek.charOffset).toBe(0);
+    expect(seek.sessionId).toBe(start.sessionId);
+    expect(api.registry.get('read-sparrow-word')?.size).toBe(1);
+    expect(harness.transport.sent.filter((command) => command.type === 'startSession')).toHaveLength(1);
+    harness.cleanup();
+  });
+
+  it('starts a new session from there after the end, an error or while the download is unanswered', () => {
+    for (const state of ['finished', 'error', 'downloadConsent'] as const) {
+      const page = loadFixture('news-article.html');
+      const harness = createHarness(page);
+      const first = harness.startCommand();
+      harness.emit(stateCommand(state, state === 'error' ? { error: { code: 'engine', message: 'x' } } : {}));
+      const target = sentenceRange(page, 'playground', 0);
+      harness.session.readFrom({ kind: 'caret', range: target.range });
+      const starts = harness.transport.sent.filter((command) => command.type === 'startSession');
+      expect(starts, state).toHaveLength(2);
+      const second = starts[1];
+      if (second?.type !== 'startSession') return;
+      expect(second.sessionId, state).not.toBe(first.sessionId);
+      expect(second.startSentence, state).toBe(target.index);
+      harness.cleanup();
+    }
+  });
+
+  it('reads the whole page from a right-clicked spot the article extractor dropped', () => {
+    const page = loadFixture('selection-outside.html');
+    const wholePage = extract(page.document, { mode: 'wholePage' });
+    const index = wholePage.sentences.findIndex((sentence) => sentence.text.startsWith('The dropped section introduction'));
+    const sentence = wholePage.sentences[index];
+    if (sentence === undefined) throw new Error('fixture changed');
+    const range = wholePage.segmentMap.rangeFor(sentence.id, 0, 0);
+    if (range === null) throw new Error('no range');
+    const harness = createHarness(page, { from: { kind: 'caret', range } });
+    const start = harness.startCommand();
+    expect(start.sentences).toHaveLength(wholePage.sentences.length);
+    expect(start.startSentence).toBe(index);
+    harness.cleanup();
+  });
+
+  it('starts on screen in the whole page when the article is entirely above the screen', () => {
+    const page = loadFixture('selection-outside.html');
+    const extra = page.document.getElementById('x') as HTMLElement;
+    // The article is scrolled past; only the section after it (dropped by the extractor) is on screen.
+    vi.spyOn(page.window.Range.prototype as unknown as Range, 'getBoundingClientRect').mockImplementation(function (this: Range) {
+      const top = extra.contains(this.startContainer) ? 40 : -2_000;
+      return { top, bottom: top + 20, left: 0, right: 100, width: 100, height: 20, x: 0, y: top } as DOMRect;
+    });
+    const harness = createHarness(page, { from: { kind: 'viewport' } });
+    const start = harness.startCommand();
+    expect(start.sentences[start.startSentence]?.text).toMatch(/^The dropped section introduction/);
+    harness.cleanup();
+  });
+
+  it('starts on screen when the right-clicked spot is in nothing readable', () => {
+    const page = loadFixture('news-article.html');
+    layOutSentences(page, 1);
+    const nav = page.document.createElement('nav');
+    nav.textContent = 'Home News Sport';
+    page.document.body.append(nav);
+    const range = page.document.createRange();
+    range.setStart(nav.firstChild as Text, 2);
+    range.collapse(true);
+    const harness = createHarness(page, { from: { kind: 'caret', range } });
+    expect(harness.startCommand().startSentence).toBe(1);
+    harness.cleanup();
   });
 });
 

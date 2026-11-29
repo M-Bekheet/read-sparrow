@@ -1,7 +1,8 @@
 /**
  * Service worker: the router.
  *
- * It owns the toolbar action and the keyboard shortcut, injects the content script, creates the
+ * It owns the toolbar action, the keyboard shortcut and the "Read from here" menu item
+ * (context-menu.ts), injects the content script, creates the
  * offscreen document on demand and relays messages between the content script and the offscreen
  * controller. It keeps no state in memory that matters: tab/session mappings and restricted-page
  * reasons live in `chrome.storage.session` (see shared/session-store.ts).
@@ -21,6 +22,7 @@ import { classifyPageUrl, injectionFailedMessage } from '../shared/restricted';
 import { READER_PAGE, isReaderUrl, readerUrl } from '../shared/pdf-reader';
 import { prunePdfHandoffs } from '../shared/pdf-handoff';
 import { chromeReaderForTab, isLocalPdf, localPdfReaderUrl, openReaderInTab, requestLocalPdfAccess } from './pdf';
+import { createReadFromHereMenu, menusApi, readFromHereRequest } from './context-menu';
 import type { ContentCommand, OffscreenEvent, PlaybackState } from '../shared/messages';
 import { isContentCommand } from '../shared/messages';
 import {
@@ -30,12 +32,14 @@ import {
   SETTINGS_CHANNEL,
   isActionResponse,
   isControlRequest,
+  isTabAction,
   isControlResponse,
   isSettingsRequest,
   type ControlRequest,
   type ControlResponse,
   type SettingsRequest,
   type SettingsResponse,
+  type TabAction,
 } from '../shared/control';
 import {
   CONTENT_PORT_NAME,
@@ -117,16 +121,16 @@ async function openRestrictedPopup(tab: chrome.tabs.Tab): Promise<void> {
   }
 }
 
+const TOGGLE: TabAction = { action: 'toggle' };
+
 /**
  * UI-1 / UI-4: a tab that already runs the content script is told to toggle (play ⇄ pause ⇄ read
- * again); only a tab without it gets a fresh injection that starts reading immediately.
+ * again) or to read from the right-clicked spot; only a tab without it gets a fresh injection that
+ * starts reading immediately.
  */
-async function sendToggle(tabId: number): Promise<boolean> {
+async function sendAction(tabId: number, action: TabAction): Promise<boolean> {
   try {
-    const response: unknown = await chrome.tabs.sendMessage(tabId, {
-      channel: ACTION_CHANNEL,
-      action: 'toggle',
-    });
+    const response: unknown = await chrome.tabs.sendMessage(tabId, { channel: ACTION_CHANNEL, ...action });
     return isActionResponse(response);
   } catch {
     return false;
@@ -134,19 +138,33 @@ async function sendToggle(tabId: number): Promise<boolean> {
 }
 
 /**
- * Starts or toggles reading on a tab, or explains why the page cannot be read. `localAccess` is the
- * answer to the local-files prompt that the click or shortcut listener started synchronously
- * (Chrome, local PDFs only; `requestLocalPdfAccess`).
+ * Runs in the tab's isolated world just before content.js (self-contained: it is serialized). It
+ * writes to `window`, as content.js reads it: in Firefox's content-script sandbox `globalThis` is the
+ * sandbox, not `window`.
  */
-async function activateTab(tab: chrome.tabs.Tab, localAccess: Promise<boolean | null> | null = null): Promise<void> {
+function leaveLaunch(launch: TabAction): void {
+  (window as unknown as Record<string, unknown>)['__readSparrowLaunch'] = launch;
+}
+
+/**
+ * Starts or toggles reading on a tab (or, for "Read from here", starts at the right-clicked spot),
+ * or explains why the page cannot be read. `localAccess` is the answer to the local-files prompt
+ * that the click, shortcut or menu listener started synchronously (Chrome, local PDFs only;
+ * `requestLocalPdfAccess`).
+ */
+async function activateTab(
+  tab: chrome.tabs.Tab,
+  localAccess: Promise<boolean | null> | null = null,
+  action: TabAction = TOGGLE,
+): Promise<void> {
   const tabId = tab.id;
   if (tabId === undefined) return;
 
   const readerBase = chrome.runtime.getURL(READER_PAGE);
   if (isReaderUrl(tab.url, readerBase)) {
     // The PDF reader starts reading by itself once the text is ready; afterwards it behaves like
-    // any page with the content script (toggle).
-    await sendToggle(tabId);
+    // any page with the content script.
+    await sendAction(tabId, action);
     return;
   }
 
@@ -158,7 +176,7 @@ async function activateTab(tab: chrome.tabs.Tab, localAccess: Promise<boolean | 
   }
 
   await clearRestricted(tabId);
-  if (await sendToggle(tabId)) return;
+  if (await sendAction(tabId, action)) return;
 
   try {
     // PDFs open in the reader page (background/pdf.ts). Chrome recognises them by content type,
@@ -175,8 +193,13 @@ async function activateTab(tab: chrome.tabs.Tab, localAccess: Promise<boolean | 
     // startSession, otherwise the first command would race with document creation.
     await ensureOffscreenDocument();
     if (reader !== null) {
+      // A PDF opens in the reader from the start (the click position belongs to the browser's
+      // viewer); double-click seek works there.
       await openReaderInTab(tabId, reader);
       return;
+    }
+    if (action.action !== 'toggle') {
+      await chrome.scripting.executeScript({ target: { tabId }, func: leaveLaunch, args: [action] });
     }
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
   } catch {
@@ -192,6 +215,8 @@ void prunePdfHandoffs().catch(() => {});
 
 // Onboarding: once, right after installation (not on updates or browser restarts).
 chrome.runtime.onInstalled.addListener((details) => {
+  // Menus persist across restarts in both browsers; (re)create the item on install and update.
+  void createReadFromHereMenu().catch(() => {});
   if (details.reason === 'update') {
     void migrateAfterUpdate();
     return;
@@ -201,12 +226,14 @@ chrome.runtime.onInstalled.addListener((details) => {
 });
 
 // Fake-engine and test-hook builds only (folded away otherwise): e2e cannot click the toolbar
-// button, so tests ask for the same activation on a tab by id.
+// button or a menu item, so tests ask for the same activation on a tab by id (with the menu's
+// request for "Read from here").
 if (__FAKE_ENGINE__ || __TEST_HOOK__) {
   chrome.runtime.onMessage.addListener((raw: unknown) => {
-    const message = raw as { channel?: unknown; tabId?: unknown } | null;
+    const message = raw as { channel?: unknown; tabId?: unknown; action?: unknown } | null;
     if (message?.channel !== 'read-aloud:test-activate' || typeof message.tabId !== 'number') return false;
-    void chrome.tabs.get(message.tabId).then(activateTab);
+    const action = isTabAction(message.action) ? message.action : TOGGLE;
+    void chrome.tabs.get(message.tabId).then((tab) => activateTab(tab, null, action));
     return false;
   });
 }
@@ -219,6 +246,15 @@ function localAccessInGesture(tab: chrome.tabs.Tab | undefined): Promise<boolean
 chrome.action.onClicked.addListener((tab) => {
   void activateTab(tab, localAccessInGesture(tab)).catch(() => {
     // Tab closed between the click and the injection; nothing useful to do.
+  });
+});
+
+menusApi().onClicked.addListener((info, tab) => {
+  const request = readFromHereRequest(info);
+  if (request === null || tab === undefined) return;
+  // A menu click is a user gesture too: same synchronous local-files request as the button.
+  void activateTab(tab, localAccessInGesture(tab), { action: 'readFromHere', request }).catch(() => {
+    // Tab closed between the click and the injection.
   });
 });
 

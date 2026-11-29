@@ -10,7 +10,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const DIST = resolve(HERE, '..', 'dist-fake');
 const FIXTURE = join(HERE, 'fixtures', 'article.html');
 
-const PERMISSIONS = ['activeTab', 'scripting', 'offscreen', 'storage', 'unlimitedStorage'];
+const PERMISSIONS = ['activeTab', 'contextMenus', 'scripting', 'offscreen', 'storage', 'unlimitedStorage'];
 
 const HIGHLIGHT_KEYS = 'read-sparrow-sentence,read-sparrow-word';
 

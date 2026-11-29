@@ -15,6 +15,8 @@ export const FIREFOX_MIN_VERSION = '140.0';
  * The Firefox manifest, derived from the Chrome template:
  *   - background: an event page (`scripts`); Firefox has no extension service workers. The page
  *     hosts offscreen.html in an iframe (src/background/offscreen.ts) instead of chrome.offscreen.
+ *   - `menus` instead of `contextMenus` (same API; only `menus` gives content scripts
+ *     `menus.getTargetElement`, which "Read from here" uses to find the right-clicked element).
  *   - drops `offscreen` (no such permission), the optional `file:///*` host (Firefox doesn't let
  *     extensions read local files; the reader uses the file picker there), `minimum_chrome_version`, and the COOP/COEP keys
  *     (Chrome-only; Firefox extension pages are not cross-origin isolated, so WASM runs one thread).
@@ -25,7 +27,9 @@ export const FIREFOX_MIN_VERSION = '140.0';
 export function firefoxManifest(chrome) {
   const manifest = structuredClone(chrome);
   manifest.background = { scripts: [chrome.background.service_worker], type: 'module' };
-  manifest.permissions = chrome.permissions.filter((permission) => permission !== 'offscreen');
+  manifest.permissions = chrome.permissions
+    .filter((permission) => permission !== 'offscreen')
+    .map((permission) => (permission === 'contextMenus' ? 'menus' : permission));
   manifest.optional_host_permissions = chrome.optional_host_permissions.filter((host) => !host.startsWith('file:'));
   delete manifest.minimum_chrome_version;
   delete manifest.cross_origin_embedder_policy;

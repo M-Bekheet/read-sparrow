@@ -14,13 +14,22 @@ import type { LocalSettings } from './settings';
 /** Content script → service worker: open the options page (the player's settings button). */
 export const OPEN_OPTIONS_CHANNEL = 'read-aloud:open-options';
 
-/** Service worker → content script: the toolbar icon / shortcut was pressed. */
+/** Service worker → content script: the toolbar icon / shortcut was pressed, or "Read from here". */
 export const ACTION_CHANNEL = 'read-aloud:action';
 
-export interface ActionEnvelope {
-  channel: typeof ACTION_CHANNEL;
-  action: 'toggle';
+/** What the service worker knows about a "Read from here" menu click (contextMenus onClicked). */
+export interface ReadFromHereRequest {
+  /** The menu was opened on selected text. */
+  selection: boolean;
+  /** The frame the menu was opened in (0 = the top document). */
+  frameId: number;
+  /** Firefox only: the right-clicked element, for `menus.getTargetElement`. */
+  targetElementId?: number;
 }
+
+export type TabAction = { action: 'toggle' } | { action: 'readFromHere'; request: ReadFromHereRequest };
+
+export type ActionEnvelope = { channel: typeof ACTION_CHANNEL } & TabAction;
 
 export interface ActionResponse {
   channel: typeof ACTION_CHANNEL;
@@ -210,8 +219,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+export function isReadFromHereRequest(value: unknown): value is ReadFromHereRequest {
+  if (!isRecord(value) || typeof value.selection !== 'boolean') return false;
+  if (typeof value.frameId !== 'number' || !Number.isInteger(value.frameId) || value.frameId < 0) return false;
+  return value.targetElementId === undefined || (typeof value.targetElementId === 'number' && Number.isInteger(value.targetElementId));
+}
+
+export function isTabAction(value: unknown): value is TabAction {
+  if (!isRecord(value)) return false;
+  if (value.action === 'toggle') return true;
+  return value.action === 'readFromHere' && isReadFromHereRequest(value.request);
+}
+
 export function isActionEnvelope(value: unknown): value is ActionEnvelope {
-  return isRecord(value) && value.channel === ACTION_CHANNEL && value.action === 'toggle';
+  return isRecord(value) && value.channel === ACTION_CHANNEL && isTabAction(value);
 }
 
 export function isActionResponse(value: unknown): value is ActionResponse {

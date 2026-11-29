@@ -46,7 +46,8 @@ import {
   schemeForBackground,
 } from './highlight/color';
 import { AutoScroll } from './scroll/auto-scroll';
-import { DoubleClickSeek } from './seek/dblclick';
+import { DoubleClickSeek, wordBoundsAt } from './seek/dblclick';
+import { firstSentenceOnScreen, type StartPoint } from './read-from-here';
 import { Player, type PlayerAction } from './ui/player';
 import { buildPlayerView, formatSpeed, type PlayerTheme } from './ui/model';
 import type { ContentTransport } from './transport';
@@ -149,6 +150,34 @@ export function noticeText(kind: NoticeKind, message?: string): string | null {
   }
 }
 
+interface StartAt {
+  startSentence: number;
+  startChar: number;
+}
+
+const TOP: StartAt = { startSentence: 0, startChar: 0 };
+
+function onScreenStart(extraction: Extraction): StartAt | null {
+  const index = firstSentenceOnScreen(extraction);
+  return index === null ? null : { startSentence: index, startChar: 0 };
+}
+
+/** Where a session started from `from` should begin inside `extraction`, or null. */
+function startAt(extraction: Extraction, from: Exclude<StartPoint, { kind: 'viewport' }>): StartAt | null {
+  if (extraction.sentences.length === 0) return null;
+  const at = extraction.segmentMap.locateRange(from.range);
+  if (at === null) return null;
+  const index = extraction.sentences.findIndex((sentence) => sentence.id === at.sentenceId);
+  if (index < 0) return null;
+  if (from.kind === 'element') {
+    // A right-clicked element is only known as a whole (a long paragraph, or a container such as
+    // the article). When it starts above the screen, start with what is on screen inside it.
+    const screen = onScreenStart(extraction);
+    if (screen !== null && screen.startSentence > index) return screen;
+  }
+  return { startSentence: index, startChar: at.charOffset };
+}
+
 function elementAt(document: Document, x: number, y: number): Element | null {
   try {
     return document.elementFromPoint(x, y);
@@ -157,12 +186,20 @@ function elementAt(document: Document, x: number, y: number): Element | null {
   }
 }
 
-function selectionRange(document: Document): Range | null {
+export function selectionRange(document: Document): Range | null {
   const selection = document.getSelection();
   if (selection === null || selection.isCollapsed || selection.rangeCount === 0) return null;
   if (selection.toString().trim() === '') return null;
   return selection.getRangeAt(0);
 }
+
+function selectionStart(document: Document): StartPoint | null {
+  const range = selectionRange(document);
+  return range === null ? null : { kind: 'selection', range };
+}
+
+/** States in which a new position is a seek inside the running session (as the controller sees it). */
+const SEEKABLE_STATES: ReadonlySet<PlaybackState> = new Set(['playing', 'buffering', 'paused', 'loadingModel']);
 
 export class Session {
   private readonly document: Document;
@@ -256,8 +293,11 @@ export class Session {
     return this.player;
   }
 
-  /** Starts a session: mount the UI, then read the page (or offer the no-content actions). */
-  start(): void {
+  /**
+   * Starts a session: mount the UI, then read the page (or offer the no-content actions). It starts
+   * at `from` ("Read from here") or else at the selection, if any.
+   */
+  start(from?: StartPoint): void {
     if (this.active) return;
     this.active = true;
     this.offEvent = this.transport.onEvent(this.handleEvent);
@@ -266,7 +306,7 @@ export class Session {
     this.offSettings = onSyncSettingsChanged((settings) => this.applyExternalSettings(settings));
 
     // Extract before any of our DOM exists, so page work never sees the player host.
-    const prepared = this.prepare(selectionRange(this.document));
+    const prepared = this.prepare(from ?? selectionStart(this.document));
 
     this.player = new Player({
       document: this.document,
@@ -873,50 +913,83 @@ export class Session {
     }
   }
 
-  private prepare(selection: Range | null): {
+  private prepare(from: StartPoint | null): {
     extraction: Extraction;
     startSentence: number;
     startChar: number;
   } {
     const mode = this.preferredMode();
     const extraction = extract(this.document, { mode });
+    if (from === null) return { extraction, startSentence: 0, startChar: 0 };
+    if (from.kind === 'viewport') return this.onScreen(extraction, mode);
 
-    if (selection !== null) {
-      const at = this.startAtSelection(extraction, selection);
-      if (at !== null) return { extraction, ...at };
+    const at = startAt(extraction, from);
+    if (at !== null) return { extraction, ...at };
 
-      // PB-1/US-2: the selection can sit in text the article extractor dropped (a section the
-      // readability heuristics pruned, a sidebar-like block it did not pick). Reading the
-      // selection alone would stop at its end; read the whole page from the selection instead so
-      // playback continues past it.
-      if (mode !== 'wholePage') {
-        const wholePage = extract(this.document, { mode: 'wholePage' });
-        const wholeAt = this.startAtSelection(wholePage, selection);
-        if (wholeAt !== null) return { extraction: wholePage, ...wholeAt };
-      }
+    // PB-1/US-2: the start can sit in text the article extractor dropped (a section the
+    // readability heuristics pruned, a sidebar-like block it did not pick). Reading the
+    // selection alone would stop at its end; read the whole page from there instead so
+    // playback continues past it.
+    if (mode !== 'wholePage') {
+      const wholePage = extract(this.document, { mode: 'wholePage' });
+      const wholeAt = startAt(wholePage, from);
+      if (wholeAt !== null) return { extraction: wholePage, ...wholeAt };
+    }
 
+    if (from.kind === 'selection') {
       // Neither extraction contains the selection start: fall back to the selected text (EX-5).
-      const selected = extract(this.document, { mode: 'selection', selection });
+      const selected = extract(this.document, { mode: 'selection', selection: from.range });
       if (selected.sentences.length > 0) {
         return { extraction: selected, startSentence: 0, startChar: 0 };
       }
       return { extraction, startSentence: 0, startChar: 0 };
     }
-
-    return { extraction, startSentence: 0, startChar: 0 };
+    // A right-clicked spot outside anything readable: start with what is on screen.
+    return this.onScreen(extraction, mode);
   }
 
-  /** Where a session started from `selection` should begin inside `extraction`, or null. */
-  private startAtSelection(
-    extraction: Extraction,
-    selection: Range,
-  ): { startSentence: number; startChar: number } | null {
-    if (extraction.sentences.length === 0) return null;
-    const at = extraction.segmentMap.locateRange(selection);
-    if (at === null) return null;
-    const index = extraction.sentences.findIndex((sentence) => sentence.id === at.sentenceId);
-    if (index < 0) return null;
-    return { startSentence: index, startChar: at.charOffset };
+  /**
+   * The first sentence on screen; when the article is entirely above the screen (scrolled past it,
+   * into the comments for example), the whole page's; else the top.
+   */
+  private onScreen(extraction: Extraction, mode: 'main' | 'wholePage'): {
+    extraction: Extraction;
+    startSentence: number;
+    startChar: number;
+  } {
+    const screen = onScreenStart(extraction);
+    if (screen !== null) return { extraction, ...screen };
+    if (mode !== 'wholePage') {
+      const wholePage = extract(this.document, { mode: 'wholePage' });
+      const wholeScreen = onScreenStart(wholePage);
+      if (wholeScreen !== null) return { extraction: wholePage, ...wholeScreen };
+    }
+    return { extraction, ...TOP };
+  }
+
+  /**
+   * "Read from here": a seek when the position is inside the running session, otherwise a new
+   * session from there (also after the end, an error, or while the download is still unanswered).
+   */
+  readFrom(from: StartPoint): void {
+    if (!this.active) return;
+    const extraction = this.extraction;
+    if (extraction !== null && this.sessionStarted && !this.noContent && SEEKABLE_STATES.has(this.state)) {
+      const at = from.kind === 'viewport' ? onScreenStart(extraction) : startAt(extraction, from);
+      const sentence = at === null ? undefined : extraction.sentences[at.startSentence];
+      if (at !== null && sentence !== undefined) {
+        const word = wordBoundsAt(sentence.text, at.startChar);
+        const range = extraction.segmentMap.rangeFor(sentence.id, word?.start ?? at.startChar, word?.end);
+        this.handleSeek(sentence.id, at.startChar, range);
+        return;
+      }
+    }
+    const prepared = this.prepare(from);
+    if (prepared.extraction.sentences.length === 0) {
+      this.showNoContent();
+      return;
+    }
+    this.beginSession(prepared.extraction, prepared.startSentence, prepared.startChar);
   }
 
   private beginSession(extraction: Extraction, startSentence: number, startChar: number): void {
@@ -1002,7 +1075,7 @@ export class Session {
   }
 
   private restart(): void {
-    const prepared = this.prepare(selectionRange(this.document));
+    const prepared = this.prepare(selectionStart(this.document));
     if (prepared.extraction.sentences.length === 0) {
       this.showNoContent();
       return;
@@ -1058,9 +1131,9 @@ export class Session {
     this.send({ type: 'skipSentence', sentenceId });
   }
 
-  private handleSeek(sentenceId: string, charOffset: number, range: Range): void {
+  private handleSeek(sentenceId: string, charOffset: number, range: Range | null): void {
     // SK-3: clear the previous highlight immediately and show the clicked word optimistically.
-    this.highlighter?.showOptimistic(range);
+    if (range !== null) this.highlighter?.showOptimistic(range);
     this.activeSentenceId = sentenceId;
     this.send({ type: 'seek', sentenceId, charOffset });
     // The browser's own selection is cleared once the controller confirms the new position.

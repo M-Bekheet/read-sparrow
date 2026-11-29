@@ -56,6 +56,13 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- "Read from here" in the page's right-click menu: starts at the selected text, or at the
+  right-clicked spot, and reads on to the end; while reading it jumps there. New permission
+  `contextMenus` (`menus` in Firefox), no install warning. Chrome does not tell extensions where
+  the click was, so the first use in a tab starts at the selection or the first sentence on screen;
+  after that the reading script notes where right-clicks land. PDFs open in the reader from the
+  start.
+
 - Edge: the one-time rating prompt sends Edge users to the Edge Add-ons listing instead of the
   Chrome Web Store. It stays off in Edge until the listing ID is set (`EDGE_ADDONS_LISTING_ID`).
 

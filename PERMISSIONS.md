@@ -10,6 +10,7 @@ user's computer.
 | Permission | Chrome | Firefox |
 | --- | --- | --- |
 | `activeTab`, `scripting`, `storage`, `unlimitedStorage` | yes | yes |
+| `contextMenus` | yes | `menus` (Firefox's name for the same API) |
 | `offscreen` | yes | no (no such API; the background page hosts the playback document) |
 | optional `http://*/*`, `https://*/*` | yes (fallback only; one site at a time, or all sites from an optional onboarding button) | yes (one site at a time) |
 | optional `file:///*` | yes (local PDFs only, asked on the toolbar click) | no (Firefox extensions cannot read local files) |
@@ -19,8 +20,8 @@ user's computer.
 ## Permissions
 
 ### `activeTab`
-Lets the extension read the page the user is looking at, only after they click the toolbar icon or
-press the keyboard shortcut. It extracts the article text from that one tab to read it aloud. The
+Lets the extension read the page the user is looking at, only after they click the toolbar icon,
+press the keyboard shortcut or choose "Read from here" in the page's right-click menu. It extracts the article text from that one tab to read it aloud. The
 extension has no access to any other tab and no access to a page until the user activates it.
 
 ### `scripting`
@@ -29,6 +30,18 @@ and the floating player) into the tab the user activated. Nothing is injected in
 did not activate. In Chrome, the same click also runs a small check in that tab: if it shows a PDF,
 the PDF is copied (same-origin, with the user's existing access to it) to the extension's PDF
 reader page on the same computer.
+
+### `contextMenus` (Firefox: `menus`)
+Adds one item, "Read from here", to the right-click menu of web pages and local files. Choosing it
+starts reading at the selected text, or at the spot that was right-clicked, and continues to the
+end of the page; while reading, it jumps there. Like the toolbar button, the click grants
+`activeTab` for that tab only, and nothing runs in a page until the user chooses the item. The
+extension reads nothing from the menu except whether text was selected and which frame was
+clicked; in Firefox it also uses `menus.getTargetElement` in the clicked page to find the
+right-clicked element (which is why Firefox needs `menus` rather than its `contextMenus` alias).
+Chrome does not tell extensions where the click was, so the first time in a tab Chrome starts at
+the selection or else at the first sentence on screen; once the reading script is in the page, it
+notes where each right-click lands (in memory, in that page only) to start there.
 
 ### `offscreen` (Chrome only)
 The voice model runs in a Web Worker inside an offscreen document, which also plays the audio.

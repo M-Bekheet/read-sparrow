@@ -15,7 +15,8 @@ a voice model that runs on your computer. It is free, open source and has no bac
 
 ## What the extension processes
 
-**Page text.** When you click the toolbar icon (or press the shortcut) on a page, the extension
+**Page text.** When you click the toolbar icon (or press the shortcut, or choose "Read from here"
+in the right-click menu) on a page, the extension
 reads the text of that page in that tab, splits it into sentences and turns it into speech on your
 computer. The text is held in memory only while reading and is never stored, logged or sent
 anywhere. The extension reads a page only when you activate it there. (In Chrome you can

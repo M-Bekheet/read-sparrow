@@ -27,8 +27,8 @@ const TARGETS = ONLY === undefined ? ['chrome', 'firefox'] : [ONLY];
 
 /** PERMISSIONS.md justifies exactly these; a new permission must be documented before it ships. */
 const EXPECTED_PERMISSIONS = {
-  chrome: ['activeTab', 'offscreen', 'scripting', 'storage', 'unlimitedStorage'],
-  firefox: ['activeTab', 'scripting', 'storage', 'unlimitedStorage'],
+  chrome: ['activeTab', 'contextMenus', 'offscreen', 'scripting', 'storage', 'unlimitedStorage'],
+  firefox: ['activeTab', 'menus', 'scripting', 'storage', 'unlimitedStorage'],
 };
 const EXPECTED_OPTIONAL_HOSTS = {
   chrome: ['http://*/*', 'https://*/*', 'file:///*'],

@@ -125,13 +125,17 @@ async function harness({ hosts = true } = {}) {
     await send('browsingContext.navigate', { context, url, wait: 'complete' });
     return context;
   };
-  const activate = (url) => evaluate(control, async (target) => {
+  // `action` (JSON) replaces the toolbar's toggle, e.g. the "Read from here" menu request.
+  const activate = (url, action = 'null') => evaluate(control, async (target, actionJson) => {
     const tabs = await browser.tabs.query({});
     const tab = tabs.find((t) => t.url === target);
     if (tab === undefined) throw new Error('tab not found');
-    await browser.runtime.sendMessage({ channel: 'read-aloud:test-activate', tabId: tab.id });
+    const message = { channel: 'read-aloud:test-activate', tabId: tab.id };
+    const parsed = JSON.parse(actionJson);
+    if (parsed !== null) message.action = parsed;
+    await browser.runtime.sendMessage(message);
     return true;
-  }, url);
+  }, url, action);
   const close = async () => {
     await send('session.end').catch(() => {});
     ff.kill();
@@ -171,6 +175,52 @@ const checks = [
     await h.poll('sentence highlight', () => h.evaluate(article, () => (CSS.highlights.get('read-sparrow-sentence')?.size ?? 0) > 0));
     const frame = await h.evaluate(h.control, async () => (await browser.runtime.getBackgroundPage()).document.getElementById('read-sparrow-playback') !== null);
     if (frame !== true) throw new Error('playback iframe missing from the background page');
+  }],
+  ['"Read from here" exists in the menu (menus) and starts at the selected text', async (h) => {
+    await h.poll('menu item', () => h.evaluate(h.control, () => browser.menus.update('read-from-here', { title: 'Read from here' }).then(() => true, () => false)));
+    const url = `${h.origin}/long-article.html`;
+    const article = await h.open(url);
+    // Record the first sentence highlight from the page (the content script's own state is in its
+    // sandbox), then select text in paragraph nine.
+    await h.evaluate(article, () => {
+      window.__firstHighlight = null;
+      window.__watch = window.setInterval(() => {
+        const range = [...(CSS.highlights.get('read-sparrow-sentence') ?? [])][0];
+        if (range !== undefined && window.__firstHighlight === null) window.__firstHighlight = range.toString();
+      }, 10);
+      const text = document.querySelectorAll('p')[8].firstChild;
+      const range = document.createRange();
+      range.setStart(text, 10);
+      range.setEnd(text, 20);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(range);
+      return true;
+    });
+    await h.activate(url, JSON.stringify({ action: 'readFromHere', request: { selection: true, frameId: 0 } }));
+    await h.poll('first highlight', () => h.evaluate(article, () => window.__firstHighlight !== null));
+    const first = await h.evaluate(article, () => window.__firstHighlight);
+    if (!String(first).startsWith('Paragraph nine')) throw new Error(`reading started at ${JSON.stringify(first)}`);
+
+    // No selection, scrolled to paragraph ten (one paragraph per screen): the launch request left by
+    // the service worker makes it start on screen rather than at the top.
+    const scrolledUrl = `${h.origin}/long-article.html?scrolled`;
+    const scrolled = await h.open(scrolledUrl);
+    await h.evaluate(scrolled, () => {
+      const style = document.createElement('style');
+      style.textContent = 'p { margin: 0 0 90vh; }';
+      document.head.append(style);
+      document.querySelectorAll('p')[9].scrollIntoView({ block: 'start' });
+      window.__firstHighlight = null;
+      window.__watch = window.setInterval(() => {
+        const range = [...(CSS.highlights.get('read-sparrow-sentence') ?? [])][0];
+        if (range !== undefined && window.__firstHighlight === null) window.__firstHighlight = range.toString();
+      }, 10);
+      return true;
+    });
+    await h.activate(scrolledUrl, JSON.stringify({ action: 'readFromHere', request: { selection: false, frameId: 0 } }));
+    await h.poll('first highlight (scrolled)', () => h.evaluate(scrolled, () => window.__firstHighlight !== null));
+    const onScreen = await h.evaluate(scrolled, () => window.__firstHighlight);
+    if (!String(onScreen).startsWith('Paragraph ten')) throw new Error(`scrolled reading started at ${JSON.stringify(onScreen)}`);
   }],
   ['a PDF opens in the reader, is extracted and read to the end', async (h) => {
     const url = `${h.origin}/article.pdf`;

@@ -9,7 +9,7 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["activeTab", "scripting", "offscreen", "storage", "unlimitedStorage"],
+  "permissions": ["activeTab", "contextMenus", "scripting", "offscreen", "storage", "unlimitedStorage"],
   "optional_host_permissions": ["http://*/*", "https://*/*", "file:///*"],
   "action": {
     "default_title": "Read Sparrow",

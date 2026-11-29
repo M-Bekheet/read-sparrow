@@ -16,7 +16,7 @@ English and Spanish. The text of the pages and documents you listen to never lea
 - **Follows along.** Highlights the current sentence and word in the color you pick, scrolls with
   the reading, and stops scrolling when you scroll yourself until you press **Follow reading**. Double-click any word to jump there.
 - **Reads the article, not the menus.** Finds the main content of the page; select text first to
-  read only that.
+  start there, or right-click and choose **Read from here**.
 - **A small floating player.** Play/pause, previous/next paragraph, voice, speed (0.5× to 3×, the
   voice keeps its pitch), and
   keyboard control (Space, ←/→, Esc). Your keyboard's media keys work while reading. Drag it
@@ -134,7 +134,7 @@ REAL_ENGINE=1 npx playwright test e2e/real-engine.spec.ts --headed
 
 ```
 src/
-  background/     toolbar action, shortcut, injection, PDF hand-off, playback document host, badge
+  background/     toolbar action, shortcut, "Read from here" menu, injection, PDF hand-off, playback document host, badge
   content/        page side: extraction, highlighting, auto-scroll, seek, floating player
   offscreen/      playback controller: state machine, look-ahead queue, Web Audio clock
   engine/         Kitten engine, G2P, tokenizer, time-stretch, resumable verified downloader, worker
@@ -174,7 +174,8 @@ scripts/          build, per-browser manifest, package, probes, Firefox e2e, lic
   (`models/kitten-2-nano-0843ae6/`, served by raw.githubusercontent.com) as the automatic backup.
   They download in 8 MB resumable chunks, must match the size and SHA-256 pinned in
   `src/engine/download.ts`, and are then kept in the Cache API.
-- Permissions: `activeTab`, `scripting`, `storage`, `unlimitedStorage`, plus `offscreen` in Chrome,
+- Permissions: `activeTab`, `contextMenus` (`menus` in Firefox), `scripting`, `storage`,
+  `unlimitedStorage`, plus `offscreen` in Chrome,
   and optional host permissions (one site, local files in Chrome, or all sites from an optional
   onboarding button in Chrome), requested only from a click and used only by the PDF reader. See
   [PERMISSIONS.md](PERMISSIONS.md).
