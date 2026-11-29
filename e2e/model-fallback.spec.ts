@@ -111,6 +111,7 @@ test('the model comes from the GitHub copy when Hugging Face is unreachable; Try
         `--load-extension=${DIST}`,
         `--host-resolver-rules=MAP huggingface.co ~NOTFOUND, MAP *.huggingface.co ~NOTFOUND, MAP *.hf.co ~NOTFOUND, MAP raw.githubusercontent.com 127.0.0.1:${port}`,
         '--ignore-certificate-errors',
+        '--mute-audio',
       ],
     });
     let [worker] = context.serviceWorkers();

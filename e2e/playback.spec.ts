@@ -55,6 +55,7 @@ async function launch(): Promise<Harness> {
       // Offscreen documents have no user gesture; real Chrome allows extension audio, headless
       // Chromium needs the policy explicitly to let the clock run.
       '--autoplay-policy=no-user-gesture-required',
+      '--mute-audio',
     ],
   });
   let [worker] = context.serviceWorkers();

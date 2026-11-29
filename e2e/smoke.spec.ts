@@ -44,7 +44,7 @@ test('unpacked extension registers its MV3 service worker', async () => {
       // The default headless shell cannot load extensions; the full Chromium channel can.
       channel: 'chromium',
       headless: true,
-      args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`],
+      args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, '--mute-audio'],
     });
 
     let [worker] = context.serviceWorkers();
@@ -84,7 +84,7 @@ test('fake engine pipeline reaches playback through the offscreen document', asy
     context = await chromium.launchPersistentContext(userDataDir, {
       channel: 'chromium',
       headless: true,
-      args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`],
+      args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, '--mute-audio'],
     });
 
     let [worker] = context.serviceWorkers();
@@ -179,7 +179,7 @@ test('content UI: player host, closed shadow root and CSS highlights', async () 
     context = await chromium.launchPersistentContext(userDataDir, {
       channel: 'chromium',
       headless: true,
-      args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`],
+      args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`, '--mute-audio'],
     });
 
     let [worker] = context.serviceWorkers();

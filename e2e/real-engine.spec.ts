@@ -345,6 +345,7 @@ async function launch(userDataDir: string, extraArgs: string[] = []): Promise<Ha
       `--load-extension=${DIST}`,
       // The offscreen document has no user gesture; let its AudioContext start anyway.
       '--autoplay-policy=no-user-gesture-required',
+      '--mute-audio',
       // Playback timing comes from AudioContext.currentTime. A host without a usable output
       // device can leave the clock frozen (state "running" but no rendering callbacks), which
       // stalls every position after the first one. The fake sink renders in real time, so the

@@ -37,6 +37,8 @@ async function harness({ hosts = true } = {}) {
     `user_pref("extensions.webextensions.uuids", ${JSON.stringify(JSON.stringify({ [id]: UUID }))});`,
     'user_pref("browser.shell.checkDefaultBrowser", false);',
     'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
+    // Silent: playback still runs (and drives the highlights), nothing reaches the speakers.
+    'user_pref("media.volume_scale", "0.0");',
   ].join('\n'));
 
   const server = createServer(async (req, res) => {

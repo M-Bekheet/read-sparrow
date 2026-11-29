@@ -55,7 +55,7 @@ async function launch(): Promise<Harness> {
   const context = await chromium.launchPersistentContext(join(work, 'profile'), {
     channel: 'chromium',
     headless: true,
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--autoplay-policy=no-user-gesture-required'],
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
   });
   let [worker] = context.serviceWorkers();
   if (worker === undefined) worker = await context.waitForEvent('serviceworker', { timeout: 20_000 });
