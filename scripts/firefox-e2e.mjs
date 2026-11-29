@@ -222,6 +222,58 @@ const checks = [
     const onScreen = await h.evaluate(scrolled, () => window.__firstHighlight);
     if (!String(onScreen).startsWith('Paragraph ten')) throw new Error(`scrolled reading started at ${JSON.stringify(onScreen)}`);
   }],
+  ['open shadow roots and same-origin frames are read and highlighted in place; closed roots and cross-origin frames are not', async (h) => {
+    const url = `${h.origin}/embedded.html`;
+    const tab = await h.open(url);
+    await h.poll('same-origin frame loaded', () => h.evaluate(tab, () => document.getElementById('same').contentDocument?.body?.textContent.includes('Text inside the frame') === true));
+    // Record where the sentence highlight is every 10 ms (page, shadow root, or the frame's own
+    // registry), then start at the first paragraph's second sentence ("Read from here" on a selection).
+    await h.evaluate(tab, () => {
+      const log = [];
+      window.__highlightLog = log;
+      const first = (registry) => (registry ? [...(registry.get('read-sparrow-sentence') ?? [])][0] : undefined);
+      const text = (range) => {
+        const copy = range.startContainer.ownerDocument.createRange();
+        copy.setStart(range.startContainer, range.startOffset);
+        copy.setEnd(range.endContainer, range.endOffset);
+        return copy.toString();
+      };
+      window.setInterval(() => {
+        const range = first(CSS.highlights);
+        const inFrame = first(document.getElementById('same').contentWindow?.CSS.highlights);
+        const shadow = document.getElementById('open').shadowRoot;
+        const entry = inFrame !== undefined
+          ? { place: 'frame', text: text(inFrame), pageCleared: range === undefined }
+          : range !== undefined
+            ? { place: range.startContainer.getRootNode() === shadow ? 'shadow' : 'page', text: text(range) }
+            : { place: 'none', text: '' };
+        const last = log[log.length - 1];
+        if (last?.place !== entry.place || last?.text !== entry.text) log.push(entry);
+      }, 10);
+      const paragraph = document.querySelector('article p').firstChild;
+      const at = paragraph.data.indexOf('It is long enough');
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.setStart(paragraph, at);
+      range.setEnd(paragraph, at + 5);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return true;
+    });
+    await h.activate(url, JSON.stringify({ action: 'readFromHere', request: { selection: true, frameId: 0 } }));
+    await h.poll('reading reached the last paragraph', () => h.evaluate(tab, () => window.__highlightLog.some((entry) => entry.place === 'page' && entry.text.startsWith('The last light paragraph'))), 120_000);
+    const log = JSON.parse(await h.evaluate(tab, () => JSON.stringify(window.__highlightLog)));
+    const index = (place, prefix) => log.findIndex((entry) => entry.place === place && entry.text.startsWith(prefix));
+    const shadowAt = index('shadow', 'Shadow text comes before the slot.');
+    const frameAt = index('frame', 'Text inside the frame');
+    const lastAt = index('page', 'The last light paragraph');
+    if (!(shadowAt >= 0 && frameAt > shadowAt && lastAt > frameAt)) throw new Error(`highlight order ${JSON.stringify(log)}`);
+    if (log[frameAt].pageCleared !== true) throw new Error('the page kept its highlight while the frame showed one');
+    if (log.some((entry) => entry.text.includes('Closed shadow text'))) throw new Error('closed shadow text was read');
+    // The cross-origin frame shows the same text; only the same-origin one may be highlighted.
+    const sheets = await h.evaluate(tab, () => document.getElementById('open').shadowRoot.adoptedStyleSheets.length);
+    if (!(sheets > 0)) throw new Error('no ::highlight sheet in the shadow root');
+  }],
   ['a PDF opens in the reader, is extracted and read to the end', async (h) => {
     const url = `${h.origin}/article.pdf`;
     const tab = await h.open(url);

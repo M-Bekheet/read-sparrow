@@ -3,6 +3,7 @@ import { readingRect } from '../session';
 
 function fakeRange(bounding: Partial<DOMRect>, first: Partial<DOMRect> | null): Range {
   return {
+    startContainer: { ownerDocument: null },
     getBoundingClientRect: () => bounding as DOMRect,
     getClientRects: () => (first === null ? [] : [first]) as unknown as DOMRectList,
   } as unknown as Range;

@@ -56,6 +56,12 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- Text in open shadow roots (web components) and in same-origin frames is read where it appears,
+  once, in the page's reading order, and highlighted there; in the article view only those inside
+  the article. Frames from other sites and closed shadow roots are skipped. No new permission: the
+  reading script still runs only in the top frame. Double-click seek, "Read from here" and
+  auto-scroll work in that text too (auto-scroll moves the page, not a frame's own scroll area).
+
 - "Read from here" in the page's right-click menu: starts at the selected text, or at the
   right-clicked spot, and reads on to the end; while reading it jumps there. New permission
   `contextMenus` (`menus` in Firefox), no install warning. Chrome does not tell extensions where

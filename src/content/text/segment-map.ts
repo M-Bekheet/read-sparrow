@@ -9,7 +9,14 @@
  */
 
 import type { Block, SegmentMapLike, Sentence, TextSegment } from './types';
-import { textSlicesInRange, type LiveDomContext } from './dom';
+import { textSlicesInRange } from './dom';
+import type { NormalizedText } from './normalize';
+
+/** Re-reads a block from the live DOM (`LiveDomContext`, or `DomContexts` across shadow roots and frames). */
+export interface BlockReader {
+  refresh(): void;
+  readBlock(element: Element): NormalizedText;
+}
 
 export interface LocatedPosition {
   sentenceId: string;
@@ -97,7 +104,7 @@ function resolveTextPoint(node: Node, offset: number): TextPoint | null {
 
 export class SegmentMap implements SegmentMapLike {
   private readonly document: Document;
-  private readonly dom: LiveDomContext;
+  private readonly dom: BlockReader;
   private readonly blocks: Block[];
   private readonly allSentences: Sentence[];
   private readonly byId = new Map<string, Sentence>();
@@ -112,7 +119,7 @@ export class SegmentMap implements SegmentMapLike {
     document: Document,
     blocks: Block[],
     sentences: Sentence[],
-    dom: LiveDomContext,
+    dom: BlockReader,
   ) {
     this.document = document;
     this.dom = dom;
@@ -175,7 +182,8 @@ export class SegmentMap implements SegmentMapLike {
     if (!start.node.isConnected || !end.node.isConnected) return null;
 
     try {
-      const range = this.document.createRange();
+      // A sentence inside a same-origin frame gets a range from the frame's own document.
+      const range = (start.node.ownerDocument ?? this.document).createRange();
       range.setStart(start.node, start.offset);
       range.setEnd(end.node, end.offset);
       return range;

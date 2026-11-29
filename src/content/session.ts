@@ -38,6 +38,7 @@ import {
   type SyncSettings,
 } from '../shared/settings';
 import { extract, type Extraction, type Sentence } from './text';
+import { focusedFrameDocument, sameOriginFrameDocuments } from './text/embedded';
 import { Highlighter, type HighlightApi } from './highlight/highlighter';
 import {
   DARK_BACKGROUND,
@@ -46,6 +47,8 @@ import {
   schemeForBackground,
 } from './highlight/color';
 import { AutoScroll } from './scroll/auto-scroll';
+import { inTopViewport } from './scroll/frames';
+import type { RectLike } from './scroll/math';
 import { DoubleClickSeek, wordBoundsAt } from './seek/dblclick';
 import { firstSentenceOnScreen, type StartPoint } from './read-from-here';
 import { Player, type PlayerAction } from './ui/player';
@@ -186,11 +189,25 @@ function elementAt(document: Document, x: number, y: number): Element | null {
   }
 }
 
-export function selectionRange(document: Document): Range | null {
+function ownSelectionRange(document: Document): Range | null {
   const selection = document.getSelection();
   if (selection === null || selection.isCollapsed || selection.rangeCount === 0) return null;
   if (selection.toString().trim() === '') return null;
   return selection.getRangeAt(0);
+}
+
+/**
+ * The page's non-empty selection, or else the one in the focused same-origin frame (selecting text
+ * in a frame focuses it), nested frames included.
+ */
+export function selectionRange(document: Document): Range | null {
+  let current: Document | null = document;
+  for (let depth = 0; current !== null && depth < 16; depth += 1) {
+    const range = ownSelectionRange(current);
+    if (range !== null) return range;
+    current = focusedFrameDocument(current);
+  }
+  return null;
 }
 
 function selectionStart(document: Document): StartPoint | null {
@@ -276,6 +293,7 @@ export class Session {
       document: this.document,
       segmentMap: () => this.extraction?.segmentMap ?? null,
       playerHost: () => this.player?.hostElement ?? null,
+      frames: () => sameOriginFrameDocuments(this.document),
       onSeek: (request) => this.handleSeek(request.sentenceId, request.charOffset, request.range),
     });
   }
@@ -1154,7 +1172,7 @@ export class Session {
     const range = this.extraction.segmentMap.rangeFor(this.activeSentenceId);
     if (range === null) return null;
     const rect = range.getBoundingClientRect();
-    return { top: rect.top, bottom: rect.bottom };
+    return inTopViewport({ top: rect.top, bottom: rect.bottom }, range.startContainer.ownerDocument);
   }
 
   private sentenceById(sentenceId: string): Sentence | undefined {
@@ -1308,12 +1326,13 @@ export class Session {
 }
 
 /**
- * The part of a sentence auto-scroll keeps in view. Usually its bounding box; when that is taller
- * than half the window (a sentence running from the bottom of one PDF column to the top of the
- * next spans the whole page), the first line, so the page doesn't jump to the gap between them.
+ * The part of a sentence auto-scroll keeps in view, in the page's viewport (text in a same-origin
+ * frame is offset by the frame's position). Usually its bounding box; when that is taller than half
+ * the window (a sentence running from the bottom of one PDF column to the top of the next spans the
+ * whole page), the first line, so the page doesn't jump to the gap between them.
  */
-export function readingRect(range: Range, viewportHeight: number): DOMRect {
-  const rect = range.getBoundingClientRect();
-  if (rect.height <= viewportHeight / 2) return rect;
-  return range.getClientRects()[0] ?? rect;
+export function readingRect(range: Range, viewportHeight: number): RectLike {
+  const bounding = range.getBoundingClientRect();
+  const rect = bounding.height <= viewportHeight / 2 ? bounding : (range.getClientRects()[0] ?? bounding);
+  return inTopViewport(rect, range.startContainer.ownerDocument);
 }

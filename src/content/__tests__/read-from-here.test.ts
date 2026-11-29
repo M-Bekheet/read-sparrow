@@ -60,12 +60,14 @@ describe('resolveStart', () => {
     expect(resolveStart({ selection: true, frameId: 0 }, sources({}))).toEqual({ kind: 'viewport' });
   });
 
-  it('ignores the top document caret for a right-click inside a frame', () => {
+  it('asks for a caret recorded in a frame when the menu was opened in one', () => {
     const page = loadHtml(ARTICLE);
     const caret = collapsedAt(page.document.getElementById('three')?.firstChild as Text, 3);
-    const contextPoint = vi.fn(() => caret);
+    const contextPoint = vi.fn((inFrame: boolean) => (inFrame ? null : caret));
     expect(resolveStart({ selection: false, frameId: 3 }, sources({ contextPoint }))).toEqual({ kind: 'viewport' });
-    expect(contextPoint).not.toHaveBeenCalled();
+    expect(contextPoint).toHaveBeenLastCalledWith(true);
+    expect(resolveStart({ selection: false, frameId: 0 }, sources({ contextPoint }))).toEqual({ kind: 'caret', range: caret });
+    expect(contextPoint).toHaveBeenLastCalledWith(false);
   });
 
   it('uses the right-clicked element (Firefox), or the caret when it lies inside that element', () => {
@@ -110,18 +112,18 @@ describe('ContextMenuPoint', () => {
 
     rightClick(page, page.document.getElementById('two') as Element);
     expect(caretPositionFromPoint).toHaveBeenCalledWith(30, 40);
-    const range = point.take();
+    const range = point.take(false);
     expect(range?.startContainer).toBe(text);
     expect(range?.startOffset).toBe(9);
-    expect(point.take()).toBeNull();
+    expect(point.take(false)).toBeNull();
 
     rightClick(page, page.document.getElementById('two') as Element);
     now += CONTEXT_POINT_MAX_AGE_MS + 1;
-    expect(point.take()).toBeNull();
+    expect(point.take(false)).toBeNull();
 
     point.detach();
     rightClick(page, page.document.getElementById('two') as Element);
-    expect(point.take()).toBeNull();
+    expect(point.take(false)).toBeNull();
   });
 
   it('ignores right-clicks on the player', () => {
@@ -132,7 +134,7 @@ describe('ContextMenuPoint', () => {
     const point = new ContextMenuPoint({ document: page.document, ignore: () => host });
     point.attach();
     rightClick(page, host);
-    expect(point.take()).toBeNull();
+    expect(point.take(false)).toBeNull();
   });
 
   it('drops the previous caret when a later right-click has none', () => {
@@ -145,7 +147,7 @@ describe('ContextMenuPoint', () => {
     rightClick(page, page.document.getElementById('one') as Element);
     answer = null;
     rightClick(page, page.document.body);
-    expect(point.take()).toBeNull();
+    expect(point.take(false)).toBeNull();
   });
 });
 

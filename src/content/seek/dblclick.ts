@@ -4,6 +4,11 @@
  * The listener only exists while a session owns the page, ignores links, controls, editable text
  * and our own player, resolves the caret with `caretPositionFromPoint` (falling back to the older
  * `caretRangeFromPoint`) and reports the start of the clicked word through the segment map.
+ *
+ * Same-origin frames get their own listener (their events never reach the page). In an open shadow
+ * root the real target comes from `composedPath()`, and the caret from `caretPositionFromPoint`
+ * with the root passed in `shadowRoots`, where the browser supports that option; elsewhere such a
+ * double-click resolves to the host and seeks nothing.
  */
 
 import type { SegmentMapLike } from '../text/types';
@@ -49,10 +54,12 @@ export interface SeekRequest {
   range: Range;
 }
 
+/** By `nodeType`, not `instanceof`: nodes of a same-origin frame come from another window. */
 function toElement(target: EventTarget | null): Element | null {
-  if (target instanceof Element) return target;
-  if (target instanceof Node) return target.parentElement;
-  return null;
+  const node = target as Node | null;
+  if (node === null || typeof node.nodeType !== 'number') return null;
+  if (node.nodeType === 1) return node as Element;
+  return node.parentElement;
 }
 
 /** True when an ancestor is contenteditable (including plaintext-only, excluding ="false"). */
@@ -79,14 +86,21 @@ export function isBlockedSeekTarget(target: EventTarget | null, playerHost: Elem
   return false;
 }
 
-/** Resolves the caret under a viewport point; tolerant of both caret APIs and of missing support. */
-export function caretPointAt(document: Document, x: number, y: number): CaretPoint | null {
+/**
+ * Resolves the caret under a viewport point; tolerant of both caret APIs and of missing support.
+ * `shadowRoots`: open roots the caret may be reported in (otherwise it is retargeted to the host).
+ */
+export function caretPointAt(document: Document, x: number, y: number, shadowRoots: ShadowRoot[] = []): CaretPoint | null {
   const doc = document as Document & {
-    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretPositionFromPoint?: (
+      x: number,
+      y: number,
+      options?: { shadowRoots: ShadowRoot[] },
+    ) => { offsetNode: Node; offset: number } | null;
     caretRangeFromPoint?: (x: number, y: number) => Range | null;
   };
   if (typeof doc.caretPositionFromPoint === 'function') {
-    const position = doc.caretPositionFromPoint(x, y);
+    const position = shadowRoots.length > 0 ? doc.caretPositionFromPoint(x, y, { shadowRoots }) : doc.caretPositionFromPoint(x, y);
     if (position !== null && position !== undefined && position.offsetNode !== null) {
       return { node: position.offsetNode, offset: position.offset };
     }
@@ -127,36 +141,51 @@ export interface DoubleClickSeekOptions {
   /** Null while no session exists (SK-5). */
   segmentMap: () => SegmentMapLike | null;
   playerHost: () => Element | null;
+  /** Same-origin frame documents to listen in as well (looked up on every attach). */
+  frames?: () => Document[];
   /** Called after the caret resolved to a word inside the extracted content. */
   onSeek: (request: SeekRequest) => void;
 }
 
 export class DoubleClickSeek {
   private readonly options: DoubleClickSeekOptions;
-  private attached = false;
+  /** The page and the same-origin frame documents a listener is on. */
+  private listening: Document[] = [];
 
   constructor(options: DoubleClickSeekOptions) {
     this.options = options;
   }
 
+  /** Listens in the page and in its current same-origin frames (again on every call). */
   attach(): void {
-    if (this.attached) return;
-    this.attached = true;
-    this.options.document.addEventListener('dblclick', this.handleDoubleClick);
+    const documents = [this.options.document, ...(this.options.frames?.() ?? [])];
+    for (const document of this.listening) {
+      if (!documents.includes(document)) document.removeEventListener('dblclick', this.handleDoubleClick);
+    }
+    for (const document of documents) {
+      if (!this.listening.includes(document)) document.addEventListener('dblclick', this.handleDoubleClick);
+    }
+    this.listening = documents;
   }
 
   detach(): void {
-    if (!this.attached) return;
-    this.attached = false;
-    this.options.document.removeEventListener('dblclick', this.handleDoubleClick);
+    for (const document of this.listening) document.removeEventListener('dblclick', this.handleDoubleClick);
+    this.listening = [];
   }
 
   private readonly handleDoubleClick = (event: MouseEvent): void => {
     const map = this.options.segmentMap();
     if (map === null) return;
-    if (isBlockedSeekTarget(event.target, this.options.playerHost())) return;
+    // The innermost target, inside open shadow roots too (event.target is retargeted to the host).
+    const path = event.composedPath();
+    const target = path[0] ?? event.target;
+    if (isBlockedSeekTarget(target, this.options.playerHost())) return;
 
-    const point = caretPointAt(this.options.document, event.clientX, event.clientY);
+    // A frame's listener gets coordinates in that frame's viewport.
+    const current = event.currentTarget as Node | null;
+    const document = current?.nodeType === 9 ? (current as Document) : this.options.document;
+    const shadowRoots = path.filter((entry): entry is ShadowRoot => (entry as Node).nodeType === 11 && 'host' in entry);
+    const point = caretPointAt(document, event.clientX, event.clientY, shadowRoots);
     if (point === null) return;
 
     const located = map.locate(point.node, point.offset);

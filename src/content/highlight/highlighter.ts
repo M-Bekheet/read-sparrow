@@ -5,6 +5,13 @@
  * no DOM node, range list or stylesheet is recreated per word. The only style work happens when
  * the sentence changes: the palette is sampled from the block's live background and, if it
  * differs from the current one, the already-adopted stylesheet's rules are replaced.
+ *
+ * Text in a same-origin frame or an open shadow root (text/embedded.ts) needs more than the page's
+ * registry and sheet: highlights are painted from the registry of the range's own document, so each
+ * frame document gets its own "surface" (its window's `CSS.highlights` and `Highlight`, persistent
+ * ranges from that document, the sheet adopted there), and `::highlight()` rules do not reach into
+ * shadow trees, so the sheet is also adopted by each shadow root that holds highlighted text. Only
+ * one surface shows highlights at a time.
  */
 
 import type { SegmentMapLike } from '../text/types';
@@ -51,6 +58,8 @@ export interface HighlighterOptions {
   prefersDark?: () => boolean;
   /** Test seam; defaults to `CSS.highlights` + `new Highlight()`. */
   highlightApi?: HighlightApi | null;
+  /** Test seam for same-origin frame documents; defaults to the frame window's API. */
+  frameHighlightApi?: (document: Document) => HighlightApi | null;
   /** Word + sentence (default), sentence only, or nothing painted. */
   style?: HighlightStyle;
   /** Base highlight color (`#rrggbb`, Settings); omitted means the default violet. */
@@ -77,6 +86,32 @@ function defaultHighlightApi(document: Document): HighlightApi | null {
   return { registry, createHighlight: () => new Ctor() };
 }
 
+/** A same-origin frame's own registry and `Highlight` (painting uses the range's document's registry). */
+function windowHighlightApi(document: Document): HighlightApi | null {
+  const view = document.defaultView as { CSS?: { highlights?: HighlightRegistry }; Highlight?: HighlightCtor } | null;
+  const registry = view?.CSS?.highlights;
+  const Ctor = view?.Highlight;
+  if (registry === undefined || typeof Ctor !== 'function') return null;
+  return { registry, createHighlight: () => new Ctor() };
+}
+
+/** Where highlights of one document are painted. */
+interface Surface {
+  document: Document;
+  sheet: AdoptedStyles;
+  registry: HighlightRegistry | null;
+  sentence: Highlight | null;
+  word: Highlight | null;
+  wordRegisteredAs: string | null;
+  /** Persistent ranges: their boundaries are updated instead of allocating on every word. */
+  sentenceRange: Range | null;
+  wordRange: Range | null;
+}
+
+function isShadowRoot(node: Node): node is ShadowRoot {
+  return node.nodeType === 11 && (node as ShadowRoot).host !== undefined;
+}
+
 function mutationObserverCtor(document: Document): typeof MutationObserver | null {
   const fromWindow = (document.defaultView as { MutationObserver?: typeof MutationObserver } | null)
     ?.MutationObserver;
@@ -91,19 +126,17 @@ export class Highlighter {
   private readonly prefersDark: () => boolean;
   private readonly root: Element | null;
   private readonly api: HighlightApi | null;
+  private readonly frameApi: (document: Document) => HighlightApi | null;
 
-  private sheet: AdoptedStyles | null = null;
-  private registry: HighlightRegistry | null = null;
-  private sentenceHighlight: Highlight | null = null;
-  private wordHighlight: Highlight | null = null;
-  private wordRegisteredAs: string | null = null;
+  /** The page's surface first, then one per same-origin frame document that was painted. */
+  private readonly surfaces = new Map<Document, Surface>();
+  /** The surface showing the current highlights. */
+  private shown: Surface | null = null;
+  private readonly shadowSheets = new Map<ShadowRoot, AdoptedStyles>();
   private observer: MutationObserver | null = null;
   private dirty: DirtySentences;
   private currentSentenceId: string | null = null;
   private currentCss: string | null = null;
-  /** Persistent ranges: their boundaries are updated instead of allocating on every word. */
-  private sentenceRange: Range | null = null;
-  private wordRange: Range | null = null;
   private cssByElement = new WeakMap<Element, string>();
   private base: Rgb | null = null;
   private fallbackCss: string | null = null;
@@ -120,24 +153,15 @@ export class Highlighter {
     this.root = options.root ?? options.document.body;
     this.api =
       options.highlightApi === undefined ? defaultHighlightApi(this.document) : options.highlightApi;
+    this.frameApi = options.frameHighlightApi ?? windowHighlightApi;
     this.dirty = new DirtySentences(this.sentencesByBlock(), this.root);
   }
 
   start(): void {
     if (this.active) return;
     this.active = true;
-    const initialCss = this.defaultPaletteCss();
-    this.currentCss = initialCss;
-    this.sheet = adoptDocumentStyles(this.document, initialCss);
-
-    this.registry = this.api?.registry ?? null;
-    if (this.api !== null) {
-      this.sentenceHighlight = this.api.createHighlight();
-      this.wordHighlight = this.api.createHighlight();
-      this.registry?.set(SENTENCE_HIGHLIGHT, this.sentenceHighlight);
-      this.registry?.set(WORD_HIGHLIGHT, this.wordHighlight);
-      this.wordRegisteredAs = WORD_HIGHLIGHT;
-    }
+    this.currentCss = this.defaultPaletteCss();
+    this.shown = this.createSurface(this.document, this.api);
 
     const Observer = mutationObserverCtor(this.document);
     const target = this.root ?? null;
@@ -149,11 +173,10 @@ export class Highlighter {
         }
         for (const record of records) this.dirty.mark(record.target);
       });
-      this.observer.observe(target, {
-        subtree: true,
-        childList: true,
-        characterData: true,
-      });
+      const options: MutationObserverInit = { subtree: true, childList: true, characterData: true };
+      this.observer.observe(target, options);
+      // Mutations inside shadow roots and frame documents are not part of the root's subtree.
+      for (const tree of this.embeddedTrees()) this.observer.observe(tree, options);
     }
   }
 
@@ -176,14 +199,15 @@ export class Highlighter {
         ? this.resolve(position.sentenceId, position.charStart, position.charEnd)
         : null;
 
+    const surface = this.surfaceFor(sentenceRange);
     if (this.currentSentenceId !== position.sentenceId) {
       this.currentSentenceId = position.sentenceId;
       this.applyPalette(position.sentenceId);
     }
 
-    const paintedSentence = this.copyInto('sentence', sentenceRange);
-    const paintedWord = wordRange === null ? null : this.copyInto('word', wordRange);
-    this.paint(paintedSentence, paintedWord, position.estimated);
+    const paintedSentence = this.copyInto(surface, 'sentence', sentenceRange);
+    const paintedWord = wordRange === null ? null : this.copyInto(surface, 'word', wordRange);
+    this.paint(surface, paintedSentence, paintedWord, position.estimated);
     return { status: 'ok', range: paintedSentence };
   }
 
@@ -195,12 +219,13 @@ export class Highlighter {
   /** Paints a clicked word immediately after a double-click seek (SK-3). */
   showOptimistic(range: Range): void {
     if (!this.active || this.style !== 'word') return;
-    this.sentenceHighlight?.clear();
-    if (this.wordHighlight !== null) {
-      const target = this.copyInto('word', range);
-      this.wordHighlight.clear();
-      this.wordHighlight.add(target);
-      this.registerWord(WORD_HIGHLIGHT);
+    const surface = this.surfaceFor(range);
+    surface.sentence?.clear();
+    if (surface.word !== null) {
+      const target = this.copyInto(surface, 'word', range);
+      surface.word.clear();
+      surface.word.add(target);
+      this.registerWord(surface, WORD_HIGHLIGHT);
     }
   }
 
@@ -216,7 +241,7 @@ export class Highlighter {
       this.applyPalette(this.currentSentenceId);
     } else {
       this.currentCss = this.defaultPaletteCss();
-      this.sheet?.update(this.currentCss);
+      this.updateSheets(this.currentCss);
     }
   }
 
@@ -225,16 +250,16 @@ export class Highlighter {
     if (style === this.style) return;
     this.style = style;
     if (style === 'off') {
-      this.sentenceHighlight?.clear();
-      this.wordHighlight?.clear();
+      this.shown?.sentence?.clear();
+      this.shown?.word?.clear();
     } else if (style === 'sentence') {
-      this.wordHighlight?.clear();
+      this.shown?.word?.clear();
     }
   }
 
   clear(): void {
-    this.sentenceHighlight?.clear();
-    this.wordHighlight?.clear();
+    this.shown?.sentence?.clear();
+    this.shown?.word?.clear();
     this.currentSentenceId = null;
   }
 
@@ -243,31 +268,101 @@ export class Highlighter {
     this.active = false;
     this.observer?.disconnect();
     this.observer = null;
-    this.sentenceHighlight?.clear();
-    this.wordHighlight?.clear();
-    this.registry?.delete(SENTENCE_HIGHLIGHT);
-    this.registry?.delete(WORD_HIGHLIGHT);
-    this.registry?.delete(WORD_ESTIMATED_HIGHLIGHT);
-    this.sheet?.remove();
-    this.sheet = null;
-    this.sentenceHighlight = null;
-    this.wordHighlight = null;
-    this.wordRegisteredAs = null;
+    for (const surface of this.surfaces.values()) {
+      surface.sentence?.clear();
+      surface.word?.clear();
+      surface.registry?.delete(SENTENCE_HIGHLIGHT);
+      surface.registry?.delete(WORD_HIGHLIGHT);
+      surface.registry?.delete(WORD_ESTIMATED_HIGHLIGHT);
+      surface.sheet.remove();
+    }
+    this.surfaces.clear();
+    this.shown = null;
+    for (const sheet of this.shadowSheets.values()) sheet.remove();
+    this.shadowSheets.clear();
     this.currentSentenceId = null;
-    this.sentenceRange = null;
-    this.wordRange = null;
     this.dirty.clearAll();
   }
 
   // --- internals -----------------------------------------------------------------------------
 
-  /** Reuses the persistent range (or creates it once) with the boundaries of `source`. */
-  private copyInto(which: 'sentence' | 'word', source: Range): Range {
-    let range = which === 'sentence' ? this.sentenceRange : this.wordRange;
+  private createSurface(document: Document, api: HighlightApi | null): Surface {
+    const surface: Surface = {
+      document,
+      sheet: adoptDocumentStyles(document, this.currentCss ?? this.defaultPaletteCss()),
+      registry: api?.registry ?? null,
+      sentence: null,
+      word: null,
+      wordRegisteredAs: null,
+      sentenceRange: null,
+      wordRange: null,
+    };
+    if (api !== null) {
+      try {
+        surface.sentence = api.createHighlight();
+        surface.word = api.createHighlight();
+        surface.registry?.set(SENTENCE_HIGHLIGHT, surface.sentence);
+        surface.registry?.set(WORD_HIGHLIGHT, surface.word);
+        surface.wordRegisteredAs = WORD_HIGHLIGHT;
+      } catch {
+        // A frame whose window refuses the API (or went away): its text is read, not painted.
+        surface.sentence = null;
+        surface.word = null;
+      }
+    }
+    this.surfaces.set(document, surface);
+    return surface;
+  }
+
+  /**
+   * The surface for `range`'s document (created on first use for a frame), now the one showing
+   * highlights; and the sheet in the shadow roots that hold the range's ends.
+   */
+  private surfaceFor(range: Range): Surface {
+    const document = range.startContainer.ownerDocument ?? this.document;
+    const surface =
+      this.surfaces.get(document) ??
+      this.createSurface(document, document === this.document ? this.api : this.frameApi(document));
+    if (this.shown !== surface) {
+      this.shown?.sentence?.clear();
+      this.shown?.word?.clear();
+      this.shown = surface;
+    }
+    this.adoptInShadowRoot(range.startContainer);
+    this.adoptInShadowRoot(range.endContainer);
+    return surface;
+  }
+
+  private adoptInShadowRoot(node: Node): void {
+    const root = node.getRootNode();
+    if (!isShadowRoot(root) || this.shadowSheets.has(root)) return;
+    this.shadowSheets.set(root, adoptDocumentStyles(root, this.currentCss ?? this.defaultPaletteCss()));
+  }
+
+  private updateSheets(css: string): void {
+    for (const surface of this.surfaces.values()) surface.sheet.update(css);
+    for (const sheet of this.shadowSheets.values()) sheet.update(css);
+  }
+
+  /** Shadow roots and frame documents that hold extracted blocks. */
+  private embeddedTrees(): Node[] {
+    const trees = new Set<Node>();
+    for (const sentence of this.segmentMap.sentences) {
+      const element = this.segmentMap.blockOf(sentence.id)?.element;
+      const tree = element?.getRootNode();
+      if (tree !== undefined && tree !== this.document) trees.add(tree);
+    }
+    return [...trees];
+  }
+
+  /** Reuses the surface's persistent range (or creates it once) with the boundaries of `source`. */
+  private copyInto(surface: Surface, which: 'sentence' | 'word', source: Range): Range {
+    let range = which === 'sentence' ? surface.sentenceRange : surface.wordRange;
     if (range === null) {
-      range = this.document.createRange();
-      if (which === 'sentence') this.sentenceRange = range;
-      else this.wordRange = range;
+      // From the surface's document: a frame's text never goes into a range of the page.
+      range = surface.document.createRange();
+      if (which === 'sentence') surface.sentenceRange = range;
+      else surface.wordRange = range;
     }
     range.setStart(source.startContainer, source.startOffset);
     range.setEnd(source.endContainer, source.endOffset);
@@ -299,24 +394,24 @@ export class Highlighter {
     return this.segmentMap.rangeFor(sentenceId, charStart, charEnd);
   }
 
-  private paint(sentenceRange: Range, wordRange: Range | null, estimated: boolean): void {
-    if (this.sentenceHighlight !== null) {
-      this.sentenceHighlight.clear();
-      if (this.style !== 'off') this.sentenceHighlight.add(sentenceRange);
+  private paint(surface: Surface, sentenceRange: Range, wordRange: Range | null, estimated: boolean): void {
+    if (surface.sentence !== null) {
+      surface.sentence.clear();
+      if (this.style !== 'off') surface.sentence.add(sentenceRange);
     }
-    if (this.wordHighlight !== null) {
-      this.wordHighlight.clear();
-      if (wordRange !== null && this.style === 'word') this.wordHighlight.add(wordRange);
-      this.registerWord(estimated ? WORD_ESTIMATED_HIGHLIGHT : WORD_HIGHLIGHT);
+    if (surface.word !== null) {
+      surface.word.clear();
+      if (wordRange !== null && this.style === 'word') surface.word.add(wordRange);
+      this.registerWord(surface, estimated ? WORD_ESTIMATED_HIGHLIGHT : WORD_HIGHLIGHT);
     }
   }
 
-  private registerWord(name: string): void {
-    if (this.registry === null || this.wordHighlight === null) return;
-    if (this.wordRegisteredAs === name) return;
-    if (this.wordRegisteredAs !== null) this.registry.delete(this.wordRegisteredAs);
-    this.registry.set(name, this.wordHighlight);
-    this.wordRegisteredAs = name;
+  private registerWord(surface: Surface, name: string): void {
+    if (surface.registry === null || surface.word === null) return;
+    if (surface.wordRegisteredAs === name) return;
+    if (surface.wordRegisteredAs !== null) surface.registry.delete(surface.wordRegisteredAs);
+    surface.registry.set(name, surface.word);
+    surface.wordRegisteredAs = name;
   }
 
   private applyPalette(sentenceId: string): void {
@@ -329,7 +424,7 @@ export class Highlighter {
         const prefersDark = this.prefersDark();
         const background = backgroundColorBehind(
           element,
-          this.document,
+          element.ownerDocument,
           prefersDark ? DARK_BACKGROUND : LIGHT_BACKGROUND,
         );
         const scheme = schemeForBackground(background, prefersDark);
@@ -345,7 +440,7 @@ export class Highlighter {
     const resolved = css ?? this.fallbackCss ?? this.defaultPaletteCss();
     if (resolved !== this.currentCss) {
       this.currentCss = resolved;
-      this.sheet?.update(resolved);
+      this.updateSheets(resolved);
     }
   }
 

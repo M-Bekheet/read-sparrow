@@ -1,10 +1,11 @@
-import { test, expect, chromium, type BrowserContext, type CDPSession, type Page, type Worker } from '@playwright/test';
+import { test, expect, chromium, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Probe } from './isolated-world';
 
 /**
  * "Read from here" end to end (fake-engine build, Chrome).
@@ -15,7 +16,7 @@ import { fileURLToPath } from 'node:url';
  * and content.js, or messages the live content script. Automation cannot grant activeTab either, so
  * this test copy of the build gets `<all_urls>` (the shipped manifest has no host permissions).
  * The injected script lives in the extension's isolated world, which `page.evaluate` cannot see;
- * its test hook is read through that world's CDP execution context (`Probe`).
+ * its test hook is read through that world's CDP execution context (`Probe`, isolated-world.ts).
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -72,44 +73,6 @@ async function shutdown(harness: Harness): Promise<void> {
   await harness.context.close();
   await new Promise<void>((done) => harness.server.close(() => done()));
   await rm(harness.work, { recursive: true, force: true });
-}
-
-interface ExecutionContext {
-  id: number;
-  origin: string;
-  auxData?: { type?: string };
-}
-
-/** Evaluates expressions in the extension's isolated world of a page (where content.js runs). */
-class Probe {
-  private readonly contexts: ExecutionContext[] = [];
-
-  private constructor(
-    private readonly cdp: CDPSession,
-    private readonly extensionId: string,
-  ) {
-    cdp.on('Runtime.executionContextCreated', (event: { context: ExecutionContext }) => this.contexts.push(event.context));
-    cdp.on('Runtime.executionContextsCleared', () => {
-      this.contexts.length = 0;
-    });
-  }
-
-  static async attach(page: Page, extensionId: string): Promise<Probe> {
-    const probe = new Probe(await page.context().newCDPSession(page), extensionId);
-    await probe.cdp.send('Runtime.enable');
-    return probe;
-  }
-
-  async eval<T>(expression: string): Promise<T | null> {
-    const context = this.contexts
-      .filter((candidate) => candidate.auxData?.type === 'isolated' && candidate.origin.includes(this.extensionId))
-      .at(-1);
-    if (context === undefined) return null;
-    const answer = (await this.cdp.send('Runtime.evaluate', { expression, contextId: context.id, returnByValue: true })) as {
-      result: { value?: T };
-    };
-    return answer.result.value ?? null;
-  }
 }
 
 interface Started {

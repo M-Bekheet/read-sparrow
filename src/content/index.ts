@@ -22,6 +22,7 @@ import { getLocalSettings, getSyncSettings } from '../shared/settings';
 import { Session, selectionRange, type SessionSnapshot } from './session';
 import { ContextMenuPoint, firefoxTargetElement, resolveStart, type StartPoint } from './read-from-here';
 import { createContentTransport } from './transport';
+import { sameOriginFrameDocuments } from './text/embedded';
 
 const GLOBAL_KEY = '__readSparrow';
 /**
@@ -207,7 +208,7 @@ function startPoint(request: ReadFromHereRequest): StartPoint {
   return resolveStart(request, {
     selection: () => selectionRange(document),
     targetElement: firefoxTargetElement,
-    contextPoint: () => contextPoint?.take() ?? null,
+    contextPoint: (inFrame) => contextPoint?.take(inFrame) ?? null,
   });
 }
 
@@ -257,7 +258,11 @@ const installTestHook: () => void = __FAKE_ENGINE__ || __TEST_HOOK__
 function install(): void {
   window[GLOBAL_KEY] = { handleAction, stop: () => session?.stopReading() };
   // Chrome does not say where the menu was opened; remember the caret of each right-click here.
-  contextPoint = new ContextMenuPoint({ document, ignore: () => session?.playerHost ?? null });
+  contextPoint = new ContextMenuPoint({
+    document,
+    ignore: () => session?.playerHost ?? null,
+    frames: () => sameOriginFrameDocuments(document),
+  });
   contextPoint.attach();
   installTestHook();
   if (__FAKE_ENGINE__ || __TEST_HOOK__) {

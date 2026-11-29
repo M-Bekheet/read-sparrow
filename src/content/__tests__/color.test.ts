@@ -115,9 +115,9 @@ describe('backgroundColorBehind', () => {
         },
       },
     } as unknown as Document;
-    const inner = { id: 'inner', parentElement: { id: 'outer', parentElement: null } } as unknown as Element;
+    const inner = { id: 'inner', ownerDocument: document, parentElement: null } as unknown as Element;
     // The walk needs Element-shaped nodes with getComputedStyle-compatible ids.
-    const root = { id: 'outer', parentElement: null } as unknown as Element;
+    const root = { id: 'outer', ownerDocument: document, parentElement: null, parentNode: null } as unknown as Element;
     (inner as unknown as { parentElement: Element | null }).parentElement = root;
     expect(backgroundColorBehind(inner, document)).toEqual(
       compositeOver({ r: 255, g: 255, b: 255, a: 0.5 }, rgbOf('rgb(20, 30, 40)')),
@@ -129,7 +129,7 @@ describe('backgroundColorBehind', () => {
       defaultView: { getComputedStyle: () => ({ backgroundColor: 'rgba(0, 0, 0, 0)' }) },
     } as unknown as Document;
     expect(
-      backgroundColorBehind({ parentElement: null } as unknown as Element, document),
+      backgroundColorBehind({ ownerDocument: document, parentElement: null, parentNode: null } as unknown as Element, document),
     ).toBeNull();
   });
 
@@ -139,14 +139,14 @@ describe('backgroundColorBehind', () => {
     } as unknown as Document;
     expect(
       backgroundColorBehind(
-        { parentElement: null } as unknown as Element,
+        { ownerDocument: document, parentElement: null, parentNode: null } as unknown as Element,
         document,
         { r: 0, g: 0, b: 0 },
       ),
     ).toEqual({ r: 0, g: 0, b: 0 });
     expect(
       backgroundColorBehind(
-        { parentElement: null } as unknown as Element,
+        { ownerDocument: document, parentElement: null, parentNode: null } as unknown as Element,
         document,
         { r: 255, g: 255, b: 255 },
       ),

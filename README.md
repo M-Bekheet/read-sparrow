@@ -67,8 +67,11 @@ above about 2.5×.
 **Is there a British English voice?** Not yet: the voice model only has US English voices.
 
 **Which pages can't be read?** The browser's own pages (`chrome://…`, `about:…`), the Chrome Web
-Store and Mozilla's add-on and account sites don't allow extensions. Text inside iframes isn't read
-yet.
+Store and Mozilla's add-on and account sites don't allow extensions. On other pages, frames from
+the same site and open web components are read where they appear; frames from other sites
+(embedded videos, ads, comment widgets) and closed web components can't be read and are skipped.
+Selecting text inside a web component to start there isn't supported yet: right-click it and choose
+**Read from here**, or double-click a word while reading.
 
 **Which PDFs can't be read?** Scanned PDFs without a text layer (there is no OCR),
 password-protected PDFs, and PDFs whose text is stored as outlines or images. PDFs in languages

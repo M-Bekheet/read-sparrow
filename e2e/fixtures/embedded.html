@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Read Sparrow embedded content test</title>
+  </head>
+  <body>
+    <main>
+      <article>
+        <h1>Shadow roots and frames</h1>
+        <p>The first light paragraph sets the scene for a short report about a river town and its mills. It is long enough for the article detector to keep it as prose.</p>
+        <rs-card id="open"><span>Slotted light text is read exactly once.</span></rs-card>
+        <rs-secret id="closed"></rs-secret>
+        <p>The second light paragraph continues the report with the history of the old stone bridge. It also mentions the market that opens every Saturday morning.</p>
+        <iframe id="same" src="embedded-frame.html" title="Same-origin frame" style="width: 100%; height: 120px; border: 0"></iframe>
+        <iframe id="cross" title="Cross-origin frame" style="width: 100%; height: 120px; border: 0"></iframe>
+        <p>The last light paragraph closes the report with a note about the summer festival. Visitors are asked to arrive early because the square fills up quickly.</p>
+      </article>
+    </main>
+    <script>
+      document.getElementById('open').attachShadow({ mode: 'open' }).innerHTML =
+        '<p>Shadow text comes before the slot.</p><p><slot></slot></p><p>Shadow text after the slot ends the card.</p>';
+      document.getElementById('closed').attachShadow({ mode: 'closed' }).innerHTML =
+        '<p>Closed shadow text must never be read.</p>';
+      // The same page under another host name is another origin.
+      const cross = new URL('embedded-frame.html?cross', location.href);
+      cross.hostname = cross.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+      document.getElementById('cross').src = cross.href;
+    </script>
+  </body>
+</html>

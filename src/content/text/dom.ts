@@ -325,7 +325,11 @@ export class LiveDomContext {
    * or code. Walks to the article root (or body) and applies the skip rules on the way.
    */
   blockInfo(node: Text): BlockInfo | null {
-    const parent = node.parentElement;
+    return this.blockInfoFrom(node.parentElement);
+  }
+
+  /** `blockInfo` for content whose parent is `parent` (e.g. text a shadow tree shows at a `<slot>`). */
+  blockInfoFrom(parent: Element | null): BlockInfo | null {
     if (parent === null) return null;
 
     let block: Element | null = null;
@@ -354,6 +358,29 @@ export class LiveDomContext {
   /** True when the text node lives in skipped chrome, is hidden, or is inside a block we omit. */
   isSkipped(node: Text): boolean {
     return this.blockInfo(node) === null;
+  }
+
+  /**
+   * Whether the content inside `host` (an open shadow root, or a same-origin frame's document) can
+   * be read: no skipped ancestor up to the article root/body, and the host itself not skipped. A
+   * frame is judged by its visibility only (its tag is on the skip list for its fallback text).
+   */
+  isHostSkipped(host: Element, frame: boolean): boolean {
+    const hidden =
+      host.hasAttribute('hidden') ||
+      host.getAttribute('aria-hidden')?.trim().toLowerCase() === 'true' ||
+      host.hasAttribute('inert') ||
+      this.isHidden(host);
+    if (frame ? hidden : this.shouldSkip(host)) return true;
+    if (host === this.root) return false;
+    let element = host.parentElement;
+    while (element !== null) {
+      if (this.shouldSkip(element)) return true;
+      if (element === this.root) break;
+      if (element === this.document.body || element === this.document.documentElement) break;
+      element = element.parentElement;
+    }
+    return false;
   }
 
   /** Nearest `lang` attribute that applies to a block, stopping at the article root/body. */

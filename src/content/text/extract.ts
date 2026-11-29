@@ -5,6 +5,9 @@
  *   - `main`: Readability on a clone, mapped back to live DOM text nodes (EX-1).
  *   - `wholePage`: the whole body with the same skip rules, for the EX-5 fallback.
  *   - `selection`: only the blocks touched by the current/explicit selection.
+ *
+ * `main` and `wholePage` also read open shadow roots and same-origin iframes in rendered order
+ * (`embedded.ts`): in `main` mode only those inside the article. A selection stays in the page.
  */
 
 import type {
@@ -30,6 +33,7 @@ import {
   normalizeSlices,
   type NodeSlice,
 } from './normalize';
+import { DomContexts, walkComposed } from './embedded';
 import { detectMainContent } from './readability';
 import { segmentSentences } from './segment';
 import { SegmentMap } from './segment-map';
@@ -153,12 +157,29 @@ export function extract(document: Document, options: ExtractOptions = {}): Extra
     lenient: mode === 'selection',
     wordSet,
   });
+  // Shadow roots and frame documents get their own context (no article root inside them).
+  const contexts = new DomContexts(
+    dom,
+    (tree) => new LiveDomContext(tree.nodeType === 9 ? (tree as Document) : (tree.ownerDocument ?? document), { root: null, wordSet }),
+  );
+  /** May the content behind this shadow host or frame be read (`main`: only inside the article)? */
+  const enter = (host: Element, frame: boolean): boolean => {
+    if (contexts.isEmbedded(host)) return !contexts.forNode(host).isHostSkipped(host, frame);
+    if (mode === 'main' && (root === null || !root.contains(host))) return false;
+    return !dom.isHostSkipped(host, frame);
+  };
   const groups: BlockGroup[] = [];
   const groupsByElement = new Map<Element, BlockGroup>();
 
-  const addSlice = (node: Text, start: number, end: number): void => {
+  const addSlice = (node: Text, start: number, end: number, slot: HTMLSlotElement | null = null): void => {
     if (end <= start) return;
-    const info = dom.blockInfo(node);
+    let info = contexts.forNode(node).blockInfo(node);
+    // Slotted inline text whose own block is outside its shadow host (the article, say) is shown
+    // inside the host's block around the slot: group it there, in reading order.
+    if (info !== null && slot !== null) {
+      const host = (slot.getRootNode() as ShadowRoot).host as Element | undefined;
+      if (host !== undefined && info.element.contains(host)) info = contexts.forNode(slot).blockInfoFrom(slot);
+    }
     if (info === null) return;
     let group = groupsByElement.get(info.element);
     if (group === undefined) {
@@ -178,17 +199,23 @@ export function extract(document: Document, options: ExtractOptions = {}): Extra
 
     // Walk the live body in document order and keep only nodes Readability selected. This keeps
     // visual order even though Readability reparents its clone.
+    // Text behind shadow hosts and frames inside the article is read where it is rendered;
+    // Readability never sees it (it works on a clone without shadow roots or frame documents).
     const scope = document.body ?? document.documentElement;
     if (scope !== null) {
-      forEachTextNode(scope, (node) => {
-        if (titleNodes.has(node)) return;
-        if (main.liveTextNodes.has(node)) addSlice(node, 0, node.data.length);
-      });
+      walkComposed(
+        scope,
+        (node, slot) => {
+          if (titleNodes.has(node)) return;
+          if (main.liveTextNodes.has(node) || contexts.isEmbedded(node)) addSlice(node, 0, node.data.length, slot);
+        },
+        enter,
+      );
     }
   } else if (mode === 'wholePage') {
     const scope = document.body ?? document.documentElement;
     if (scope !== null) {
-      forEachTextNode(scope, (node) => addSlice(node, 0, node.data.length));
+      walkComposed(scope, (node, slot) => addSlice(node, 0, node.data.length, slot), enter);
     }
   } else {
     const range = resolveSelectionRange(document, options.selection);
@@ -210,7 +237,7 @@ export function extract(document: Document, options: ExtractOptions = {}): Extra
       text: normalized.text,
       segments: normalized.segments,
       lang: 'en',
-      langTag: dom.langTagFor(group.element),
+      langTag: contexts.forNode(group.element).langTagFor(group.element),
       langUnsupported: false,
     };
     if (group.headingLevel !== undefined) block.headingLevel = group.headingLevel;
@@ -260,7 +287,7 @@ export function extract(document: Document, options: ExtractOptions = {}): Extra
     }
   }
 
-  const segmentMap = new SegmentMap(document, blocks, sentences, dom);
+  const segmentMap = new SegmentMap(document, blocks, sentences, contexts);
 
   return {
     mode,

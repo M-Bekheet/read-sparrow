@@ -59,10 +59,13 @@ function styleSheetConstructor(document: Document): StyleSheetConstructor | null
 }
 
 /**
- * Adopts `css` on `document.adoptedStyleSheets` and returns a handle to update/remove it. If the
- * environment lacks constructable stylesheets the handle is inert and `available` is false.
+ * Adopts `css` on `target.adoptedStyleSheets` (the page, a same-origin frame's document, or an open
+ * shadow root, whose rules do not see the document's) and returns a handle to update/remove it. If
+ * the environment lacks constructable stylesheets the handle is inert and `available` is false.
  */
-export function adoptDocumentStyles(document: Document, css: string): AdoptedStyles {
+export function adoptDocumentStyles(target: Document | ShadowRoot, css: string): AdoptedStyles {
+  // A constructed sheet can only be adopted in the document it was made for.
+  const document = 'host' in target ? target.ownerDocument : target;
   const Ctor = styleSheetConstructor(document);
   if (Ctor === null) {
     return { update: () => {}, remove: () => {}, available: false };
@@ -72,7 +75,7 @@ export function adoptDocumentStyles(document: Document, css: string): AdoptedSty
   try {
     sheet = new Ctor();
     sheet.replaceSync(css);
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    target.adoptedStyleSheets = [...target.adoptedStyleSheets, sheet];
   } catch {
     return { update: () => {}, remove: () => {}, available: false };
   }
@@ -88,9 +91,7 @@ export function adoptDocumentStyles(document: Document, css: string): AdoptedSty
     },
     remove(): void {
       try {
-        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
-          (candidate) => candidate !== sheet,
-        );
+        target.adoptedStyleSheets = target.adoptedStyleSheets.filter((candidate) => candidate !== sheet);
       } catch {
         // Document is going away; nothing left to clean up.
       }

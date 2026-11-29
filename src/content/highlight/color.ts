@@ -268,10 +268,30 @@ function backgroundColorOf(view: Window, element: Element): string {
 }
 
 /**
+ * The element whose background shows behind `element`: its parent, or across a shadow root its
+ * host, or above a same-origin frame's root element the frame element (a frame document without a
+ * background is transparent).
+ */
+function composedParent(element: Element): Element | null {
+  if (element.parentElement !== null) return element.parentElement;
+  const parent = element.parentNode;
+  if (parent !== null && parent.nodeType === 11) return (parent as ShadowRoot).host ?? null;
+  if (parent !== null && parent.nodeType === 9) {
+    try {
+      return (parent as Document).defaultView?.frameElement ?? null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
  * Walks from `element` up to the first opaque background and composites any translucent layers on
  * top of it. When the page only has translucent backgrounds, they are composited over `fallback`
  * (the caller passes the `prefers-color-scheme` colour). Returns null when the page states no
- * background at all, so the caller can fall back to the media preference.
+ * background at all, so the caller can fall back to the media preference. Each element's style
+ * comes from its own window (text in a same-origin frame).
  */
 export function backgroundColorBehind(
   element: Element | null,
@@ -283,12 +303,12 @@ export function backgroundColorBehind(
   const layers: Rgba[] = [];
   let current: Element | null = element;
   while (current !== null) {
-    const parsed = parseCssColor(backgroundColorOf(view, current));
+    const parsed = parseCssColor(backgroundColorOf(current.ownerDocument.defaultView ?? view, current));
     if (parsed !== null && parsed.a > 0) {
       layers.push(parsed);
       if (parsed.a >= 0.999) break;
     }
-    current = current.parentElement;
+    current = composedParent(current);
   }
   const bottom = layers[layers.length - 1];
   if (bottom === undefined) return null;
