@@ -25,7 +25,8 @@
     "icons": "node scripts/icons.mjs",
     "licenses": "node scripts/build.mjs --licenses-md",
     "docs": "node scripts/privacy-page.mjs",
-    "package": "node scripts/package.mjs"
+    "package": "node scripts/package.mjs",
+    "store-assets": "npm run build:real && node scripts/store-assets.mjs"
   },
   "dependencies": {
     "@mozilla/readability": "0.6.0",

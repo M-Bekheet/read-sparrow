@@ -1,0 +1,103 @@
+% Demo paper for the store screenshot of the PDF reader (store/assets/screenshot-2-pdf.png).
+% A two-column technical note; the numbers are the project's own measurements, as recorded in
+% AGENTS.md (Model / engine decisions).
+%
+% Regenerate (TeX Live): cd store/assets/src && pdflatex paper.tex && rm -f paper.aux paper.log
+\documentclass[10pt,twocolumn]{article}
+\usepackage[letterpaper,margin=19mm,columnsep=7mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage{booktabs}
+\pdfinfoomitdate=1 \pdftrailerid{} \pdfsuppressptexinfo=-1
+\title{\Large\bfseries Natural Speech at Higher Speeds:\\Time-Stretching On-Device Synthesis for Read-Aloud}
+\author{The Read Sparrow project}
+\date{}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Listeners often speed up synthetic speech to get through long documents. A small neural voice
+running in the browser can produce speech faster than real time, but asking the model itself to
+speak faster makes the result much harder to understand. We describe a simpler approach: the voice
+always speaks at its natural pace, and the audio is shortened afterwards with a time-stretching
+method that keeps the pitch. Word timings follow the same scale, so the highlighted word stays in
+step with the voice at any speed.
+\end{abstract}
+
+\section{Introduction}
+Reading aloud is useful in many situations: resting tired eyes, following a text in a second
+language, or working through a reading list during a commute. For long texts, many people prefer a
+faster pace than a voice would naturally use. Cloud voices offer a speed control, but they need the
+text to be sent to a server, which is not acceptable for every document.
+
+A local voice avoids that problem. The model in this note is small enough to download once and run
+on an ordinary laptop processor, and it produces a second of audio in a fraction of a second. The
+remaining question is how to make it speak faster without making it harder to follow.
+
+\section{Background}
+Neural voices of this kind turn a sequence of phonemes into a waveform. Many of them accept a speed
+value that shortens the predicted duration of each sound. At moderate settings this works well, but
+at twice the normal pace and beyond, the voice begins to slur consonants and drop short words.
+
+Time-scale modification takes the opposite route. The audio is produced at its natural pace, then
+cut into short overlapping frames that are placed closer together. Choosing each frame so that its
+waveform lines up with the previous one avoids clicks and keeps the original pitch. This is the
+idea behind waveform-similarity overlap-add, known as WSOLA~\cite{wsola}.
+
+\section{Method}
+Every sentence is synthesized at the voice's natural speed. When the listener chooses a faster
+pace, the audio is shortened with WSOLA using frames of 15 milliseconds. The search window is small
+enough to run in real time inside the browser, on the same worker thread that runs the model.
+
+The model also reports how many audio frames it spent on each phoneme. Adding these durations word
+by word gives the start and end time of every word. After stretching, each time is simply divided
+by the chosen speed. If the timings look implausible, for example when they do not add up to the
+length of the audio, they are discarded and the interface falls back to an estimate based on the
+number of characters in each word.
+
+\section{Evaluation}
+To measure intelligibility, we transcribed the synthesized audio with an automatic speech
+recognizer~\cite{whisper} and counted the words it got wrong. Table~\ref{tab:wer} compares the
+model's own speed setting with time-stretching.
+
+\begin{table}[b]
+\centering
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Language & Speed & Model input & WSOLA \\
+\midrule
+English & 2$\times$ & 15\% & 1.6\% \\
+English & 3$\times$ & 33\% & 3.7\% \\
+Spanish & 1.5$\times$ & 16\% & --- \\
+Spanish & 2$\times$ & --- & 2.6\% \\
+\bottomrule
+\end{tabular}
+\caption{Word error rate of the transcribed audio (--- not measured).}
+\label{tab:wer}
+\end{table}
+
+For English, time-stretching keeps the error rate below four percent even at three times the normal
+pace. The model's own setting already reaches 16 percent for Spanish at one and a half times the
+pace, while time-stretched Spanish stays at 2.6 percent at twice the pace. Compressing Spanish to
+three times the pace is much harder: the error rate rises to about 36 percent.
+
+\section{Discussion}
+The approach has a practical advantage beyond intelligibility. Because the model always runs at the
+same pace, a sentence costs the same to synthesize whatever speed the listener picks. On an
+M-series laptop, the voice needs about 0.12 seconds per second of speech with four threads in
+Chrome and about 0.25 seconds on a single thread in Firefox, so even three times the normal pace
+leaves synthesis ahead of playback.
+
+\section{Conclusion}
+Keeping the voice at its natural pace and stretching the audio afterwards is a small change with a
+large effect. It keeps fast speech clear, keeps the highlighted word in step, and runs entirely on
+the listener's own computer.
+
+\begin{thebibliography}{2}
+\bibitem{wsola} W.~Verhelst and M.~Roelands. An overlap-add technique based on waveform similarity
+(WSOLA) for high quality time-scale modification of speech. In \emph{Proc.\ ICASSP}, 1993.
+\bibitem{whisper} A.~Radford, J.~W. Kim, T.~Xu, G.~Brockman, C.~McLeavey, and I.~Sutskever. Robust
+speech recognition via large-scale weak supervision. In \emph{Proc.\ ICML}, 2023.
+\end{thebibliography}
+
+\end{document}

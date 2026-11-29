@@ -109,7 +109,8 @@ Small promo tile (440×280) `tile-small-440x280.png` and marquee (1400×560)
 
 Promo video: `store/assets/VIDEO.md` (30 s shot list and script).
 
-Take the Firefox screenshots from `dist-firefox/` the same way (AMO accepts 1280×800 too).
+AMO accepts the same 1280×800 images: they show the page only, no browser toolbar, and the player,
+highlights and PDF reader look the same in Firefox.
 
 ## Microsoft Edge Add-ons
 

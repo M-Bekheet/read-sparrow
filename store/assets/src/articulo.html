@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Un sábado en el mercado del puerto · Cuaderno del Sur</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --paper: #fcfbf8;
+        --ink: #1c1d1f;
+        --soft: #5c5f66;
+        --line: #e3e1dc;
+        --accent: #1f6f8b;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --paper: #15171b;
+          --ink: #e6e4df;
+          --soft: #a3a6ad;
+          --line: #2b2e34;
+          --accent: #6cc1dc;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 19px/1.62 Charter, 'Iowan Old Style', Georgia, serif;
+      }
+      .site {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 24px;
+        padding: 18px 40px;
+        border-bottom: 1px solid var(--line);
+        font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      .logo { font: italic 700 22px/1 Charter, Georgia, serif; color: var(--ink); text-decoration: none; }
+      nav { display: flex; gap: 22px; font-size: 14px; }
+      nav a { color: var(--soft); text-decoration: none; }
+      nav a.subscribe { color: var(--accent); font-weight: 600; }
+      main { max-width: 680px; margin: 0 auto; padding: 120px 24px 120px; }
+      .kicker {
+        font: 600 13px/1 ui-sans-serif, system-ui, -apple-system, sans-serif;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
+      h1 { font-size: 44px; line-height: 1.12; letter-spacing: -0.015em; margin: 14px 0 16px; }
+      .dek { font-size: 21px; line-height: 1.45; color: var(--soft); margin: 0 0 22px; }
+      .byline {
+        font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, sans-serif;
+        color: var(--soft);
+        padding-bottom: 26px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 30px;
+      }
+      h2 { font-size: 26px; line-height: 1.25; margin: 40px 0 12px; }
+      p { margin: 0 0 22px; }
+      footer {
+        border-top: 1px solid var(--line);
+        padding: 28px 40px 40px;
+        font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif;
+        color: var(--soft);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site">
+      <a class="logo" href="#">Cuaderno del Sur</a>
+      <nav aria-label="Secciones">
+        <a href="#">Viajes</a>
+        <a href="#">Cocina</a>
+        <a href="#">Cultura</a>
+        <a class="subscribe" href="#">Suscríbete</a>
+      </nav>
+    </header>
+    <main>
+      <article>
+        <div class="kicker">Crónica</div>
+        <h1>Un sábado en el mercado del puerto</h1>
+        <p class="dek">Entre cajas de fruta y conversaciones a media voz, el mercado sigue marcando el ritmo del barrio.</p>
+        <div class="byline">Por Lucía Ferrer · 6 min de lectura</div>
+        <p>
+          El mercado abre a las ocho, pero los primeros puestos empiezan a montarse mucho antes. A
+          esa hora el puerto todavía huele a sal y a café recién hecho, y las gaviotas vigilan desde
+          las farolas con una paciencia que parece profesional.
+        </p>
+        <p>
+          Carmen vende fruta desde hace más de veinte años en el mismo rincón, junto a la escalera
+          de piedra. Coloca las naranjas en pirámides perfectas y conoce a casi todos sus clientes
+          por el nombre. Dice que el secreto no está en el precio, sino en saber recomendar lo que
+          está en su mejor momento.
+        </p>
+        <p>
+          A media mañana el ritmo cambia. Llegan las familias, los turistas con mapas doblados y los
+          vecinos que solo vienen a charlar. Se forman colas delante del puesto de pan, y alguien
+          siempre pregunta si quedan empanadas de atún, aunque la respuesta casi siempre es que no.
+        </p>
+        <h2>Un lugar que no tiene prisa</h2>
+        <p>
+          Lo que más sorprende a quien llega por primera vez es la calma. Nadie parece tener prisa,
+          ni siquiera cuando el mercado está lleno. Los vendedores se toman su tiempo para envolver
+          cada compra y los clientes esperan sin protestar, como si la espera formara parte del
+          paseo.
+        </p>
+        <p>
+          Al mediodía los toldos empiezan a recogerse. Quedan algunas cajas vacías, el sonido de las
+          mangueras limpiando el suelo y el murmullo de los bares cercanos, donde se comenta lo que
+          se ha comprado y lo que se cocinará después. El sábado siguiente, todo volverá a empezar a
+          la misma hora.
+        </p>
+      </article>
+    </main>
+    <footer>Cuaderno del Sur · Crónicas, viajes y cocina de la costa.</footer>
+  </body>
+</html>
