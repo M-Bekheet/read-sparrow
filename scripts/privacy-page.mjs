@@ -1,5 +1,6 @@
 /**
- * Renders PRIVACY.md into docs/privacy.html (published with GitHub Pages) so the hosted policy and
+ * Renders PRIVACY.md into docs/index.html (GitHub Pages serves docs/ at the repository's Pages root,
+ * which is PRIVACY_URL in src/shared/brand.ts) so the hosted policy and
  * the repository copy never drift. Supports the Markdown subset PRIVACY.md uses: headings,
  * paragraphs, bullet/numbered lists, **bold**, `code` and bare URLs.
  */
@@ -88,8 +89,8 @@ ${body}
 </html>
 `;
   await mkdir(join(ROOT, 'docs'), { recursive: true });
-  await writeFile(join(ROOT, 'docs', 'privacy.html'), html);
-  console.log('docs/privacy.html written');
+  await writeFile(join(ROOT, 'docs', 'index.html'), html);
+  console.log('docs/index.html written');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

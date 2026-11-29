@@ -261,7 +261,7 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
         return el('div', { class: 'variant-row', role: 'listitem' }, el('span', { class: 'variant-text' }, label, state), actions);
       }),
     );
-    voices.textContent = 'Includes 10 English and 4 Spanish voices.';
+    voices.textContent = '14 natural voices: 10 US English, 4 Spanish.';
     revision.textContent = `Kitten TTS 2 nano (KittenML, Apache-2.0), revision ${inventory.revision.slice(0, 7)}.`;
   }
 

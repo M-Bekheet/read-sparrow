@@ -8,11 +8,17 @@ All notable changes are listed here. The format follows
 
 ### Changed
 
+- The store name is "Read Sparrow: Offline Text to Speech" (manifest `name`; `short_name` stays
+  "Read Sparrow"), with a new summary. Store, Product Hunt and Show HN copy describe the one-time
+  voice download, and the privacy policy moved to the GitHub Pages root
+  (https://m-bekheet.github.io/read-sparrow/). The settings page lists "14 natural voices: 10 US
+  English, 4 Spanish".
+
 - The voice engine is now Kitten TTS 2 nano (KittenML, Apache-2.0) on ONNX Runtime Web, replacing
   Kokoro-82M. One 42 MB download (instead of 92 MB or 326 MB) covers English and Spanish with 14
-  voices (10 US English, 4 Spanish). It runs on the CPU in both browsers, faster than real time
-  (measured real-time factor 0.12 with 4 threads in Chrome and 0.25 on one thread in Firefox, on an
-  M-series Mac), so first audio arrives in about 1.5 s with the model cached.
+  voices (10 US English, 4 Spanish). It runs on the CPU in both browsers (measured on an M-series
+  Mac: real-time factor 0.12 with 4 threads in Chrome and 0.25 on one thread in Firefox; first
+  audio in about 1.5 s with the model cached).
 - Speed changes keep the voice's pitch and stay intelligible: speech is generated at 1× and
   time-stretched (WSOLA). The full 0.5–3× range now works in both browsers; Spanish above 2.5× is
   hard to follow.

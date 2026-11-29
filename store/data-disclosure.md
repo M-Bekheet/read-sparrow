@@ -16,24 +16,20 @@ Download, from huggingface.co (primary, pinned revision) or raw.githubuserconten
 same files in the project's repository). Each file must match the size and SHA-256 pinned in the
 code. They are read by the bundled ONNX Runtime.
 
-**Data usage: what user data do you collect?** None of the listed categories.
+**Data usage: what user data do you collect?** Tick **Website content** and nothing else.
 
-Reasoning: page and PDF text ("Website content") is processed in memory on the user's device to
-produce speech and is never transmitted, stored or logged. Preferences are stored with
-chrome.storage and synced only by Chrome itself. No data is sent to the developer or any third
-party.
-
-> Judgment call for the publisher: some reviewers expect "Website content" to be ticked whenever an
-> extension reads page text, even locally. If the review asks, tick it and state "processed locally
-> on the device only, never transmitted". Either way the three certifications below hold.
+Explanation (paste where the form asks): "Page and PDF text is processed on the device only, to
+produce speech. It is never transmitted or logged, and it is not kept after reading."
+Preferences are stored with chrome.storage and synced only by Chrome itself. No data is sent to the
+developer or any third party.
 
 **Certifications** (all true):
 - I do not sell or transfer user data to third parties, outside of the approved use cases.
 - I do not use or transfer user data for purposes that are unrelated to my item's single purpose.
 - I do not use or transfer user data to determine creditworthiness or for lending purposes.
 
-**Privacy policy URL**: https://m-bekheet.github.io/read-sparrow/privacy.html (publish
-`docs/privacy.html` with GitHub Pages from the `docs/` folder).
+**Privacy policy URL**: https://m-bekheet.github.io/read-sparrow/ (GitHub Pages from the `docs/`
+folder; `docs/index.html` is the policy, generated from PRIVACY.md by `npm run docs`).
 
 ## Firefox Add-ons (AMO)
 

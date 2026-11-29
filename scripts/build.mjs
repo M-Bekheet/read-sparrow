@@ -397,7 +397,7 @@ async function main() {
     }
   }
   const manifest = JSON.parse(await readFile(join(STATIC, 'manifest.json'), 'utf8'));
-  await writeLicenseFiles(ROOT, DIST, packages, manifest.name);
+  await writeLicenseFiles(ROOT, DIST, packages, manifest.short_name ?? manifest.name);
   if (LICENSES_MD) await writeMarkdown(ROOT, packages);
   await assertNoRemoteCodeHosts();
   if (!FAKE_ENGINE) await assertOrtRuntimeBundled();

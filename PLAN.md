@@ -4,6 +4,11 @@ Status: **implemented on `release/v1.0`** (approved with D1 GPL-3.0-or-later, D3
 on WebGPU only, D5 commits, D6 q8 vs fp32). Commit 10 (shared design tokens for the player) was cut
 and moved to ROADMAP.md. Still manual: PERF.md headed runs, the reading corpus, store screenshots.
 
+> **Historical document.** This plan was written for the Kokoro-82M engine. Kokoro was later
+> replaced by Kitten TTS 2 nano (one 42 MB download, WASM only, 14 voices: 10 US English, 4
+> Spanish, up to 3×), so the model sizes, WebGPU path, backend choice and 2× cap below no longer
+> apply. The current design is in AGENTS.md and CHANGELOG.md.
+
 Time box: about 2 weekends of evening work. I count that as **~24 hours**. Every commit below has an
 estimate. Anything outside the box is in "Moved to ROADMAP.md" at the end.
 

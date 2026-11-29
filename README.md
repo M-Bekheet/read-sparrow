@@ -11,8 +11,8 @@ English and Spanish. The text of the pages and documents you listen to never lea
 
 ## Features
 
-- **Natural voices, offline.** 14 voices (10 US English, 4 Spanish). After the one-time 42 MB
-  download, reading works without a network connection.
+- **14 natural voices: 10 US English, 4 Spanish.** After the one-time 42 MB voice download,
+  reading works without a network connection.
 - **Follows along.** Highlights the current sentence and word in the color you pick, scrolls with
   the reading, and stops scrolling when you scroll yourself until you press **Follow reading**. Double-click any word to jump there.
 - **Reads the article, not the menus.** Finds the main content of the page; select text first to
@@ -21,8 +21,8 @@ English and Spanish. The text of the pages and documents you listen to never lea
   voice keeps its pitch), and
   keyboard control (Space, ←/→, Esc). Your keyboard's media keys work while reading. Drag it
   anywhere; it follows your light or dark theme.
-- **You choose the download.** Nothing is downloaded until you agree. The 42 MB model runs on the
-  CPU of any modern computer, faster than real time; no GPU needed. Cancel or delete it in Settings.
+- **You choose the download.** Nothing is downloaded until you agree. The 42 MB voice runs on the
+  CPU; no GPU needed. Cancel or delete it in Settings.
 - **PDFs too.** Click the icon on a PDF and it opens in Read Sparrow's PDF reader, which shows the
   pages exactly as they look and highlights the words on the page as they are read. Local PDF files
   open from the reader's file picker or by drag and drop.
@@ -40,7 +40,7 @@ English and Spanish. The text of the pages and documents you listen to never lea
 | | Chrome (and Edge, Brave: best effort) | Firefox |
 | --- | --- | --- |
 | Minimum version | 126 | 140 (desktop; Android is not supported) |
-| Voice engine (CPU, WebAssembly) | up to 4 threads | **one thread** (Firefox does not isolate extension pages); still faster than real time on a recent CPU |
+| Voice engine (CPU, WebAssembly) | up to 4 threads | **one thread** (Firefox does not isolate extension pages) |
 | Web pages | yes | yes |
 | PDFs from websites | yes, no extra permission | yes, after allowing that site once |
 | Local PDF files | reader file picker / drag and drop | reader file picker / drag and drop |
@@ -78,8 +78,9 @@ sentence they interrupt and footnotes at the end of their page. Unusual layouts 
 slides) can still come out in an odd order. Very large PDFs take a moment to prepare (the text of
 every page is extracted before reading starts; about 1.5 seconds for 300 pages).
 
-**Does it send anything anywhere?** It downloads the model and voices from huggingface.co, and, in
-the PDF reader, the PDF you are looking at from its own site. Nothing else. Your settings sync
+**Does it send anything anywhere?** No. After you agree, it downloads the voice once from
+huggingface.co, or from this repository's copy (raw.githubusercontent.com) if that fails; in the PDF
+reader it fetches the PDF you are looking at from its own site. Nothing else. Your settings sync
 through your browser account if browser sync is on.
 
 ## Build
@@ -99,7 +100,7 @@ npm run watch              # rebuild on change
 npm run package            # release/: Chrome zip, Firefox zip, AMO source zip (runs web-ext lint)
 npm run lint:firefox       # web-ext lint on the Firefox build
 npm run licenses           # regenerate THIRD_PARTY_LICENSES.md
-npm run docs               # regenerate docs/privacy.html from PRIVACY.md
+npm run docs               # regenerate docs/index.html (the hosted privacy policy) from PRIVACY.md
 ```
 
 Load it in **Chrome**: `chrome://extensions` → Developer mode → **Load unpacked** → `dist/`.

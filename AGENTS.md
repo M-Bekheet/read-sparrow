@@ -189,7 +189,7 @@ voices, default voice). Only `en` and `es`. Kitten's voices: 10 US English (defa
   `phonemizer` bundles eSpeak NG. New dependencies must have a license on the allow list in
   `scripts/licenses.mjs`; the build generates `dist/third-party-licenses.html` from esbuild's
   metafile and `npm run licenses` refreshes `THIRD_PARTY_LICENSES.md`.
-- `PERMISSIONS.md`, `PRIVACY.md` (rendered to `docs/privacy.html` by `npm run docs`) and
+- `PERMISSIONS.md`, `PRIVACY.md` (rendered to `docs/index.html`, the GitHub Pages root, by `npm run docs`) and
   `store/data-disclosure.md` must stay true. Adding a permission or a network call means updating them.
 - The build fails if a bundle references a code CDN (MV3 remote-code rule).
 

@@ -55,7 +55,8 @@ test('unpacked extension registers its MV3 service worker', async () => {
 
     const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.name).toBe('Read Sparrow');
+    expect(manifest.name).toBe('Read Sparrow: Offline Text to Speech');
+    expect(manifest.short_name).toBe('Read Sparrow');
     expect(manifest.minimum_chrome_version).toBe('126');
     expect(manifest.permissions).toEqual(PERMISSIONS);
     expect(manifest.host_permissions).toBeUndefined();
