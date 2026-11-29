@@ -131,6 +131,8 @@ class FakeEnginePort implements EnginePort {
   readonly loadErrors: EngineError[] = [];
   /** Called for each synthesis request before its result is produced (RTF simulation). */
   onSynthesize: ((request: PendingSynthesis) => void) | null = null;
+  /** The worker's own synthesis time sent with each result (absent: like an older worker). */
+  synthesisMs: number | undefined = undefined;
 
   post(message: unknown): void {
     const request = message as PostedRequest;
@@ -196,6 +198,7 @@ class FakeEnginePort implements EnginePort {
       generationId: job.generationId,
       jobId: job.jobId,
       result,
+      ...(this.synthesisMs === undefined ? {} : { synthesisMs: this.synthesisMs }),
     });
   }
 
@@ -1132,6 +1135,55 @@ describe('controller: errors and recovery', () => {
     await h.flush(40);
 
     expect(h.notices()).toContain('slowDevice');
+    expect(h.notices().filter((kind) => kind === 'slowDevice')).toHaveLength(1);
+    controller.dispose();
+  });
+
+  /** A controller whose engine answers after `queueMs` of wall time, reporting `synthesisMs`. */
+  async function timedController(queueMs: number, synthesisMs: number): Promise<{ h: Harness; controller: PlaybackController }> {
+    const h = await createHarness();
+    let wall = 1_000;
+    const controller = new PlaybackController({
+      emit: (event) => h.events.push(event),
+      createEngine: () => {
+        const port = new FakeEnginePort();
+        port.device = 'wasm';
+        port.synthesisMs = synthesisMs;
+        port.onSynthesize = () => {
+          wall += queueMs;
+        };
+        h.ports.push(port);
+        return port;
+      },
+      createAudioContext: () => h.ctx,
+      settings: {
+        load: async () => ({ sync: h.settings.sync, local: { ...DEFAULT_LOCAL_SETTINGS, backend: 'wasm' } }),
+        save: async () => {},
+      },
+      now: () => wall,
+      config: { ...DEFAULT_CONTROLLER_CONFIG, requestDelayMs: 0 },
+    });
+    controller.handleCommand({
+      type: 'startSession',
+      sessionId: SESSION,
+      generationId: 0,
+      sentences: SENTENCES,
+      startSentence: 0,
+      startChar: 0,
+    });
+    await h.flush(40);
+    return { h, controller };
+  }
+
+  it('measures engine speed by the worker\'s synthesis time, not the wait behind look-ahead jobs', async () => {
+    // Every result arrives 20 s after its request (queued), but the engine took 50 ms for it.
+    const { h, controller } = await timedController(20_000, 50);
+    expect(h.notices()).not.toContain('slowDevice');
+    controller.dispose();
+  });
+
+  it('still warns when the worker itself synthesizes slower than real time', async () => {
+    const { h, controller } = await timedController(0, 60_000);
     expect(h.notices().filter((kind) => kind === 'slowDevice')).toHaveLength(1);
     controller.dispose();
   });

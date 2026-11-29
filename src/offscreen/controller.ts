@@ -1152,24 +1152,25 @@ export class PlaybackController {
     synthesisMs?: number,
   ): void {
     if (!(duration > 0)) return;
-    const wall = (this.now() - info.startedAt) / 1000;
-    if (!Number.isFinite(wall) || wall < 0) return;
-    const ratio = wall / duration;
+    // The worker's own timing: the request-to-result time also covers waiting behind look-ahead
+    // jobs, which says nothing about engine speed (three queued short sentences would otherwise
+    // look "slower than real time" on a fast machine).
+    const measured =
+      synthesisMs !== undefined && Number.isFinite(synthesisMs) && synthesisMs >= 0
+        ? synthesisMs / 1000
+        : (this.now() - info.startedAt) / 1000;
+    if (!Number.isFinite(measured) || measured < 0) return;
+    const ratio = measured / duration;
     this.rtfSamples.push(ratio);
     if (this.rtfSamples.length > 3) this.rtfSamples.shift();
     if (__TEST_HOOK__) {
-      // Prefer the worker's own timing: the request-to-result time includes look-ahead queueing.
-      const measured =
-        synthesisMs !== undefined && Number.isFinite(synthesisMs) && synthesisMs >= 0
-          ? synthesisMs / 1000
-          : wall;
       this.onSynthesisStats?.({
         device: this.engineDevice,
         lang,
         voice: this.voiceFor(lang),
         wallSeconds: measured,
         audioSeconds: duration,
-        rtf: measured / duration,
+        rtf: ratio,
         timed,
         isolated: typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated,
       });

@@ -329,9 +329,9 @@ export interface EngineResultEvent extends Scope {
   jobId: string;
   result: SynthesisResult;
   /**
-   * TEST_HOOK builds only: wall time this synthesis took inside the worker, queue wait excluded.
-   * The controller's request-to-result time also covers look-ahead queueing, which is not a
-   * measure of engine speed (M0 RTF).
+   * Wall time this synthesis took inside the worker, queue wait excluded: the controller's
+   * real-time factor (slow-device notice, M0 RTF). Its own request-to-result time also covers
+   * look-ahead queueing, which is not a measure of engine speed. Optional for older workers.
    */
   synthesisMs?: number;
 }
