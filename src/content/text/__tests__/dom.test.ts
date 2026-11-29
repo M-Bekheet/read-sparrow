@@ -22,6 +22,9 @@ describe('chrome id/class heuristic', () => {
       'relatedPosts',
       'cookieBanner',
       'sidebar',
+      'widget widget_text',
+      'widget-area',
+      'widgetArea',
     ]) {
       expect(matches(className), className).toBe(true);
     }
@@ -39,5 +42,19 @@ describe('chrome id/class heuristic', () => {
       expect(matches(className), className).toBe(false);
     }
     expect(matches('', 'shared-deck')).toBe(false);
+  });
+
+  it('does not treat a page builder\'s widget wrappers as chrome', () => {
+    // Elementor wraps every content block in these; `widget` only counts as a class name's head.
+    for (const className of [
+      'elementor-widget-container',
+      'elementor-widget-wrap elementor-element-populated',
+      'elementor-element elementor-widget elementor-widget-text-editor',
+      'panel-widget-style',
+    ]) {
+      expect(matches(className), className).toBe(false);
+    }
+    // Other chrome words in a page builder's class names still count.
+    expect(matches('elementor-widget elementor-widget-share-buttons')).toBe(true);
   });
 });

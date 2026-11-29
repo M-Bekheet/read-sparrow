@@ -256,3 +256,21 @@ describe('shared deck page', () => {
     expectDescriptionBetweenHeadings(extraction);
   });
 });
+
+describe('Elementor pages (every block in `elementor-widget` wrappers)', () => {
+  const PARAGRAPHS = ['Quiero ayudarte a que aprendas', 'El uso de estrategias', 'Cada estudiante tiene'];
+
+  it('reads the paragraphs in main-content mode', () => {
+    const extraction = extract(loadFixture('elementor-page.html'), { mode: 'main' });
+    expect(extraction.noMainContent).toBe(false);
+    const text = allSentenceText(extraction);
+    for (const needle of PARAGRAPHS) expect(text).toContain(needle);
+  });
+
+  it('reads the paragraphs but not the WordPress sidebar widget in whole-page mode', () => {
+    const extraction = extract(loadFixture('elementor-page.html'), { mode: 'wholePage' });
+    const text = allSentenceText(extraction);
+    for (const needle of PARAGRAPHS) expect(text).toContain(needle);
+    expect(text).not.toContain('boletín');
+  });
+});

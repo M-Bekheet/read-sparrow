@@ -540,23 +540,34 @@ export class LiveDomContext {
  * description) is prose, while `share-buttons` and `shareButtons` are widgets. Matching a chrome
  * word as a prefix of a longer word also swallowed ordinary words (`shared`, `socialist`,
  * `relatedness`), so words are split at separators and camel-case humps first.
+ *
+ * `widget` only counts as the first word of a class name or id (WordPress sidebar widgets:
+ * `widget`, `widget_text`, `widget-area`). After another word it is a page builder's name for any
+ * content block: Elementor wraps every paragraph in `elementor-widget-container`, and skipping it
+ * dropped every word of the page.
  */
 export function matchesChromeHeuristic(element: Element): boolean {
   const id = element.getAttribute('id') ?? '';
   const className = element.getAttribute('class') ?? '';
   if (id.length === 0 && className.length === 0) return false;
 
-  const words = `${id} ${className}`.replace(WORD_BOUNDARY_RE, ' ');
-  const raw = words.toLowerCase();
+  const raw = `${id} ${className}`.replace(WORD_BOUNDARY_RE, ' ').toLowerCase();
   // Layout modifiers such as "has-sidebar" or "ad-free" describe the page, not chrome content.
   const layoutSidebar = /(?:has|with|without|no)[-_ ]sidebar/iu.test(raw);
   const adFree = /(?:^|[^\p{L}\p{N}])(?:ad|ads|advert\p{L}*)[-_ ]free(?:[^\p{L}\p{N}]|$)/iu.test(raw);
 
-  for (const token of raw.split(TOKEN_SPLIT_RE)) {
-    if (token.length === 0) continue;
-    if (token === 'sidebar' && layoutSidebar) continue;
-    if (adFree && (token === 'ad' || token === 'ads' || token.startsWith('advert'))) continue;
-    if (CHROME_TOKENS.has(token)) return true;
+  for (const name of `${id} ${className}`.split(/\s+/u)) {
+    const tokens = name.replace(WORD_BOUNDARY_RE, ' ').toLowerCase().split(TOKEN_SPLIT_RE);
+    let first = true;
+    for (const token of tokens) {
+      if (token.length === 0) continue;
+      const head = first;
+      first = false;
+      if (token === 'sidebar' && layoutSidebar) continue;
+      if (adFree && (token === 'ad' || token === 'ads' || token.startsWith('advert'))) continue;
+      if (token === 'widget' && !head) continue;
+      if (CHROME_TOKENS.has(token)) return true;
+    }
   }
   return false;
 }

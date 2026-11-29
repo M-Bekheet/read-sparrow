@@ -17,7 +17,8 @@ First public release, for Chrome (126+) and Firefox (140+ on desktop).
 - Speed from 0.5× to 3× without changing the voice's pitch: speech is generated at 1× and
   time-stretched (WSOLA). Spanish above 2.5× is hard to follow.
 - Main-content extraction, read selection only, and "Read from here" in the right-click menu (also
-  on links and inside frames).
+  on links and inside frames). Pages built with page builders such as Elementor (WordPress) are
+  read: their content wrappers are no longer mistaken for sidebar widgets.
 - Text in open shadow roots (web components) and in same-origin frames is read where it appears,
   in the page's reading order, and highlighted there. Frames from other origins and closed shadow
   roots are skipped. Inside web components, double-click and the right-click spot need Chrome 128
