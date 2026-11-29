@@ -5,7 +5,7 @@
  */
 
 import { CONTACT_URL, REPO_URL } from './brand';
-import { storeReviewUrl } from './platform';
+import { reviewStore, storeReviewUrl, type NavigatorHints } from './platform';
 
 export interface Diagnostics {
   version: string;
@@ -68,11 +68,16 @@ export function isSuccessfulSession(input: { finished: boolean; listenedSeconds:
   return input.finished || input.listenedSeconds >= SUCCESS_LISTEN_SECONDS;
 }
 
-/** Shown once, ever, after the third successful session. */
-export function shouldShowRatingPrompt(state: { successfulSessions: number; ratingPromptDone: boolean }): boolean {
-  return !state.ratingPromptDone && state.successfulSessions >= RATING_PROMPT_AFTER;
+/**
+ * Shown once, ever, after the third successful session, and only when there is a store listing to
+ * rate it on (`canRate`: not in Edge until its listing ID is set). Without one the prompt is not
+ * used up, so it can still appear once a later version knows the listing.
+ */
+export function shouldShowRatingPrompt(state: { successfulSessions: number; ratingPromptDone: boolean; canRate: boolean }): boolean {
+  return state.canRate && !state.ratingPromptDone && state.successfulSessions >= RATING_PROMPT_AFTER;
 }
 
-export function storeUrl(extensionId: string): string {
-  return storeReviewUrl(extensionId);
+/** The review page of the store this browser installs from; null when there is none (Edge, for now). */
+export function storeUrl(nav: NavigatorHints, extensionId: string): string | null {
+  return storeReviewUrl(reviewStore(nav), extensionId);
 }

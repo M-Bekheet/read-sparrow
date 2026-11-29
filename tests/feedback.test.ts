@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { STORE_NAMES, isEdge, reviewStore, storeReviewUrl } from '../src/shared/platform';
 import {
   browserVersion,
   contactUrl,
@@ -43,12 +44,42 @@ describe('rating prompt', () => {
   });
 
   it('shows once after three successful sessions', () => {
-    expect(shouldShowRatingPrompt({ successfulSessions: 2, ratingPromptDone: false })).toBe(false);
-    expect(shouldShowRatingPrompt({ successfulSessions: 3, ratingPromptDone: false })).toBe(true);
-    expect(shouldShowRatingPrompt({ successfulSessions: 9, ratingPromptDone: true })).toBe(false);
+    expect(shouldShowRatingPrompt({ successfulSessions: 2, ratingPromptDone: false, canRate: true })).toBe(false);
+    expect(shouldShowRatingPrompt({ successfulSessions: 3, ratingPromptDone: false, canRate: true })).toBe(true);
+    expect(shouldShowRatingPrompt({ successfulSessions: 9, ratingPromptDone: true, canRate: true })).toBe(false);
   });
 
-  it('links to the store reviews', () => {
-    expect(storeUrl('abc')).toBe('https://chromewebstore.google.com/detail/abc/reviews');
+  it('is never shown without a store listing to rate on', () => {
+    expect(shouldShowRatingPrompt({ successfulSessions: 3, ratingPromptDone: false, canRate: false })).toBe(false);
+    expect(shouldShowRatingPrompt({ successfulSessions: 30, ratingPromptDone: false, canRate: false })).toBe(false);
+  });
+});
+
+const CHROME_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const EDGE_UA = `${CHROME_UA} Edg/131.0.2903.70`;
+
+describe('store review links', () => {
+  it('recognises Edge from client hints or the UA string, and nothing else', () => {
+    expect(isEdge({ userAgentData: { brands: [{ brand: 'Chromium', version: '131' }, { brand: 'Microsoft Edge', version: '131' }] } })).toBe(true);
+    expect(isEdge({ userAgent: EDGE_UA })).toBe(true);
+    expect(isEdge({ userAgent: CHROME_UA, userAgentData: { brands: [{ brand: 'Google Chrome', version: '131' }] } })).toBe(false);
+    expect(isEdge({ userAgent: 'Mozilla/5.0 Chrome/131.0 Safari/537.36 Edge-Cloud/1' })).toBe(false);
+    expect(isEdge({})).toBe(false);
+  });
+
+  it('keeps Chrome on the Chrome Web Store reviews', () => {
+    expect(reviewStore({ userAgent: CHROME_UA })).toBe('chrome');
+    expect(storeUrl({ userAgent: CHROME_UA }, 'abc')).toBe('https://chromewebstore.google.com/detail/abc/reviews');
+  });
+
+  it('sends Edge to its own listing, and nowhere while the listing ID is unset', () => {
+    expect(reviewStore({ userAgent: EDGE_UA })).toBe('edge');
+    expect(storeUrl({ userAgent: EDGE_UA }, 'abc')).toBeNull();
+    expect(storeReviewUrl('edge', 'abc', 'edgeproductid123')).toBe('https://microsoftedge.microsoft.com/addons/detail/edgeproductid123');
+    expect(STORE_NAMES.edge).toBe('Edge Add-ons');
+  });
+
+  it('keeps Firefox on its AMO reviews page', () => {
+    expect(storeReviewUrl('firefox', 'ignored')).toBe('https://addons.mozilla.org/firefox/addon/read-sparrow/reviews/');
   });
 });

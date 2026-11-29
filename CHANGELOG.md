@@ -51,6 +51,9 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- Edge: the one-time rating prompt sends Edge users to the Edge Add-ons listing instead of the
+  Chrome Web Store. It stays off in Edge until the listing ID is set (`EDGE_ADDONS_LISTING_ID`).
+
 - Chrome: a toolbar click or the shortcut on a local PDF asks for permission to open local files
   right away and opens the reader; when Chrome cannot ask from the click, the reader offers one
   "Allow reading this PDF" button (also used for site PDFs that cannot be copied from the tab).

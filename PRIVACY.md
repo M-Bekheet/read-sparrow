@@ -70,8 +70,9 @@ time.
 ## Links you choose to open
 
 The settings page has links to report a bug on GitHub, open a contact form, visit the developer's
-website, buy the developer a coffee, or rate the extension on the Chrome Web Store or Firefox Add-ons. They open
-normal web pages, governed by those sites' own privacy policies. A bug report link pre-fills only
+website, or buy the developer a coffee. After a few listening sessions the player may once suggest
+rating the extension on the store it came from (Chrome Web Store, Edge Add-ons or Firefox
+Add-ons). These links open normal web pages, governed by those sites' own privacy policies. A bug report link pre-fills only
 the extension version, browser version and speech backend; you can edit it before submitting.
 
 ## Data sharing and sale

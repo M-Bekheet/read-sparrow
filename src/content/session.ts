@@ -483,11 +483,16 @@ export class Session {
     void this.countSuccessfulSession();
   }
 
+  /** The store review page for this browser; null in Edge until its listing ID is set. */
+  private reviewUrl(): string | null {
+    return storeUrl(this.window.navigator, chrome.runtime.id);
+  }
+
   private async countSuccessfulSession(): Promise<void> {
     try {
       const local = await getLocalSettings();
       const next = { successfulSessions: local.successfulSessions + 1, ratingPromptDone: local.ratingPromptDone };
-      if (shouldShowRatingPrompt(next)) {
+      if (shouldShowRatingPrompt({ ...next, canRate: this.reviewUrl() !== null })) {
         next.ratingPromptDone = true;
         this.ratingPrompt = true;
       }
@@ -639,11 +644,13 @@ export class Session {
         // Content scripts cannot open the options page themselves; the service worker can.
         void chrome.runtime.sendMessage({ channel: OPEN_OPTIONS_CHANNEL }).catch(() => {});
         break;
-      case 'rate':
+      case 'rate': {
         this.ratingPrompt = false;
-        this.window.open(storeUrl(chrome.runtime.id), '_blank', 'noopener');
+        const url = this.reviewUrl();
+        if (url !== null) this.window.open(url, '_blank', 'noopener');
         this.render();
         break;
+      }
       case 'dismissRating':
         this.ratingPrompt = false;
         this.render();

@@ -111,6 +111,13 @@ Promo video: `store/assets/VIDEO.md` (30 s shot list and script).
 
 Take the Firefox screenshots from `dist-firefox/` the same way (AMO accepts 1280×800 too).
 
+## Microsoft Edge Add-ons
+
+Upload the Chrome zip (`release/read-sparrow-<version>-chrome.zip`) with the same text and images.
+Edge assigns its own product ID; once the listing exists, put it in `EDGE_ADDONS_LISTING_ID`
+(`src/shared/platform.ts`). Until then the player never asks Edge users for a rating (it would have
+nowhere to send them); Chrome and Firefox are not affected.
+
 ## Firefox Add-ons (AMO) fields
 
 - **Name**: Read Sparrow: Offline Text to Speech · **Summary** (max 250): use the short
