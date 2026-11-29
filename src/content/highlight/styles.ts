@@ -44,6 +44,11 @@ export function highlightStyles(palette: HighlightPalette): string {
 export interface AdoptedStyles {
   /** Replaces the rules of the already-adopted sheet (no re-adoption, no layout work). */
   update(css: string): void;
+  /**
+   * Adopts the sheet again if it is no longer adopted: a page (or a web component, in its shadow
+   * root) may assign a new `adoptedStyleSheets` array that leaves ours out.
+   */
+  ensure(): void;
   remove(): void;
   /** False when the environment has no constructable stylesheets (unit tests, old browsers). */
   readonly available: boolean;
@@ -68,7 +73,7 @@ export function adoptDocumentStyles(target: Document | ShadowRoot, css: string):
   const document = 'host' in target ? target.ownerDocument : target;
   const Ctor = styleSheetConstructor(document);
   if (Ctor === null) {
-    return { update: () => {}, remove: () => {}, available: false };
+    return { update: () => {}, ensure: () => {}, remove: () => {}, available: false };
   }
 
   let sheet: CSSStyleSheet;
@@ -77,7 +82,7 @@ export function adoptDocumentStyles(target: Document | ShadowRoot, css: string):
     sheet.replaceSync(css);
     target.adoptedStyleSheets = [...target.adoptedStyleSheets, sheet];
   } catch {
-    return { update: () => {}, remove: () => {}, available: false };
+    return { update: () => {}, ensure: () => {}, remove: () => {}, available: false };
   }
 
   return {
@@ -87,6 +92,13 @@ export function adoptDocumentStyles(target: Document | ShadowRoot, css: string):
         sheet.replaceSync(next);
       } catch {
         // A malformed rule must never break highlighting or playback.
+      }
+    },
+    ensure(): void {
+      try {
+        if (!target.adoptedStyleSheets.includes(sheet)) target.adoptedStyleSheets = [...target.adoptedStyleSheets, sheet];
+      } catch {
+        // Document is going away.
       }
     },
     remove(): void {

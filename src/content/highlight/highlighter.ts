@@ -11,7 +11,8 @@
  * frame document gets its own "surface" (its window's `CSS.highlights` and `Highlight`, persistent
  * ranges from that document, the sheet adopted there), and `::highlight()` rules do not reach into
  * shadow trees, so the sheet is also adopted by each shadow root that holds highlighted text. Only
- * one surface shows highlights at a time.
+ * one surface shows highlights at a time. A page or component may replace its `adoptedStyleSheets`
+ * array, so each paint checks that the sheet is still adopted there (and adopts it again).
  */
 
 import type { SegmentMapLike } from '../text/types';
@@ -328,6 +329,7 @@ export class Highlighter {
       this.shown?.word?.clear();
       this.shown = surface;
     }
+    surface.sheet.ensure();
     this.adoptInShadowRoot(range.startContainer);
     this.adoptInShadowRoot(range.endContainer);
     return surface;
@@ -335,8 +337,10 @@ export class Highlighter {
 
   private adoptInShadowRoot(node: Node): void {
     const root = node.getRootNode();
-    if (!isShadowRoot(root) || this.shadowSheets.has(root)) return;
-    this.shadowSheets.set(root, adoptDocumentStyles(root, this.currentCss ?? this.defaultPaletteCss()));
+    if (!isShadowRoot(root)) return;
+    const adopted = this.shadowSheets.get(root);
+    if (adopted !== undefined) adopted.ensure();
+    else this.shadowSheets.set(root, adoptDocumentStyles(root, this.currentCss ?? this.defaultPaletteCss()));
   }
 
   private updateSheets(css: string): void {

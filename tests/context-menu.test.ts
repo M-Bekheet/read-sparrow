@@ -32,7 +32,7 @@ describe('"Read from here" menu item', () => {
     expect(create.mock.calls[0]?.[0]).toEqual({
       id: READ_FROM_HERE_MENU_ID,
       title: 'Read from here',
-      contexts: ['page', 'selection'],
+      contexts: ['page', 'selection', 'link', 'frame'],
       documentUrlPatterns: ['http://*/*', 'https://*/*', 'file:///*'],
     });
     // Never the browser's own pages, other extensions, or this extension's settings pages.

@@ -145,7 +145,7 @@ Legend: ⏱ estimate · 🧪 how it's verified. Every commit passes
 
 ### Phase E: feedback, support, rating (1.5 h)
 
-13. **Feedback & support** in Options (and a link in the restricted popup): "Report a bug / request a feature" opens `github.com/…/issues/new?template=bug.yml&version=…&browser=…&backend=…` (never page content or URLs); a reason select (feedback / bug / collaboration-hiring) plus a button that opens `https://bekheet.vercel.app/contact?reason=…` in a new tab; "Work with me" → `https://bekheet.vercel.app`; "Buy me a coffee" → `https://buymeacoffee.com/read-sparrow` (Options and README only, never the player or a popup). **Rating prompt:** count sessions that reach `finished` or play ≥ 60 s (`storage.local.successfulSessions`). After the 3rd, show one dismissible line in the player's status area, once ever (`ratingPromptShown`). It links to `https://chromewebstore.google.com/detail/${chrome.runtime.id}`. ⏱ 1.5 h 🧪 unit test for the counter rule.
+13. **Feedback & support** in Options (and a link in the restricted popup): "Report a bug / request a feature" opens `github.com/…/issues/new?template=bug.yml&version=…&browser=…&backend=…` (never page content or URLs); a reason select (feedback / bug / collaboration-hiring) plus a button that opens `https://bekheet.vercel.app/contact?reason=…` in a new tab; "Work with me" → `https://bekheet.vercel.app`; "Buy me a coffee" → `https://buymeacoffee.com/read-sparrow` (later replaced by Ko-fi, section 8) (Options and README only, never the player or a popup). **Rating prompt:** count sessions that reach `finished` or play ≥ 60 s (`storage.local.successfulSessions`). After the 3rd, show one dismissible line in the player's status area, once ever (`ratingPromptShown`). It links to `https://chromewebstore.google.com/detail/${chrome.runtime.id}`. ⏱ 1.5 h 🧪 unit test for the counter rule.
 
 ### Phase F: compliance and release (6 h)
 
@@ -193,12 +193,13 @@ status, keyboard control · lazy voice downloads · resumable SHA-256-verified m
 
 - fp16 model (163 MB) for WebGPU (obsolete in v1.1: Kitten runs on the CPU).
 - Voice preview button (needs a session-less synthesis path; PRD lists it as v1.1).
-- Right-click "Read from here" (adds `contextMenus`).
+- Right-click "Read from here" (adds `contextMenus`) (done in the release pass, section 8).
 - Sentence-level ←/→ in the player (the PRD chose paragraphs; could be Shift+←/→).
 - Speed above 2× on WASM (done in v1.1: no cap with Kitten).
 - Permissive English G2P to replace eSpeak NG, if D1 goes the MIT route later.
-- Automated Playwright screenshot pipeline (if not done in the leftover time).
-- Iframes and shadow-DOM page content, PDFs, more languages (existing PRD roadmap).
+- Automated Playwright screenshot pipeline (done: `npm run store-assets`, section 8).
+- Iframes and shadow-DOM page content (done, section 8), PDFs (done in v1.1), more languages
+  (existing PRD roadmap).
 
 ---
 
@@ -231,3 +232,13 @@ Improvements to existing features, not a new phase; phase statuses above are unc
 | Download progress jumped: each file's size was reported as the pack total. Now the pack total, progress events throttled to 10/s in the worker, fixed-width status text, a reserved status height, a transform-animated bar, no row rebuilds or live-region chatter per event. | Done |
 | Onboarding step 2 had three filled buttons: Download is the only filled one until the model is installed, then Next; Skip and Run speed test are outlined. | Done |
 | Default highlight color: marker yellow instead of violet (light fills scaled by luminance on dark pages so text keeps ≥ 7:1). Violet stays a preset. | Done |
+
+## 8. Release pass (2026-11-29)
+
+| Item | Status |
+| --- | --- |
+| Model integrity (pinned size and SHA-256, fail closed) and download fallback to this repository's copy | Done |
+| Store and launch copy; Chrome PDF permissions inside the click; review fixes | Done |
+| Edge rating link (placeholder listing ID); donations via Ko-fi (placeholder URL, card hidden until set) | Done |
+| Settings links wrap at 420 px; "Read from here" (right-click menu); open shadow roots and same-origin frames | Done |
+| Store screenshots, tile, marquee and video plan (`store/assets/`); packages verified (`npm run package`) | Done |

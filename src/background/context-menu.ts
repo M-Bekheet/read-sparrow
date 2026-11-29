@@ -45,7 +45,9 @@ export async function createReadFromHereMenu(menus: MenusApi = menusApi()): Prom
     {
       id: READ_FROM_HERE_MENU_ID,
       title: READ_FROM_HERE_TITLE,
-      contexts: ['page', 'selection'],
+      // 'page' alone misses a right-click on a link (both browsers) and, in Firefox, anywhere in a
+      // frame; links in an article and same-origin frames are places to read from.
+      contexts: ['page', 'selection', 'link', 'frame'],
       documentUrlPatterns: READ_FROM_HERE_PATTERNS,
     },
     () => {

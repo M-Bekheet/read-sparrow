@@ -6,7 +6,8 @@
  * so the content script remembers the caret under the last `contextmenu` event itself, which works
  * once it is in the page (after the first activation), in the page and its same-origin frames. In
  * order:
- *   1. the selection, when the menu was opened on one (the page's, or the focused frame's);
+ *   1. the selection, when the menu was opened on one (the page's, or the focused frame's, as the
+ *      menu's frame says);
  *   2. the caret recorded at the right-click (in the page or a frame, as the menu says; recent;
  *      inside the target element when Firefox names one);
  *   3. the right-clicked element (Firefox `menus.getTargetElement`);
@@ -18,6 +19,7 @@ import type { ReadFromHereRequest } from '../shared/control';
 import type { Extraction } from './text/types';
 import { caretPointAt } from './seek/dblclick';
 import { inTopViewport } from './scroll/frames';
+import { focusChain } from './text/embedded';
 
 export type StartPoint =
   /** Start at the selection (falls back to the selected text alone, EX-5). */
@@ -33,7 +35,8 @@ export type StartPoint =
 export const CONTEXT_POINT_MAX_AGE_MS = 60_000;
 
 export interface StartSources {
-  selection(): Range | null;
+  /** The selection in a frame (`inFrame`) or in the page, as the menu says. */
+  selection(inFrame: boolean): Range | null;
   /** Firefox: `menus.getTargetElement`; null elsewhere or when the id expired. */
   targetElement(id: number): Element | null;
   /** The caret recorded at the last right-click, if recent and in a frame (or not) as asked. */
@@ -53,7 +56,7 @@ function rangeAtStart(element: Element): Range | null {
 
 export function resolveStart(request: ReadFromHereRequest, sources: StartSources): StartPoint {
   if (request.selection) {
-    const range = sources.selection();
+    const range = sources.selection(request.frameId !== 0);
     if (range !== null) return { kind: 'selection', range };
   }
   const target = request.targetElementId === undefined ? null : sources.targetElement(request.targetElementId);
@@ -115,14 +118,22 @@ export class ContextMenuPoint {
 
   /**
    * The recorded caret, once: a later request without a new right-click gets null. `inFrame`: the
-   * menu was opened in a frame, so only a caret recorded in a frame counts (and vice versa).
+   * menu was opened in a frame, so only a caret recorded in a frame counts (and vice versa), and
+   * only while focus is still in that frame: a right-click focuses the frame it lands in, also a
+   * cross-origin one whose events never reach us, which would otherwise leave an older caret here.
    */
   take(inFrame: boolean): Range | null {
     const last = this.last;
     this.last = null;
     if (this.listening.length > 0) this.attach();
     if (last === null || last.inFrame !== inFrame || this.now() - last.at > CONTEXT_POINT_MAX_AGE_MS) return null;
+    if (last.inFrame && !this.focusedIn(last.range.startContainer.ownerDocument)) return null;
     return last.range;
+  }
+
+  private focusedIn(document: Document | null): boolean {
+    const { documents, inaccessible } = focusChain(this.document);
+    return !inaccessible && documents[documents.length - 1] === document;
   }
 
   private readonly record = (event: Event): void => {

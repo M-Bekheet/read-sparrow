@@ -408,6 +408,11 @@ export class LiveDomContext {
         slices.push({ node, start: 0, end: node.data.length });
       }
     });
+    return this.normalize(slices);
+  }
+
+  /** Normalizes slices collected elsewhere (a block re-read through shadow roots) like a block. */
+  normalize(slices: NodeSlice[]): NormalizedText {
     return normalizeSlices(slices, { wordSet: this.wordSet });
   }
 

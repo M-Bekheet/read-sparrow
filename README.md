@@ -68,10 +68,13 @@ above about 2.5×.
 
 **Which pages can't be read?** The browser's own pages (`chrome://…`, `about:…`), the Chrome Web
 Store and Mozilla's add-on and account sites don't allow extensions. On other pages, frames from
-the same site and open web components are read where they appear; frames from other sites
-(embedded videos, ads, comment widgets) and closed web components can't be read and are skipped.
-Selecting text inside a web component to start there isn't supported yet: right-click it and choose
-**Read from here**, or double-click a word while reading.
+the page's own origin (same protocol, domain and port) and open web components are read where they
+appear; frames from anywhere else, another subdomain included (embedded videos, ads, comment
+widgets), and closed web components can't be read and are skipped. Selecting text inside a web
+component to start there isn't supported yet: right-click it and choose **Read from here**, or
+double-click a word while reading. Both need Chrome 128 or Firefox 150 or later inside a web
+component; on older versions Read from here starts at the first sentence on screen there, and a
+double-click does nothing.
 
 **Which PDFs can't be read?** Scanned PDFs without a text layer (there is no OCR),
 password-protected PDFs, and PDFs whose text is stored as outlines or images. PDFs in languages

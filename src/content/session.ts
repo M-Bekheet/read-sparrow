@@ -38,7 +38,7 @@ import {
   type SyncSettings,
 } from '../shared/settings';
 import { extract, type Extraction, type Sentence } from './text';
-import { focusedFrameDocument, sameOriginFrameDocuments } from './text/embedded';
+import { focusChain, sameOriginFrameDocuments } from './text/embedded';
 import { Highlighter, type HighlightApi } from './highlight/highlighter';
 import {
   DARK_BACKGROUND,
@@ -197,15 +197,19 @@ function ownSelectionRange(document: Document): Range | null {
 }
 
 /**
- * The page's non-empty selection, or else the one in the focused same-origin frame (selecting text
- * in a frame focuses it), nested frames included.
+ * The selection the user made last: the one in the innermost focused document that has one.
+ * Selecting text in a same-origin frame focuses the frame while the page keeps its own older
+ * selection, so the page's counts only when focus is in the page or the frames have none.
+ * `where`: 'page' or 'frame' when the caller knows which one was used ("Read from here" is told
+ * the frame the menu was opened in).
  */
-export function selectionRange(document: Document): Range | null {
-  let current: Document | null = document;
-  for (let depth = 0; current !== null && depth < 16; depth += 1) {
-    const range = ownSelectionRange(current);
+export function selectionRange(document: Document, where: 'any' | 'page' | 'frame' = 'any'): Range | null {
+  if (where === 'page') return ownSelectionRange(document);
+  const { documents } = focusChain(document);
+  const outermost = where === 'frame' ? 1 : 0;
+  for (let index = documents.length - 1; index >= outermost; index -= 1) {
+    const range = ownSelectionRange(documents[index] as Document);
     if (range !== null) return range;
-    current = focusedFrameDocument(current);
   }
   return null;
 }

@@ -121,8 +121,35 @@ describe('highlighting embedded text', () => {
     highlighter.setPosition({ sentenceId: sentenceWith(extraction, 'Shadow sentence'), charStart: 7, charEnd: 15, estimated: false });
     expect(shadow.adoptedStyleSheets.length).toBe(before + 1);
 
+    // The component replaces its sheets (ours dropped): the next paint adopts it again, once.
+    const ours = shadow.adoptedStyleSheets[shadow.adoptedStyleSheets.length - 1];
+    shadow.adoptedStyleSheets = [];
+    highlighter.setPosition({ sentenceId: sentenceWith(extraction, 'Shadow sentence'), charStart: 16, charEnd: 20, estimated: false });
+    expect(shadow.adoptedStyleSheets).toEqual([ours]);
+    // The same for the page's own sheet.
+    const pageSheets = page.document.adoptedStyleSheets.length;
+    page.document.adoptedStyleSheets = [];
+    highlighter.setPosition({ sentenceId: sentenceWith(extraction, 'Light paragraph'), charStart: 4, charEnd: 9, estimated: false });
+    expect(page.document.adoptedStyleSheets.length).toBe(pageSheets);
+
     highlighter.destroy();
-    expect(shadow.adoptedStyleSheets.length).toBe(before);
+    expect(shadow.adoptedStyleSheets.length).toBe(0);
+  });
+
+  it('treats frame text as gone once the frame navigates away (its old document keeps the nodes but loses its window)', () => {
+    const { page, frameDocument } = embeddedPage();
+    const extraction = extract(page.document, { mode: 'wholePage' });
+    const frameId = sentenceWith(extraction, 'Frame sentence');
+    const lightId = sentenceWith(extraction, 'Light paragraph');
+    expect(extraction.segmentMap.rangeFor(frameId)).not.toBeNull();
+
+    Object.defineProperty(frameDocument, 'defaultView', { configurable: true, get: () => null });
+    expect(frameDocument.getElementById('framed')?.isConnected).toBe(true);
+    expect(extraction.segmentMap.rangeFor(frameId)).toBeNull();
+    expect(extraction.segmentMap.revalidate(frameId)).toBe(false);
+    // Text in the page itself is unaffected.
+    expect(extraction.segmentMap.rangeFor(lightId)).not.toBeNull();
+    expect(extraction.segmentMap.revalidate(lightId)).toBe(true);
   });
 
   it('samples the background behind shadow text through its host', () => {
@@ -195,8 +222,33 @@ describe('seek, selection and right-click in embedded text', () => {
     expect(selectionRange(page.document)?.toString()).toBe('Frame');
   });
 
+  it("prefers the focused frame's selection over the page's older one, and keeps the menu's frame", () => {
+    const { page, frame, frameWindow, frameDocument } = embeddedPage();
+    // The page keeps its selection when the user goes on to select text in the frame.
+    const light = page.document.querySelector('article p') as Element;
+    const pageRange = page.document.createRange();
+    pageRange.selectNodeContents(light);
+    page.window.getSelection()?.addRange(pageRange as never);
+    const text = (frameDocument.getElementById('framed') as Element).firstChild as Text;
+    const frameRange = frameDocument.createRange();
+    frameRange.setStart(text, 0);
+    frameRange.setEnd(text, 5);
+    (frameWindow.getSelection() as unknown as { addRange(value: Range): void }).addRange(frameRange);
+
+    // Focus in the page: its selection.
+    expect(selectionRange(page.document)?.toString()).toContain('Light paragraph');
+    // Focus in the frame (selecting there focused it): the frame's, also when the menu says so.
+    Object.defineProperty(page.document, 'activeElement', { configurable: true, get: () => frame });
+    expect(selectionRange(page.document)?.toString()).toBe('Frame');
+    expect(selectionRange(page.document, 'frame')?.toString()).toBe('Frame');
+    // The menu was opened on the page's selection: never the frame's.
+    expect(selectionRange(page.document, 'page')?.toString()).toContain('Light paragraph');
+  });
+
   it('records a right-click caret in a frame as a frame caret', () => {
-    const { page, frameWindow, frameDocument } = embeddedPage();
+    const { page, frame, frameWindow, frameDocument } = embeddedPage();
+    // A right-click in a frame focuses it.
+    Object.defineProperty(page.document, 'activeElement', { configurable: true, get: () => frame });
     const framed = frameDocument.getElementById('framed') as Element;
     Object.defineProperty(frameDocument, 'caretPositionFromPoint', {
       configurable: true,
@@ -212,6 +264,32 @@ describe('seek, selection and right-click in embedded text', () => {
     const range = point.take(true);
     expect(range?.startContainer).toBe(framed.firstChild);
     expect(range?.startOffset).toBe(3);
+    point.detach();
+  });
+
+  it("drops a frame caret once focus has left that frame (a right-click in a cross-origin frame records nothing)", () => {
+    const { page, frame, frameWindow, frameDocument } = embeddedPage();
+    const framed = frameDocument.getElementById('framed') as Element;
+    Object.defineProperty(frameDocument, 'caretPositionFromPoint', {
+      configurable: true,
+      value: () => ({ offsetNode: framed.firstChild as Node, offset: 3 }),
+    });
+    const other = page.document.createElement('iframe');
+    page.document.body.append(other);
+    Object.defineProperty(other, 'contentDocument', { configurable: true, get: () => null });
+    let focused: Element = frame;
+    Object.defineProperty(page.document, 'activeElement', { configurable: true, get: () => focused });
+    const point = new ContextMenuPoint({ document: page.document, ignore: () => null, frames: () => [frameDocument] });
+    point.attach();
+    const rightClick = () => new frameWindow.MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 6 }) as unknown as Event;
+
+    framed.dispatchEvent(rightClick());
+    focused = other; // then a right-click in a cross-origin frame: focus moves there, no event reaches us
+    expect(point.take(true)).toBeNull();
+
+    framed.dispatchEvent(rightClick());
+    focused = page.document.body; // or back in the page
+    expect(point.take(true)).toBeNull();
     point.detach();
   });
 });

@@ -206,7 +206,7 @@ async function startSession(from?: StartPoint): Promise<void> {
 
 function startPoint(request: ReadFromHereRequest): StartPoint {
   return resolveStart(request, {
-    selection: () => selectionRange(document),
+    selection: (inFrame) => selectionRange(document, inFrame ? 'frame' : 'page'),
     targetElement: firefoxTargetElement,
     contextPoint: (inFrame) => contextPoint?.take(inFrame) ?? null,
   });

@@ -11,8 +11,8 @@
  * visited at all. A frame contributes its document's body at the frame's position.
  */
 
-import type { NormalizedText } from './normalize';
-import type { LiveDomContext } from './dom';
+import type { NodeSlice, NormalizedText } from './normalize';
+import type { BlockInfo, LiveDomContext } from './dom';
 
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
@@ -58,10 +58,27 @@ export function sameOriginFrameDocuments(document: Document): Document[] {
   return found;
 }
 
-/** The focused same-origin frame's document (the page's `activeElement` is the frame), or null. */
-export function focusedFrameDocument(document: Document): Document | null {
-  const active = document.activeElement;
-  return active === null ? null : frameDocument(active);
+/**
+ * The documents focus passes through, from `document` to the innermost focused same-origin frame.
+ * Clicking, right-clicking or selecting text in a frame focuses it (and clicking the page moves
+ * focus back), while each document keeps its own older selection. `inaccessible`: focus went on
+ * into a frame that cannot be read (cross-origin), so it does not end in the last document listed.
+ */
+export function focusChain(document: Document): { documents: Document[]; inaccessible: boolean } {
+  const documents = [document];
+  let current = document;
+  for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+    const active = current.activeElement;
+    if (active === null) break;
+    const inner = frameDocument(active);
+    if (inner === null) {
+      const tag = active.tagName.toUpperCase();
+      return { documents, inaccessible: tag === 'IFRAME' || tag === 'FRAME' };
+    }
+    documents.push(inner);
+    current = inner;
+  }
+  return { documents, inaccessible: false };
 }
 
 function isSlot(element: Element): element is HTMLSlotElement {
@@ -149,7 +166,38 @@ export class DomContexts {
     for (const context of this.byRoot.values()) context.refresh();
   }
 
+  /** The extractor's rule for which shadow hosts and frames it read into; re-reads follow it. */
+  enter: (host: Element, frame: boolean) => boolean = () => false;
+
+  /**
+   * The block a text node is read in: its own, except slotted inline text whose own block is
+   * outside its shadow host (the article, say), which is shown inside the host's block around the
+   * slot and belongs there.
+   */
+  blockInfoFor(node: Text, slot: HTMLSlotElement | null): BlockInfo | null {
+    const info = this.forNode(node).blockInfo(node);
+    if (info !== null && slot !== null) {
+      const host = (slot.getRootNode() as ShadowRoot).host as Element | undefined;
+      if (host !== undefined && info.element.contains(host)) return this.forNode(slot).blockInfoFrom(slot);
+    }
+    return info;
+  }
+
   readBlock(element: Element): NormalizedText {
-    return this.forNode(element).readBlock(element);
+    const context = this.forNode(element);
+    if (!this.isEmbedded(element)) return context.readBlock(element);
+    // A block inside a shadow root or a frame is re-read the way the extractor walked it: slotted
+    // light-DOM text shown in it is not among its descendants, and nested hosts follow `enter`.
+    const slices: NodeSlice[] = [];
+    walkComposed(
+      element,
+      (node, slot) => {
+        if (node.data.length > 0 && this.blockInfoFor(node, slot)?.element === element) {
+          slices.push({ node, start: 0, end: node.data.length });
+        }
+      },
+      this.enter,
+    );
+    return context.normalize(slices);
   }
 }

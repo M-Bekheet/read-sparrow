@@ -58,12 +58,15 @@ All notable changes are listed here. The format follows
 
 - Text in open shadow roots (web components) and in same-origin frames is read where it appears,
   once, in the page's reading order, and highlighted there; in the article view only those inside
-  the article. Frames from other sites and closed shadow roots are skipped. No new permission: the
-  reading script still runs only in the top frame. Double-click seek, "Read from here" and
-  auto-scroll work in that text too (auto-scroll moves the page, not a frame's own scroll area).
+  the article. Frames from other origins (another subdomain included) and closed shadow roots are
+  skipped. No new permission: the reading script still runs only in the top frame. Double-click
+  seek, "Read from here" and auto-scroll work in that text too (auto-scroll moves the page, not a
+  frame's own scroll area; inside web components, double-click and the right-click spot need
+  Chrome 128 or Firefox 150 or later).
 
-- "Read from here" in the page's right-click menu: starts at the selected text, or at the
-  right-clicked spot, and reads on to the end; while reading it jumps there. New permission
+- "Read from here" in the page's right-click menu (also on links and inside frames): starts at the
+  selected text, or at the right-clicked spot, and reads on to the end; while reading it jumps
+  there. New permission
   `contextMenus` (`menus` in Firefox), no install warning. Chrome does not tell extensions where
   the click was, so the first use in a tab starts at the selection or the first sentence on screen;
   after that the reading script notes where right-clicks land. PDFs open in the reader from the

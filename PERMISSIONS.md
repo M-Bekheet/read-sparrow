@@ -13,7 +13,7 @@ user's computer.
 | `contextMenus` | yes | `menus` (Firefox's name for the same API) |
 | `offscreen` | yes | no (no such API; the background page hosts the playback document) |
 | optional `http://*/*`, `https://*/*` | yes (fallback only; one site at a time, or all sites from an optional onboarding button) | yes (one site at a time) |
-| optional `file:///*` | yes (local PDFs only, asked on the toolbar click) | no (Firefox extensions cannot read local files) |
+| optional `file:///*` | yes (local PDFs only, asked inside a click: toolbar, shortcut or Read from here) | no (Firefox extensions cannot read local files) |
 | `host_permissions` | none | none |
 | `data_collection_permissions` | n/a | `{ "required": ["none"] }` |
 
@@ -32,7 +32,8 @@ the PDF is copied (same-origin, with the user's existing access to it) to the ex
 reader page on the same computer.
 
 ### `contextMenus` (Firefox: `menus`)
-Adds one item, "Read from here", to the right-click menu of web pages and local files. Choosing it
+Adds one item, "Read from here", to the right-click menu of web pages (and, in Chrome, local
+files): on the page, on selected text, on links and inside frames. Choosing it
 starts reading at the selected text, or at the spot that was right-clicked, and continues to the
 end of the page; while reading, it jumps there. Like the toolbar button, the click grants
 `activeTab` for that tab only, and nothing runs in a page until the user chooses the item. The
@@ -81,10 +82,11 @@ The PDF is processed on the computer and never sent anywhere. Users can revoke t
 ### Optional host permission: `file:///*` (Chrome only)
 **Nothing is granted at install.** A PDF opened from the user's computer (`file://`) cannot copy
 its own file, so the reader reads it itself, which needs permission to read local files. When the
-user clicks the toolbar button or presses the shortcut on such a PDF, Chrome shows its permission
+user clicks the toolbar button, presses the shortcut or chooses "Read from here" on such a PDF,
+Chrome shows its permission
 prompt right away, inside that click; if Chrome does not let the click ask, the reader shows an
 "Allow reading this PDF" button instead. If the user declines, the reader says so and points to its
-file picker; it does not ask again for that PDF. A later toolbar click on a local PDF is a new
+file picker; it does not ask again for that PDF. A later click on a local PDF is a new
 request to read a local file, so Chrome asks again then (the service worker cannot look up a stored
 "no" without leaving the click, which the request needs). Chrome additionally requires the user to turn on "Allow access
 to file URLs" for the extension; nothing is read without both (the reader explains this when the

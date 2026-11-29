@@ -136,6 +136,30 @@ describe('open shadow roots and same-origin frames', () => {
     expect(frameRange?.toString()).toBe('Frame sentence for the range.');
     expect(frameRange?.startContainer.ownerDocument).toBe(frameDocument);
   });
+
+  it('re-reads slotted text in a shadow block after the page re-creates it (same text, new nodes)', () => {
+    const { document } = page(`
+      <article>
+        <h1>Embedded content</h1>
+        <p>${PARAGRAPH}</p>
+        <rs-card id="card"><span id="slotted">Slotted words keep their place.</span></rs-card>
+        <p>${PARAGRAPH}</p>
+      </article>`);
+    const card = document.getElementById('card') as HTMLElement;
+    card.attachShadow({ mode: 'open' }).innerHTML = '<p class="frame"><slot></slot></p>';
+    const extraction = extract(document, { mode: 'wholePage' });
+    const slotted = extraction.sentences.find((sentence) => sentence.text.includes('Slotted words'));
+    expect(slotted).toBeDefined();
+    const id = slotted?.id ?? '';
+
+    // A framework renders the light DOM again: the old text node is gone, the text is the same.
+    const span = document.getElementById('slotted') as HTMLElement;
+    span.replaceChildren(document.createTextNode('Slotted words keep their place.'));
+    expect(extraction.segmentMap.revalidate(id)).toBe(true);
+    const range = extraction.segmentMap.rangeFor(id, 0, undefined);
+    expect(range?.toString()).toBe('Slotted words keep their place.');
+    expect(range?.startContainer.parentNode).toBe(span);
+  });
 });
 
 describe('walkComposed', () => {

@@ -60,6 +60,19 @@ describe('resolveStart', () => {
     expect(resolveStart({ selection: true, frameId: 0 }, sources({}))).toEqual({ kind: 'viewport' });
   });
 
+  it("asks for the selection of the menu's own frame (a frame's, or the page's)", () => {
+    const page = loadHtml(ARTICLE);
+    const text = page.document.getElementById('two')?.firstChild as Text;
+    const selection = page.document.createRange();
+    selection.setStart(text, 4);
+    selection.setEnd(text, 10);
+    const pick = vi.fn((inFrame: boolean) => (inFrame ? null : selection));
+    expect(resolveStart({ selection: true, frameId: 2 }, sources({ selection: pick }))).toEqual({ kind: 'viewport' });
+    expect(pick).toHaveBeenLastCalledWith(true);
+    expect(resolveStart({ selection: true, frameId: 0 }, sources({ selection: pick }))).toEqual({ kind: 'selection', range: selection });
+    expect(pick).toHaveBeenLastCalledWith(false);
+  });
+
   it('asks for a caret recorded in a frame when the menu was opened in one', () => {
     const page = loadHtml(ARTICLE);
     const caret = collapsedAt(page.document.getElementById('three')?.firstChild as Text, 3);

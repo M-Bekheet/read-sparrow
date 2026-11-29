@@ -172,14 +172,14 @@ export class SegmentMap implements SegmentMapLike {
       for (const segment of block.segments) {
         if (segment.textStart >= absoluteEnd) break;
         if (segment.textStart + segment.length <= absoluteStart) continue;
-        if (!segment.node.isConnected) return null;
+        if (!this.isLive(segment.node)) return null;
       }
     }
 
     const start = this.pointForBlockOffset(block, absoluteStart);
     const end = this.pointForBlockOffset(block, absoluteEnd);
     if (start === null || end === null) return null;
-    if (!start.node.isConnected || !end.node.isConnected) return null;
+    if (!this.isLive(start.node) || !this.isLive(end.node)) return null;
 
     try {
       // A sentence inside a same-origin frame gets a range from the frame's own document.
@@ -262,7 +262,7 @@ export class SegmentMap implements SegmentMapLike {
     if (sentence === undefined) return false;
     const block = this.blocks[sentence.blockIndex];
     if (block === undefined) return false;
-    if (!block.element.isConnected) {
+    if (!this.isLive(block.element)) {
       this.missing.add(sentenceId);
       return false;
     }
@@ -362,11 +362,23 @@ export class SegmentMap implements SegmentMapLike {
     return segment.textStart + segment.length;
   }
 
+  /**
+   * Whether a mapped node is still on the page. A node removed from its document is disconnected,
+   * but text in a same-origin frame is different: when the frame navigates or its <iframe> is
+   * removed, the old document still holds the node (so it stays connected) and only loses its
+   * window. Ranges into it would paint nothing and measure as an empty box at the top.
+   */
+  private isLive(node: Node): boolean {
+    if (!node.isConnected) return false;
+    const owner = node.ownerDocument;
+    return owner === null || owner === this.document || owner.defaultView !== null;
+  }
+
   private sentenceMappingValid(sentence: Sentence, block: Block): boolean {
     for (const segment of block.segments) {
       if (segment.textStart >= sentence.end) break;
       if (segment.textStart + segment.length <= sentence.start) continue;
-      if (!segment.node.isConnected) return false;
+      if (!this.isLive(segment.node)) return false;
 
       // Validate only the part of the segment covered by this sentence. Whitespace is compared
       // loosely because a collapsed run points at a source newline/tab, not necessarily " ".

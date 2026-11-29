@@ -168,18 +168,14 @@ export function extract(document: Document, options: ExtractOptions = {}): Extra
     if (mode === 'main' && (root === null || !root.contains(host))) return false;
     return !dom.isHostSkipped(host, frame);
   };
+  contexts.enter = enter;
   const groups: BlockGroup[] = [];
   const groupsByElement = new Map<Element, BlockGroup>();
 
   const addSlice = (node: Text, start: number, end: number, slot: HTMLSlotElement | null = null): void => {
     if (end <= start) return;
-    let info = contexts.forNode(node).blockInfo(node);
-    // Slotted inline text whose own block is outside its shadow host (the article, say) is shown
-    // inside the host's block around the slot: group it there, in reading order.
-    if (info !== null && slot !== null) {
-      const host = (slot.getRootNode() as ShadowRoot).host as Element | undefined;
-      if (host !== undefined && info.element.contains(host)) info = contexts.forNode(slot).blockInfoFrom(slot);
-    }
+    // Slotted text may belong to the shadow block around its slot, in reading order there.
+    const info = contexts.blockInfoFor(node, slot);
     if (info === null) return;
     let group = groupsByElement.get(info.element);
     if (group === undefined) {

@@ -9,9 +9,8 @@ computer, with sentence highlighting and a floating player.
 **Permission justifications**: use the paragraphs in `PERMISSIONS.md` (activeTab, contextMenus,
 scripting, offscreen, storage, unlimitedStorage, and the optional host permissions used only by the
 PDF reader). Optional permissions are never granted at install and are requested only from a click:
-`file:///*` on the toolbar click or keyboard shortcut on a local PDF (or the reader's "Allow
-reading this PDF" button),
-one site's `https://<site>/*` from that button when a PDF cannot be copied from its tab, and
+`file:///*` on the toolbar click, the keyboard shortcut or "Read from here" on a local PDF (or the
+reader's "Allow reading this PDF" button), one site's `https://<site>/*` from that button when a PDF cannot be copied from its tab, and
 `http://*/*` + `https://*/*` only if the user presses the optional "Allow reading PDFs from websites"
 button during onboarding.
 
