@@ -7,7 +7,7 @@ free, open-source extension for Chrome and Firefox. Speech is generated locally 
 text-to-speech model ([Kitten TTS 2 nano](https://huggingface.co/KittenML/kitten-tts-2-nano)), in
 English and Spanish. The text of the pages and documents you listen to never leaves your device.
 
-<!-- Demo GIF: 1280×800, article page, player at the top, sentence and word highlight moving. -->
+![Read Sparrow reading an article: the current sentence is highlighted and the player sits at the top of the page](store/assets/screenshot-1-article.png)
 
 ## Features
 
@@ -37,7 +37,7 @@ English and Spanish. The text of the pages and documents you listen to never lea
 
 ## Supported browsers and platforms
 
-| | Chrome (and Edge, Brave: best effort) | Firefox |
+| | Chrome (and other Chromium browsers such as Brave: best effort) | Firefox |
 | --- | --- | --- |
 | Minimum version | 126 | 140 (desktop; Android is not supported) |
 | Voice engine (CPU, WebAssembly) | up to 4 threads | **one thread** (Firefox does not isolate extension pages) |
@@ -108,7 +108,7 @@ npm run watch              # rebuild on change
 npm run package            # release/: Chrome zip, Firefox zip, AMO source zip (runs web-ext lint)
 npm run lint:firefox       # web-ext lint on the Firefox build
 npm run licenses           # regenerate THIRD_PARTY_LICENSES.md
-npm run docs               # regenerate docs/index.html (the hosted privacy policy) from PRIVACY.md
+npm run docs               # regenerate docs/privacy/index.html (the hosted privacy policy) from PRIVACY.md
 ```
 
 Load it in **Chrome**: `chrome://extensions` → Developer mode → **Load unpacked** → `dist/`.
@@ -208,4 +208,4 @@ Kitten TTS 2 nano model and voices are Apache-2.0; pdf.js is Apache-2.0. Full no
 ## Support
 
 Read Sparrow is free and stays free: no ads, no accounts, no tracking. If it saves you time, you
-can chip in on [Ko-fi](https://ko-fi.com/KOFI_PAGE_PLACEHOLDER). It's optional.
+can chip in on [Ko-fi](https://ko-fi.com/bekheet). It's optional.

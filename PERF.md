@@ -17,10 +17,6 @@ Development machine: Apple M1 Pro (10 cores, 16 GB), November 2026.
 Speeds above 1× add a WSOLA time-stretch of about 24 ms per 4.5 s of audio. Synthesis cost does
 not depend on the speed because the model always runs at 1×.
 
-For comparison, the Kokoro-82M engine used in 1.0.0 measured RTF 0.29 on WebGPU (326 MB model),
-about 1.1 on 4-thread WASM (92 MB model) and 2.6 on 1-thread WASM in Firefox, which is why 1.0.0
-capped WASM at 2× and Firefox paused between sentences.
-
 ## Intelligibility
 
 Word error rate of Whisper-small transcribing a 30-sentence corpus per language (numbers, dates,
@@ -31,7 +27,6 @@ abbreviations, names). The remaining errors are Whisper writing numbers as digit
 | Kitten, our G2P (eSpeak + misaki mapping for English, rule-based Spanish) | 1.2% | 1.3% |
 | Kitten, vendor's own Python pipeline | 1.2% | 2.0% |
 | Kitten, raw eSpeak IPA without the misaki mapping | 20.6% | — |
-| Kokoro-82M (1.0.0) | 1.9% | 1.3% |
 
 All 14 Kitten voices score 1.2–2.0%.
 

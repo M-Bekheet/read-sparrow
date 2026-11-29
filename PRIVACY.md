@@ -72,8 +72,7 @@ time.
 
 The settings page has links to report a bug on GitHub, open a contact form, visit the developer's
 website, or support the project on Ko-fi (shown only after you have listened successfully). After a few listening sessions the player may once suggest
-rating the extension on the store it came from (Chrome Web Store, Edge Add-ons or Firefox
-Add-ons). These links open normal web pages, governed by those sites' own privacy policies. A bug report link pre-fills only
+rating the extension on the store it came from (Chrome Web Store or Firefox Add-ons). These links open normal web pages, governed by those sites' own privacy policies. A bug report link pre-fills only
 the extension version, browser version and speech backend; you can edit it before submitting.
 
 ## Data sharing and sale

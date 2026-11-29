@@ -86,7 +86,7 @@ pinned in the code, or it is deleted unused. These are data files, not executabl
 ## Data use
 
 See [data-disclosure.md](data-disclosure.md). Privacy policy URL:
-https://m-bekheet.github.io/read-sparrow/
+https://read-sparrow.vercel.app/privacy
 
 ## Screenshots (1280×800, PNG)
 
@@ -107,24 +107,15 @@ so each caption is a few large words. Never show the download prompt or the Syst
 Small promo tile (440×280) `tile-small-440x280.png` and marquee (1400×560)
 `marquee-1400x560.png`: the logo on the brand green, no text.
 
-Promo video: `store/assets/VIDEO.md` (30 s shot list and script).
-
 AMO accepts the same 1280×800 images: they show the page only, no browser toolbar, and the player,
 highlights and PDF reader look the same in Firefox.
-
-## Microsoft Edge Add-ons
-
-Upload the Chrome zip (`release/read-sparrow-<version>-chrome.zip`) with the same text and images.
-Edge assigns its own product ID; once the listing exists, put it in `EDGE_ADDONS_LISTING_ID`
-(`src/shared/platform.ts`). Until then the player never asks Edge users for a rating (it would have
-nowhere to send them); Chrome and Firefox are not affected.
 
 ## Firefox Add-ons (AMO) fields
 
 - **Name**: Read Sparrow: Offline Text to Speech · **Summary** (max 250): use the short
   description above.
 - **Categories**: Accessibility (Firefox desktop only; do not tick Android).
-- **Support site**: https://github.com/M-Bekheet/read-sparrow/issues · **Homepage**: https://github.com/M-Bekheet/read-sparrow
+- **Support site**: https://github.com/M-Bekheet/read-sparrow/issues · **Homepage**: https://read-sparrow.vercel.app
 - **License**: GNU General Public License v3.0 (or later).
 - **Privacy policy**: paste PRIVACY.md (AMO hosts the text).
 - **Notes to reviewer** and **source code upload**: see [data-disclosure.md](data-disclosure.md).

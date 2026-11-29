@@ -42,12 +42,11 @@ badly, and on which language you'd want next.
 
 ## Gallery
 
-Reuse the five store screenshots (1280×800, `store/assets/`) and the 30-second demo video
-(`store/assets/VIDEO.md`).
+Reuse the five store screenshots (1280×800, `store/assets/`).
 
 ## Launch-day checklist
 
 - Store listings live and the links added to the README
-- GitHub repo public, with the README GIF and the model copy in `models/` on `main`
-- Privacy page live on GitHub Pages
+- GitHub repo public, with the model copy in `models/` on `main`
+- Privacy page live at https://read-sparrow.vercel.app/privacy
 - Reply to every comment on launch day

@@ -16,7 +16,7 @@ npm run store-assets     # npm run build:real && node scripts/store-assets.mjs
 | `tile-small-440x280.png` | 440×280 | Small promo tile: the logo on the brand green, no text. |
 | `marquee-1400x560.png` | 1400×560 | Marquee: the logo on the brand green, no text. |
 
-The captions are the ones in `store/listing.md`. The promo video plan is in `VIDEO.md`.
+The captions are the ones in `store/listing.md`.
 
 ## The screenshots are the real extension
 
