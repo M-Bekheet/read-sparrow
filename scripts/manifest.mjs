@@ -8,7 +8,7 @@
  * Firefox with the CSS Custom Highlight API (the highlighter) and with `data_collection_permissions`
  * on desktop.
  */
-export const GECKO_ID = 'read-sparrow@m-bekheet.github.io';
+export const GECKO_ID = 'read-sparrow@read-sparrow.vercel.app';
 export const FIREFOX_MIN_VERSION = '140.0';
 
 /**

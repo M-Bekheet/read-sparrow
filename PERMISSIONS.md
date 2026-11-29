@@ -105,7 +105,7 @@ permission (the only way in Firefox).
   Without them the CPU path is several times slower than real time. Firefox does not support these
   keys for extensions (bug 1673477), so WebAssembly runs on one thread there.
 - **`browser_specific_settings.gecko`** (Firefox only): the add-on ID
-  `read-sparrow@m-bekheet.github.io`, `strict_min_version` 140.0 (CSS Custom Highlight API), and
+  `read-sparrow@read-sparrow.vercel.app`, `strict_min_version` 140.0 (CSS Custom Highlight API), and
   `data_collection_permissions: { required: ["none"] }`: the extension collects and transmits no
   user data.
 - **No host permissions.** The model download (huggingface.co, or raw.githubusercontent.com as the

@@ -88,9 +88,8 @@ the chrome-API glue.
   `onnxruntime-web-use-extern-wasm` condition and `ort.env.wasm.wasmPaths` points at the extension
   URL (passed into the worker). Nothing remote is ever loaded as code (MV3). CSP `extension_pages`:
   `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`.
-- Upgrade cleanup (`src/background/migrate.ts`, on `onInstalled` reason `update`): deletes the
-  Kokoro-era `transformers-cache` store, the `kokoro-downloads` database and the removed local keys
-  (`LEGACY_LOCAL_KEYS`). Stored Kokoro voice ids map to the language default.
+- Stored voice ids that are not Kitten voices (or belong to the other language) map to the
+  language default (`normalizeVoiceForLang`).
 - English phonemization: port of kokoro-js's normalize+phonemize pipeline (en-us) using the
   `phonemizer` package, then misaki's eSpeak→Kitten symbol mapping (`toMisakiPhonemes` in
   `g2p-en.ts`; without it Whisper WER is 20.6%, with it 1.2%, same as the vendor's pipeline). The package's own code is Apache-2.0, but it
@@ -162,7 +161,7 @@ the chrome-API glue.
   shown with an error and not read; paragraphs mostly in another script (`foreign`) are left out of
   reading. Web pages keep the LG-4 behaviour (read with the default voice, notice once).
   Chrome minimum is 126 because pdf.js uses `URL.parse`. Firefox minimum 140 (Highlight API).
-- Firefox add-on ID `read-sparrow@m-bekheet.github.io` is permanent once listed on AMO.
+- Firefox add-on ID `read-sparrow@read-sparrow.vercel.app` is permanent once listed on AMO.
 
 ## Languages and voices
 
@@ -180,8 +179,7 @@ voices, default voice). Only `en` and `es`. Kitten's voices: 10 US English (defa
   (normalized in `src/shared/settings.ts`).
 - Model binaries: Cache API store `read-sparrow-models-v2`, keyed by pinned-revision URL. Only files
   whose size and SHA-256 equal the constants in `MODEL_FILES` (`src/engine/download.ts`) are ever
-  published there (fail closed; no hash comes from the network). The pre-pin store
-  `read-sparrow-models` is deleted on update.
+  published there (fail closed; no hash comes from the network).
 
 ## Brand assets
 
@@ -195,7 +193,7 @@ voices, default voice). Only `en` and `es`. Kitten's voices: 10 US English (defa
   `phonemizer` bundles eSpeak NG. New dependencies must have a license on the allow list in
   `scripts/licenses.mjs`; the build generates `dist/third-party-licenses.html` from esbuild's
   metafile and `npm run licenses` refreshes `THIRD_PARTY_LICENSES.md`.
-- `PERMISSIONS.md`, `PRIVACY.md` (rendered to `docs/index.html`, the GitHub Pages root, by `npm run docs`) and
+- `PERMISSIONS.md`, `PRIVACY.md` (rendered to `docs/privacy/index.html`, served as https://read-sparrow.vercel.app/privacy, by `npm run docs`) and
   `store/data-disclosure.md` must stay true. Adding a permission or a network call means updating them.
 - The build fails if a bundle references a code CDN (MV3 remote-code rule).
 

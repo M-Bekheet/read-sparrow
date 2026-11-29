@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import { DONATE_URL, isDonateUrlSet } from '../src/shared/brand';
+
+const PLACEHOLDER = 'https://ko-fi.com/KOFI_PAGE_PLACEHOLDER';
 import { mountDonateCard, shouldShowDonate } from '../src/ui/donate';
 
 const KOFI = 'https://ko-fi.com/example';
@@ -29,12 +31,17 @@ function page() {
 }
 
 describe('donation card', () => {
-  it('stays hidden while the Ko-fi URL is the placeholder', () => {
-    expect(isDonateUrlSet(DONATE_URL)).toBe(false);
-    expect(shouldShowDonate({ successfulSessions: 10 }, DONATE_URL)).toBe(false);
+  it('stays hidden while the Ko-fi URL is a placeholder', () => {
+    expect(isDonateUrlSet(PLACEHOLDER)).toBe(false);
+    expect(shouldShowDonate({ successfulSessions: 10 }, PLACEHOLDER)).toBe(false);
     const view = page();
-    mountDonateCard(view.card, { ...view, url: DONATE_URL, successfulSessions: 10 });
+    mountDonateCard(view.card, { ...view, url: PLACEHOLDER, successfulSessions: 10 });
     expect(view.card.hidden).toBe(true);
+  });
+
+  it('ships with the real Ko-fi page', () => {
+    expect(DONATE_URL).toBe('https://ko-fi.com/bekheet');
+    expect(isDonateUrlSet(DONATE_URL)).toBe(true);
   });
 
   it('is never shown before a successful listening session', () => {

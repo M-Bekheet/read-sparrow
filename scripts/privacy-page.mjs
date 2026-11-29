@@ -1,6 +1,6 @@
 /**
- * Renders PRIVACY.md into docs/index.html (GitHub Pages serves docs/ at the repository's Pages root,
- * which is PRIVACY_URL in src/shared/brand.ts) so the hosted policy and
+ * Renders PRIVACY.md into docs/privacy/index.html (served as https://read-sparrow.vercel.app/privacy,
+ * PRIVACY_URL in src/shared/brand.ts) so the hosted policy and
  * the repository copy never drift. Supports the Markdown subset PRIVACY.md uses: headings,
  * paragraphs, bullet/numbered lists, **bold**, `code` and bare URLs.
  */
@@ -88,9 +88,9 @@ ${body}
 </body>
 </html>
 `;
-  await mkdir(join(ROOT, 'docs'), { recursive: true });
-  await writeFile(join(ROOT, 'docs', 'index.html'), html);
-  console.log('docs/index.html written');
+  await mkdir(join(ROOT, 'docs', 'privacy'), { recursive: true });
+  await writeFile(join(ROOT, 'docs', 'privacy', 'index.html'), html);
+  console.log('docs/privacy/index.html written');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

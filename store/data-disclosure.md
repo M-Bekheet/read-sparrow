@@ -33,8 +33,8 @@ developer or any third party.
 - I do not use or transfer user data for purposes that are unrelated to my item's single purpose.
 - I do not use or transfer user data to determine creditworthiness or for lending purposes.
 
-**Privacy policy URL**: https://m-bekheet.github.io/read-sparrow/ (GitHub Pages from the `docs/`
-folder; `docs/index.html` is the policy, generated from PRIVACY.md by `npm run docs`).
+**Privacy policy URL**: https://read-sparrow.vercel.app/privacy (`docs/privacy/index.html` on the
+project site, generated from PRIVACY.md by `npm run docs`).
 
 ## Firefox Add-ons (AMO)
 

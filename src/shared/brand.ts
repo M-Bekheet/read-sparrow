@@ -7,17 +7,19 @@
 
 export const PRODUCT_NAME = 'Read Sparrow';
 export const REPO_URL = 'https://github.com/M-Bekheet/read-sparrow';
-/** GitHub Pages root of the repository: docs/index.html, rendered from PRIVACY.md (`npm run docs`). */
-export const PRIVACY_URL = 'https://m-bekheet.github.io/read-sparrow/';
+/** The project site. */
+export const SITE_URL = 'https://read-sparrow.vercel.app';
+/** docs/privacy/index.html on the project site, rendered from PRIVACY.md (`npm run docs`). */
+export const PRIVACY_URL = `${SITE_URL}/privacy`;
 export const CONTACT_URL = 'https://bekheet.vercel.app/contact';
 export const PORTFOLIO_URL = 'https://bekheet.vercel.app';
 /**
- * Ko-fi page for donations. PLACEHOLDER until the Ko-fi page exists: while it is, the Settings
- * card stays hidden (`isDonateUrlSet`), so no build can send money to a page that is not ours.
+ * Ko-fi page for donations. The Settings card stays hidden while this is a placeholder
+ * (`isDonateUrlSet`), so no build can send money to a page that is not ours.
  */
-export const DONATE_URL = 'https://ko-fi.com/KOFI_PAGE_PLACEHOLDER';
+export const DONATE_URL = 'https://ko-fi.com/bekheet';
 
-/** False while `url` is still the placeholder above. */
+/** False while `url` is a placeholder (contains "PLACEHOLDER"). */
 export function isDonateUrlSet(url: string): boolean {
   return !url.includes('PLACEHOLDER');
 }
