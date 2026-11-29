@@ -17,7 +17,6 @@
  *     options-page model status / clear-model relay.
  */
 
-import { migrateAfterUpdate } from './migrate';
 import { classifyPageUrl, injectionFailedMessage } from '../shared/restricted';
 import { READER_PAGE, isReaderUrl, readerUrl } from '../shared/pdf-reader';
 import { prunePdfHandoffs } from '../shared/pdf-handoff';
@@ -217,10 +216,6 @@ void prunePdfHandoffs().catch(() => {});
 chrome.runtime.onInstalled.addListener((details) => {
   // Menus persist across restarts in both browsers; (re)create the item on install and update.
   void createReadFromHereMenu().catch(() => {});
-  if (details.reason === 'update') {
-    void migrateAfterUpdate();
-    return;
-  }
   if (details.reason !== 'install') return;
   void chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') }).catch(() => {});
 });

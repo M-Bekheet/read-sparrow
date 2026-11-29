@@ -25,18 +25,9 @@ import { Sha256 } from './sha256';
 export const KITTEN_REPO = 'KittenML/kitten-tts-2-nano';
 export const KITTEN_REVISION = '0843ae614780b04e4260c91b601e374c4b81250d';
 export const HF_BASE = 'https://huggingface.co';
-/**
- * Cache API store of verified model files. Renamed from `read-sparrow-models`: builds before the
- * pinned hashes could publish a file after a size check alone, so that store is deleted on update
- * (`UNVERIFIED_MODEL_CACHE`) instead of being trusted.
- */
+/** Cache API store of verified model files (only files matching `MODEL_FILES` are put here). */
 export const MODEL_CACHE = 'read-sparrow-models-v2';
-export const UNVERIFIED_MODEL_CACHE = 'read-sparrow-models';
 export const DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024;
-
-/** Where earlier versions (Kokoro-82M through transformers.js) kept their files. */
-export const LEGACY_CACHE = 'transformers-cache';
-export const LEGACY_DOWNLOAD_DB = 'kokoro-downloads';
 
 /** The one model pack: int8 weights (the vendor's default; its int4 export does not load in ORT). */
 export type ModelVariant = 'int8';
@@ -851,26 +842,6 @@ export async function clearModel(deps: Pick<DownloadDeps, 'store' | 'cache'> = {
     }
   }
   await store.clear();
-}
-
-/**
- * Deletes what earlier versions downloaded (the Kokoro model, 92–326 MB, and its voices; the Kitten
- * files of builds that published without a pinned SHA-256) and their staged partial downloads.
- * Idempotent; failures are ignored (nothing depends on the old files).
- */
-export async function removeLegacyModelFiles(): Promise<void> {
-  for (const name of [LEGACY_CACHE, UNVERIFIED_MODEL_CACHE]) {
-    try {
-      if (typeof caches !== 'undefined') await caches.delete(name);
-    } catch {
-      // Ignore: an inaccessible cache cannot be cleaned and is not used.
-    }
-  }
-  try {
-    if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase(LEGACY_DOWNLOAD_DB);
-  } catch {
-    // Ignore for the same reason.
-  }
 }
 
 /** Creates an in-memory store; used by tests and by the Node smoke script. */

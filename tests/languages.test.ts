@@ -76,11 +76,11 @@ describe('language data', () => {
     expect(selectableVoices('es')).toHaveLength(4);
   });
 
-  it('repairs unknown, old (Kokoro) and wrong-language voice ids', () => {
+  it('repairs unknown and wrong-language voice ids', () => {
     expect(normalizeVoiceForLang('martha', 'en')).toBe('martha');
     expect(normalizeVoiceForLang('sofia', 'en')).toBe('eleanor');
     expect(normalizeVoiceForLang('eleanor', 'es')).toBe('sofia');
-    // Voices stored by 1.0.x (Kokoro) fall back to the defaults.
+    // Ids that are not Kitten voices fall back to the defaults.
     expect(normalizeVoiceForLang('af_heart', 'en')).toBe('eleanor');
     expect(normalizeVoiceForLang('ef_dora', 'es')).toBe('sofia');
     expect(normalizeVoiceForLang(42, 'es')).toBe('sofia');

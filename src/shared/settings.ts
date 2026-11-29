@@ -74,12 +74,6 @@ export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
   highlightColor: DEFAULT_HIGHLIGHT_COLOR,
 };
 
-/**
- * `chrome.storage.local` keys of earlier versions (Kokoro on WebGPU or WASM): the backend and
- * model-variant choices, the learned GPU failure and the last device. Removed on update.
- */
-export const LEGACY_LOCAL_KEYS: readonly string[] = ['backend', 'modelVariant', 'gpuFailed', 'lastDevice'];
-
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   modelDownloaded: false,
   playerPosition: null,

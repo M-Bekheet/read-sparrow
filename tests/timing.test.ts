@@ -7,7 +7,7 @@ import {
   wordTimingsFromDurations,
 } from '../src/engine/timing';
 
-/** Kokoro-like 25 ms frames; Kitten derives the frame length from each output. */
+/** 25 ms frames for the test; Kitten derives the frame length from each output. */
 const FRAME_SECONDS = 0.025;
 
 const WORDS = [

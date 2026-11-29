@@ -59,7 +59,7 @@ describe('settings defaults', () => {
     });
     expect(normalizeSyncSettings({ highlightColor: '#EAB308' }).highlightColor).toBe('#eab308');
 
-    // Voices saved by 1.0.x (Kokoro ids) become the new defaults.
+    // Unknown voice ids become the language defaults.
     expect(normalizeSyncSettings({ voiceByLang: { en: 'bf_emma', es: 'em_santa' } }).voiceByLang).toEqual({
       en: 'eleanor',
       es: 'sofia',

@@ -108,7 +108,7 @@ const ABBREVIATIONS = new Map<string, string>([
 ]);
 
 /**
- * Kokoro's English `normalize` quirks applied to single words: the "yeah" respelling and the
+ * kokoro-js's English `normalize` quirks applied to single words: the "yeah" respelling and the
  * possessive-s devoicing hint for espeak.
  */
 export function normalizeEnglishWord(raw: string): string {
