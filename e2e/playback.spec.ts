@@ -3,6 +3,7 @@ import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { playerBoxes } from './player-shadow';
 
 /**
  * Playback-controller end-to-end tests, fake-engine build only.
@@ -236,6 +237,34 @@ test('toggle starts, pauses and resumes; Next 10× lands on the tenth block; dbl
       .toBe(true);
 
     expect(pageErrors).toEqual([]);
+  } finally {
+    await shutdown(harness);
+  }
+});
+
+test('voice menu: each voice name, its gender and the check mark sit on one line', async () => {
+  const harness = await launch();
+  try {
+    const page = await prepareArticle(harness, 'article.html', 'voice-menu');
+    await waitForState(page, 'playing');
+    const [chip] = await playerBoxes(page, '.voice-chip');
+    if (chip === undefined) throw new Error('voice chip not found');
+    await page.mouse.click(chip.x + chip.width / 2, chip.y + chip.height / 2);
+    await expect.poll(async () => (await playerBoxes(page, '[data-voice]')).length).toBeGreaterThan(1);
+
+    const rows = await playerBoxes(page, '[data-voice]');
+    const names = await playerBoxes(page, '[data-voice] > span:first-child');
+    const genders = await playerBoxes(page, '[data-voice] > .menu-meta > .menu-meta');
+    const checks = await playerBoxes(page, '[data-voice] .check');
+    expect([names.length, genders.length, checks.length]).toEqual([rows.length, rows.length, rows.length]);
+    rows.forEach((row, index) => {
+      const middle = row.y + row.height / 2;
+      for (const part of [names[index], genders[index], checks[index]]) {
+        expect(Math.abs((part?.y ?? 0) + (part?.height ?? 0) / 2 - middle), `row ${index}`).toBeLessThanOrEqual(2);
+      }
+      // The check comes after the gender, at the row's end.
+      expect(checks[index]?.x ?? 0).toBeGreaterThan(genders[index]?.x ?? 0);
+    });
   } finally {
     await shutdown(harness);
   }

@@ -464,6 +464,8 @@ input:focus-visible {
 .menu-item .check { width: 16px; height: 16px; color: var(--accent); visibility: hidden; }
 .menu-item[aria-checked="true"] .check { visibility: visible; }
 .menu-meta { color: var(--muted); font-size: 11.5px; font-weight: 500; }
+/* The gender and the check icon (a block-level svg) on one line at the row's end. */
+.menu-item > .menu-meta { display: inline-flex; align-items: center; gap: 8px; }
 .more {
   width: 100%;
   height: 32px;
