@@ -51,6 +51,12 @@ All notable changes are listed here. The format follows
 
 ### Added
 
+- Chrome: a toolbar click or the shortcut on a local PDF asks for permission to open local files
+  right away and opens the reader; when Chrome cannot ask from the click, the reader offers one
+  "Allow reading this PDF" button (also used for site PDFs that cannot be copied from the tab).
+  After a "no" the reader points to its file picker and does not ask again. The onboarding page
+  offers an optional "Allow reading PDFs from websites" button; nothing requires it.
+
 - If the voice download from Hugging Face fails (network error, HTTP error, 30 s without data, or a
   file that fails its SHA-256 check), it continues automatically from an identical copy in the
   project's GitHub repository, resuming from the bytes already downloaded. The progress bar keeps

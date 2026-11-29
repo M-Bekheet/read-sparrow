@@ -1,11 +1,13 @@
 /**
  * Onboarding (3 steps), opened once after install: what it does and the privacy promise; the system
- * check plus the one-click model download; how to use it. Nothing downloads before the click.
+ * check plus the one-click model download; how to use it, with the optional Chrome permission for
+ * PDFs from websites. Nothing downloads and nothing is requested before a click.
  */
 
 import { PRODUCT_NAME } from '../shared/brand';
 import { openIssue } from '../ui/report';
 import { mountModelsPanel } from '../ui/models-panel';
+import { mountPdfSitesOffer } from '../ui/pdf-sites';
 import { mountSystemPanel } from '../ui/system-panel';
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
@@ -81,6 +83,15 @@ function main(): void {
       if (target !== null && shortcut) target.textContent = shortcut;
     })
     .catch(() => {});
+
+  // Chrome: optional permission for PDFs from any site (Firefox asks per site in the reader).
+  const pdfSites = byId('pdf-sites');
+  if (__BROWSER__ === 'chrome' && pdfSites !== null) {
+    void mountPdfSitesOffer(pdfSites, {
+      contains: (origins) => chrome.permissions.contains({ origins }),
+      request: (origins) => chrome.permissions.request({ origins }),
+    }).refresh();
+  }
 
   byId('open-settings')?.addEventListener('click', (event) => {
     event.preventDefault();

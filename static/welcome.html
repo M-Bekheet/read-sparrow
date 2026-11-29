@@ -59,6 +59,16 @@
           <div><dt>Start somewhere else</dt><dd>Select text before clicking to start there, or double-click any word while reading to jump to it.</dd></div>
           <div><dt>Move around</dt><dd>The player has previous and next paragraph buttons, speed and voice. With it focused, ← and → also work.</dd></div>
         </dl>
+        <!-- Chrome only (welcome.ts shows it); optional, everything works without it. -->
+        <section class="optional-permission" id="pdf-sites" aria-labelledby="pdf-sites-title" hidden>
+          <h3 class="subhead" id="pdf-sites-title">PDFs from websites (optional)</h3>
+          <p class="hint">
+            Most PDFs are copied straight from the tab, but some (very large ones, for example) have to be
+            downloaded from their site, and allowing this means Read Sparrow won't ask for each site.
+          </p>
+          <button type="button" class="button" data-role="allow-pdf-sites">Allow reading PDFs from websites</button>
+          <p class="hint" data-role="pdf-sites-status" role="status" aria-live="polite"></p>
+        </section>
         <div class="row-actions">
           <button type="button" class="button quiet" data-go="2">Back</button>
           <button type="button" class="button primary" id="done">Done</button>

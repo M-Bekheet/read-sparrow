@@ -392,6 +392,10 @@ test('onboarding opens on install and recognizes an installed model', async () =
     await expect(page.locator('#step2-next')).toHaveText('Next', { timeout: 20_000 });
     await page.locator('#step2-next').click();
     await expect(page.locator('#step3-title')).toBeVisible();
+    // Chrome offers the optional permission for PDFs from websites; nothing is asked on load.
+    await expect(page.locator('#pdf-sites')).toBeVisible();
+    await expect(page.locator('[data-role="allow-pdf-sites"]')).toHaveText('Allow reading PDFs from websites');
+    expect(await page.evaluate(() => chrome.permissions.contains({ origins: ['https://*/*'] }))).toBe(false);
     expect(pageErrors).toEqual([]);
   } finally {
     await shutdown(harness);

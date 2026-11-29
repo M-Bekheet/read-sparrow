@@ -29,13 +29,16 @@ interface Harness {
   origin: string;
 }
 
-async function launch(): Promise<Harness> {
+/** `hosts: false` keeps the shipped manifest (no host permissions granted). */
+async function launch({ hosts = true }: { hosts?: boolean } = {}): Promise<Harness> {
   const work = await mkdtemp(join(tmpdir(), 'read-sparrow-pdf-'));
   const extension = join(work, 'ext');
   await cp(DIST, extension, { recursive: true });
-  const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
-  manifest.host_permissions = ['<all_urls>'];
-  await writeFile(join(extension, 'manifest.json'), JSON.stringify(manifest));
+  if (hosts) {
+    const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'));
+    manifest.host_permissions = ['<all_urls>'];
+    await writeFile(join(extension, 'manifest.json'), JSON.stringify(manifest));
+  }
 
   const server = createServer(async (request, response) => {
     try {
@@ -208,6 +211,25 @@ test('a toolbar click on a local PDF (file://) opens it in the reader, which rea
     await expect(page.locator('.reader-page')).toHaveCount(3);
     await expect(page.locator('#allow')).toBeHidden();
     await expect.poll(() => state(page), { timeout: 20_000 }).toBe('playing');
+  } finally {
+    await shutdown(harness);
+  }
+});
+
+test('without a site permission the reader offers one button, and after a no in the toolbar prompt it does not ask again', async () => {
+  const harness = await launch({ hosts: false });
+  try {
+    const src = encodeURIComponent(`${harness.origin}/article.pdf`);
+    const page = await harness.context.newPage();
+    await page.goto(`chrome-extension://${harness.extensionId}/pdf.html?src=${src}`);
+    await expect(page.locator('#allow')).toBeVisible();
+    await expect(page.locator('#allow')).toHaveText('Allow reading this PDF');
+    await expect(page.locator('#status')).toContainText('download files from 127.0.0.1');
+
+    await page.goto(`chrome-extension://${harness.extensionId}/pdf.html?src=${src}&denied=1`);
+    await expect(page.locator('#status')).toHaveText('Permission not given. You can still save the PDF and open it with “Open a PDF file”.');
+    await expect(page.locator('#allow')).toBeHidden();
+    await expect(page.locator('#choose-label')).toBeVisible();
   } finally {
     await shutdown(harness);
   }

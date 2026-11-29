@@ -1005,6 +1005,16 @@ body.welcome {
   font-size: var(--text-md);
 }
 
+/* Onboarding: the optional Chrome permission for PDFs from websites. */
+.optional-permission {
+  margin: var(--space-5) 0 0;
+  max-width: 60ch;
+}
+
+.optional-permission .hint:empty {
+  display: none;
+}
+
 .promises {
   margin: 0 0 var(--space-6);
   padding-left: var(--space-5);

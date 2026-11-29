@@ -9,9 +9,12 @@
  * wrapper document can fetch the PDF same-origin (with the user's cookies) — no host permission
  * and no prompt. The same injection doubles as the PDF test (`document.contentType`), so PDFs
  * without ".pdf" in the URL are recognised too. Large files and failures fall back to the reader
- * fetching the URL itself (per-site permission, asked in the reader). A local file:// PDF always
- * takes that path: the tab cannot fetch or XHR its own file:// URL (measured, even with file
- * access on), so the reader asks once for the optional `file:///*` permission and reads it itself.
+ * fetching the URL itself (per-site permission, asked in the reader with an "Allow reading this
+ * PDF" button). A local file:// PDF always takes that path: the tab cannot fetch or XHR its own
+ * file:// URL (measured, even with file access on), so the reader reads it itself with the optional
+ * `file:///*` permission. That permission is asked for in the toolbar click or shortcut itself
+ * (`requestLocalPdfAccess`), so the user answers one prompt and the PDF opens; when Chrome does not
+ * let the click ask, the reader shows the button instead. Nothing is ever requested without a click.
  *
  * Firefox: injection is impossible on PDF tabs, so the reader fetches the URL and asks the user
  * for that one site's permission first (optional_host_permissions) when needed.
@@ -19,6 +22,45 @@
 
 import { stashPdf } from '../shared/pdf-handoff';
 import { READER_PAGE, readerUrl } from '../shared/pdf-reader';
+import { looksLikePdfUrl } from '../shared/restricted';
+
+/** Chrome: the optional permission the reader needs to read a local PDF itself. */
+export const LOCAL_FILES = 'file:///*';
+
+/** Chrome: a local file whose name says PDF (only the reader can read it, with `file:///*`). */
+export function isLocalPdf(url: string | undefined): url is string {
+  return url !== undefined && /^file:/i.test(url) && looksLikePdfUrl(url);
+}
+
+/**
+ * Chrome, called synchronously in the toolbar-click or shortcut listener, before any await:
+ * permissions.request needs the user gesture, which does not survive an await. Asks for local
+ * files only when the tab is a local PDF; Chrome answers at once, without a prompt, when the
+ * permission is already granted.
+ *
+ * Resolves to true (granted), false (the user said no) or null (Chrome refused to ask, e.g. no
+ * gesture: the reader then offers its button). Returns null when nothing needs asking.
+ */
+export function requestLocalPdfAccess(url: string | undefined): Promise<boolean | null> | null {
+  if (!isLocalPdf(url)) return null;
+  try {
+    return chrome.permissions.request({ origins: [LOCAL_FILES] }).then(
+      (granted) => granted,
+      () => null,
+    );
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
+/**
+ * Chrome: the reader address for a local PDF. The tab cannot read its own file:// URL, so there is
+ * nothing to copy out of it; the reader reads the file (or explains what is missing). After a "no"
+ * in the prompt the reader explains and offers the file picker instead of asking again.
+ */
+export function localPdfReaderUrl(base: string, url: string, answer: boolean | null): string {
+  return readerUrl(base, { src: url, denied: answer === false });
+}
 
 /** Larger PDFs skip the in-tab copy (base64 through executeScript) and are fetched by the reader. */
 export const MAX_TAB_COPY_BYTES = 40 * 1024 * 1024;

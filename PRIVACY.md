@@ -18,14 +18,18 @@ a voice model that runs on your computer. It is free, open source and has no bac
 **Page text.** When you click the toolbar icon (or press the shortcut) on a page, the extension
 reads the text of that page in that tab, splits it into sentences and turns it into speech on your
 computer. The text is held in memory only while reading and is never stored, logged or sent
-anywhere. The extension cannot see pages you have not activated.
+anywhere. The extension reads a page only when you activate it there. (In Chrome you can
+optionally allow it to download PDFs from all websites; it uses that permission only to download a
+PDF you ask it to read.)
 
 **PDFs.** When you click the toolbar icon on a PDF, the PDF opens in the extension's PDF reader,
 which shows its pages as they look in the file, extracts the text on your computer and reads it the
 same way, highlighting on the page. In Chrome the PDF is copied out
-of the tab you activated; in Firefox the reader downloads it from the website you are viewing,
-after you allow that one site. PDF files you choose or drop into the reader are read from your
-disk. The PDF and its text are kept in memory only while the reader tab is open (a copy handed
+of the tab you activated; if that is not possible (a very large PDF, for example), the reader
+downloads it from the website after you allow that site (or all sites, if you allowed that during
+setup). For a PDF on your computer, Chrome asks once for permission to open local files. In Firefox
+the reader downloads the PDF from the website you are viewing, after you allow that one site. PDF
+files you choose or drop into the reader are read from your disk. The PDF and its text are kept in memory only while the reader tab is open (a copy handed
 from the tab to the reader is stored in the extension's local storage for a few seconds and then
 deleted) and are never sent anywhere.
 
@@ -59,8 +63,9 @@ backup copy).
 
 In the PDF reader, the extension also downloads the PDF you asked it to read from the website that
 serves it, exactly as your browser already did to show it, with your browser's normal cookies for
-that site. In Firefox this happens only after you allow that site; you can withdraw the permission
-in the browser's add-on settings at any time.
+that site. This happens only after you allow that site (in Chrome, only when the PDF could not be
+copied from the tab); you can withdraw the permission in the browser's extension settings at any
+time.
 
 ## Links you choose to open
 

@@ -42,8 +42,8 @@ English and Spanish. The text of the pages and documents you listen to never lea
 | Minimum version | 126 | 140 (desktop; Android is not supported) |
 | Voice engine (CPU, WebAssembly) | up to 4 threads | **one thread** (Firefox does not isolate extension pages) |
 | Web pages | yes | yes |
-| PDFs from websites | yes, no extra permission | yes, after allowing that site once |
-| Local PDF files | reader file picker / drag and drop | reader file picker / drag and drop |
+| PDFs from websites | yes (very large PDFs: after allowing that site once) | yes, after allowing that site once |
+| Local PDF files | toolbar click (allow local files once; Chrome's "Allow access to file URLs" must be on), or the reader's file picker / drag and drop | reader file picker / drag and drop |
 
 Measured on an Apple M-series Mac (10 cores): Chrome (4 threads) RTF 0.12, Firefox (1 thread)
 RTF 0.25 (time to generate speech divided by its length: lower is faster; below 1.0 keeps up with
@@ -175,7 +175,8 @@ scripts/          build, per-browser manifest, package, probes, Firefox e2e, lic
   They download in 8 MB resumable chunks, must match the size and SHA-256 pinned in
   `src/engine/download.ts`, and are then kept in the Cache API.
 - Permissions: `activeTab`, `scripting`, `storage`, `unlimitedStorage`, plus `offscreen` in Chrome,
-  and optional per-site host permissions (in Chrome also local files) requested only by the PDF reader. See
+  and optional host permissions (one site, local files in Chrome, or all sites from an optional
+  onboarding button in Chrome), requested only from a click and used only by the PDF reader. See
   [PERMISSIONS.md](PERMISSIONS.md).
 
 Engineering notes for contributors: [AGENTS.md](AGENTS.md). Product spec: [docs/PRD.md](docs/PRD.md).

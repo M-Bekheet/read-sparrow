@@ -20,7 +20,7 @@ import { migrateAfterUpdate } from './migrate';
 import { classifyPageUrl, injectionFailedMessage } from '../shared/restricted';
 import { READER_PAGE, isReaderUrl, readerUrl } from '../shared/pdf-reader';
 import { prunePdfHandoffs } from '../shared/pdf-handoff';
-import { chromeReaderForTab, openReaderInTab } from './pdf';
+import { chromeReaderForTab, isLocalPdf, localPdfReaderUrl, openReaderInTab, requestLocalPdfAccess } from './pdf';
 import type { ContentCommand, OffscreenEvent, PlaybackState } from '../shared/messages';
 import { isContentCommand } from '../shared/messages';
 import {
@@ -133,8 +133,12 @@ async function sendToggle(tabId: number): Promise<boolean> {
   }
 }
 
-/** Starts or toggles reading on a tab, or explains why the page cannot be read. */
-async function activateTab(tab: chrome.tabs.Tab): Promise<void> {
+/**
+ * Starts or toggles reading on a tab, or explains why the page cannot be read. `localAccess` is the
+ * answer to the local-files prompt that the click or shortcut listener started synchronously
+ * (Chrome, local PDFs only; `requestLocalPdfAccess`).
+ */
+async function activateTab(tab: chrome.tabs.Tab, localAccess: Promise<boolean | null> | null = null): Promise<void> {
   const tabId = tab.id;
   if (tabId === undefined) return;
 
@@ -162,7 +166,8 @@ async function activateTab(tab: chrome.tabs.Tab): Promise<void> {
     // by the URL.
     let reader: string | null = null;
     if (__BROWSER__ === 'chrome') {
-      if (tab.url !== undefined) reader = await chromeReaderForTab(tabId, tab.url);
+      if (isLocalPdf(tab.url)) reader = localPdfReaderUrl(readerBase, tab.url, await (localAccess ?? Promise.resolve(null)));
+      else if (tab.url !== undefined) reader = await chromeReaderForTab(tabId, tab.url);
     } else if (access.pdf === true && tab.url !== undefined) {
       reader = readerUrl(readerBase, { src: tab.url });
     }
@@ -206,17 +211,25 @@ if (__FAKE_ENGINE__ || __TEST_HOOK__) {
   });
 }
 
+/** Chrome: asks for local files inside the gesture when the tab is a local PDF (before any await). */
+function localAccessInGesture(tab: chrome.tabs.Tab | undefined): Promise<boolean | null> | null {
+  return __BROWSER__ === 'chrome' ? requestLocalPdfAccess(tab?.url) : null;
+}
+
 chrome.action.onClicked.addListener((tab) => {
-  void activateTab(tab).catch(() => {
+  void activateTab(tab, localAccessInGesture(tab)).catch(() => {
     // Tab closed between the click and the injection; nothing useful to do.
   });
 });
 
-chrome.commands.onCommand.addListener((command) => {
+chrome.commands.onCommand.addListener((command, tab) => {
   if (command !== 'toggle-reading') return;
+  // The listener's own tab argument keeps the request inside the gesture (querying for the tab
+  // first would need an await). The tab to read is still looked up as before.
+  const localAccess = localAccessInGesture(tab);
   void (async () => {
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (tab !== undefined) await activateTab(tab);
+    const [target] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (target !== undefined) await activateTab(target, localAccess);
   })().catch(() => {
     // Same as above: the tab may have gone away mid-flight.
   });

@@ -21,6 +21,7 @@ import { GlobalWorkerOptions, getDocument, type PDFDocumentLoadingTask } from 'p
 import { PRODUCT_NAME } from '../shared/brand';
 import { BROWSER_NAME } from '../shared/platform';
 import { takePdf } from '../shared/pdf-handoff';
+import { offerAccess } from './access';
 import { parseReaderParams, pdfDisplayName } from '../shared/pdf-reader';
 import { detectTextLanguage } from '../content/text/language';
 import { runningHeadSignatures } from './layout';
@@ -105,9 +106,10 @@ const FILE_ACCESS_OFF =
 /**
  * Fetches `src`, asking for that one site's permission first when the browser requires it. Local
  * files (Chrome): the PDF tab cannot fetch its own file:// URL, so the toolbar click lands here
- * without bytes; this page reads the file once the user allows local files (one time).
+ * without bytes; this page reads the file once local files are allowed (normally already asked in
+ * the toolbar click; otherwise with the button, once). `denied`: that prompt was just declined.
  */
-async function bytesFromUrl(src: string): Promise<Uint8Array | null> {
+async function bytesFromUrl(src: string, denied: boolean): Promise<Uint8Array | null> {
   const pattern = permissionPattern(src);
   if (pattern === null) {
     // Firefox file:// (and anything else) cannot be fetched by an extension page.
@@ -127,41 +129,25 @@ async function bytesFromUrl(src: string): Promise<Uint8Array | null> {
       );
     }
   }
-  // Not allowed yet: the user grants just this site (or local files), with a click
-  // (permissions.request needs one).
+  // Not allowed yet: the user grants just this site (or local files) with a click on the button
+  // (permissions.request needs one), unless the toolbar click's prompt was just declined.
   const host = local ? null : new URL(src).hostname;
-  setStatus(
-    host === null
-      ? 'To read this PDF, allow Read Sparrow to open local files. The file stays on this computer.'
-      : `To read this PDF, allow Read Sparrow to download files from ${host}. Nothing is sent anywhere.`,
+  return offerAccess(
+    {
+      button: allowButton,
+      setStatus: (text) => setStatus(text),
+      request: (origins) => chrome.permissions.request({ origins }),
+    },
+    {
+      pattern,
+      local,
+      host,
+      label: __BROWSER__ === 'chrome' || host === null ? 'Allow reading this PDF' : `Allow ${host}`,
+      denied,
+    },
+    () => fetchPdf(src),
+    (error) => (local && !(error instanceof ReaderError) ? new ReaderError(FILE_ACCESS_OFF) : error instanceof Error ? error : new Error(String(error))),
   );
-  allowButton.hidden = false;
-  allowButton.textContent = host === null ? 'Allow local files' : `Allow ${host}`;
-  return new Promise((resolve, reject) => {
-    allowButton.onclick = () => {
-      void chrome.permissions.request({ origins: [pattern] }).then(
-        async (granted) => {
-          if (!granted) {
-            setStatus(
-              local
-                ? 'Permission not given. You can still open the file with “Open a PDF file”.'
-                : 'Permission not given. You can still save the PDF and open it with “Open a PDF file”.',
-            );
-            return;
-          }
-          allowButton.hidden = true;
-          setStatus(local ? 'Opening the PDF…' : 'Downloading the PDF…');
-          try {
-            resolve(await fetchPdf(src));
-          } catch (error) {
-            if (local && !(error instanceof ReaderError)) reject(new ReaderError(FILE_ACCESS_OFF));
-            else reject(error instanceof Error ? error : new Error(String(error)));
-          }
-        },
-        (error: unknown) => reject(error instanceof Error ? error : new Error(String(error))),
-      );
-    };
-  });
 }
 
 // --- showing the document -----------------------------------------------------------------
@@ -446,14 +432,14 @@ function main(): void {
     }, 150);
   });
 
-  const { src, token } = parseReaderParams(location.search);
+  const { src, token, denied } = parseReaderParams(location.search);
   if (src === null) return;
   void open(async () => {
     if (token !== null) {
       const handed = await takePdf(token).catch(() => null);
       if (handed !== null) return handed.bytes;
     }
-    return bytesFromUrl(src);
+    return bytesFromUrl(src, denied);
   }, pdfDisplayName(src));
 }
 

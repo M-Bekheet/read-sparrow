@@ -11,8 +11,8 @@ user's computer.
 | --- | --- | --- |
 | `activeTab`, `scripting`, `storage`, `unlimitedStorage` | yes | yes |
 | `offscreen` | yes | no (no such API; the background page hosts the playback document) |
-| optional `http://*/*`, `https://*/*` | yes (fallback only) | yes |
-| optional `file:///*` | yes (local PDFs only) | no (Firefox extensions cannot read local files) |
+| optional `http://*/*`, `https://*/*` | yes (fallback only; one site at a time, or all sites from an optional onboarding button) | yes (one site at a time) |
+| optional `file:///*` | yes (local PDFs only, asked on the toolbar click) | no (Firefox extensions cannot read local files) |
 | `host_permissions` | none | none |
 | `data_collection_permissions` | n/a | `{ "required": ["none"] }` |
 
@@ -47,23 +47,36 @@ IndexedDB. Without this permission the default storage quota can refuse or evict
 forcing large re-downloads.
 
 ### Optional host permissions: `http://*/*`, `https://*/*`
-**Nothing is granted at install.** When the user opens a PDF in Read Sparrow's PDF reader and the
-browser does not let the reader download that PDF (always the case in Firefox, which does not allow
-extensions into its PDF viewer; in Chrome only for PDFs over 40 MB or when copying from the tab
-fails), the reader shows an "Allow <site>" button. Clicking it asks the browser for permission for
-**that one site** (`https://<site>/*`), so the reader can download the PDF the user is already
-looking at. The PDF is processed on the computer and never sent anywhere. Users can revoke each site
-in the browser's extension settings at any time.
+**Nothing is granted at install, and nothing is requested without a click.** When the user opens a
+PDF in Read Sparrow's PDF reader and the browser does not let the reader download that PDF (always
+the case in Firefox, which does not allow extensions into its PDF viewer; in Chrome only for PDFs
+over 40 MB or when copying from the tab fails), the reader shows one button ("Allow reading this
+PDF" in Chrome, "Allow <site>" in Firefox). Clicking it asks the browser for permission for **that
+one site** (`https://<site>/*`), so the reader can download the PDF the user is already looking at.
+If the user declines, the reader says so and points to its file picker; it does not ask again.
+
+Chrome only: the onboarding page also offers an optional button, "Allow reading PDFs from
+websites", which asks for `http://*/*` and `https://*/*` in one prompt so the reader does not have
+to ask for each site. The extension works the same without it. With or without this grant, the
+extension uses these permissions only in the PDF reader, to download the PDF the user asked to
+read; reading any page still starts only with the user's click (`activeTab`), and nothing is
+injected into pages because of the grant.
+
+The PDF is processed on the computer and never sent anywhere. Users can revoke the permission
+(each site, or all sites) in the browser's extension settings at any time.
 
 ### Optional host permission: `file:///*` (Chrome only)
-**Nothing is granted at install.** When the user clicks the toolbar button on a PDF opened from
-their computer (`file://`), the PDF tab cannot copy its own file, so the reader shows an "Allow
-local files" button. Clicking it asks Chrome for permission to read local files, so the reader can
-open the PDF the user is already looking at. Chrome additionally requires the user to turn on
-"Allow access to file URLs" for the extension; nothing is read without both. Files are only read
-when the user asks to read that PDF, are processed on the computer and never sent anywhere. The
-permission can be revoked in the extension settings at any time. Without it, local files can still
-be opened through the reader's file picker, which needs no permission (the only way in Firefox).
+**Nothing is granted at install.** A PDF opened from the user's computer (`file://`) cannot copy
+its own file, so the reader reads it itself, which needs permission to read local files. When the
+user clicks the toolbar button or presses the shortcut on such a PDF, Chrome shows its permission
+prompt right away, inside that click; if Chrome does not let the click ask, the reader shows an
+"Allow reading this PDF" button instead. If the user declines, the reader says so and points to its
+file picker; it does not ask again. Chrome additionally requires the user to turn on "Allow access
+to file URLs" for the extension; nothing is read without both (the reader explains this when the
+setting is off). Files are only read when the user asks to read that PDF, are processed on the
+computer and never sent anywhere. The permission can be revoked in the extension settings at any
+time. Without it, local files can still be opened through the reader's file picker, which needs no
+permission (the only way in Firefox).
 
 ## Other manifest keys
 

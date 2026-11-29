@@ -125,6 +125,12 @@ the chrome-API glue.
   IndexedDB (`src/shared/pdf-handoff.ts`, single-use token, pruned after 5 min). Firefox: the reader
   fetches `src` and asks `permissions.request` for that one origin
   (`optional_host_permissions: http://*/*, https://*/*`, nothing granted at install).
+  Chrome permission requests happen only inside a click: a local (`file:`) PDF asks for `file:///*`
+  synchronously in `action.onClicked` / `commands.onCommand` (`requestLocalPdfAccess`, before any
+  await) and opens the reader directly; otherwise, or when Chrome refuses to ask, the reader's one
+  button ("Allow reading this PDF", `src/pdf/access.ts`) asks. A "no" is final for that page
+  (`denied=1`). Onboarding optionally offers `http://*/*` + `https://*/*` (`src/ui/pdf-sites.ts`);
+  never required.
 - pdf.js: `pdfjs-dist` 6.5.438, the published `.min` builds unmodified (bundle alias + copied
   worker). The reader keeps the PDF's look: pages are drawn on canvases (embedded fonts via
   FontFace from the PDF's bytes; `standardFontDataUrl`, `wasmUrl` (JPEG 2000, JBIG2, qcms) and
