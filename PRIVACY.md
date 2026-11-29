@@ -1,6 +1,6 @@
 # Privacy policy
 
-Effective date: 25 November 2026
+Effective date: 29 November 2026
 
 Read Sparrow is a browser extension for Chrome and Firefox that reads web pages and PDFs aloud with
 a voice model that runs on your computer. It is free, open source and has no backend.
