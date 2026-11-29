@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Read Sparrow · Offline text to speech for Chrome and Firefox</title>
+<meta name="description" content="Read web pages and PDFs aloud in a natural voice that runs on your computer. Highlights each word. English and Spanish. Free and open source." />
+<link rel="icon" href="logo.png" />
+<style>
+  :root {
+    color-scheme: light dark;
+    --ground: #163b34; --ground-2: #1d4a41; --leaf: #22c874; --on-ground: #e6f7ee; --on-ground-soft: #a9cbbb;
+    --paper: #f5f7f5; --ink: #18201c; --soft: #4f5a54; --accent: #2f6f5e; --line: #dde3df;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ground: #0f2a24; --ground-2: #163830; --paper: #121614; --ink: #e9eeeb; --soft: #a3aea8; --accent: #7fc9b2; --line: #26302b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  a { color: var(--accent); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+  header { background: linear-gradient(180deg, var(--ground) 0%, var(--ground-2) 100%); color: var(--on-ground); padding: 56px 0 0; overflow: hidden; }
+  .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 28px; }
+  .brand img { width: 52px; height: 52px; }
+  .brand span { font-size: 20px; font-weight: 600; }
+  h1 { font-size: clamp(32px, 5vw, 48px); line-height: 1.1; margin: 0 0 16px; max-width: 18ch; letter-spacing: -0.01em; }
+  .lead { font-size: 19px; color: var(--on-ground-soft); max-width: 56ch; margin: 0 0 28px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; }
+  .button { display: inline-block; padding: 12px 20px; border-radius: 10px; font-weight: 600; text-decoration: none; }
+  .button.primary { background: var(--leaf); color: #0b1f1a; }
+  .button.secondary { color: var(--on-ground); border: 1px solid rgba(230, 247, 238, 0.35); }
+  .note { font-size: 14px; color: var(--on-ground-soft); margin: 0 0 40px; }
+  .shot { display: block; width: 100%; max-width: 1040px; height: auto; border-radius: 12px 12px 0 0; box-shadow: 0 -2px 24px rgba(0, 0, 0, 0.25); }
+  section { padding: 56px 0; border-bottom: 1px solid var(--line); }
+  h2 { font-size: 26px; line-height: 1.2; margin: 0 0 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 28px 32px; }
+  .grid h3 { font-size: 17px; margin: 0 0 6px; }
+  .grid p { margin: 0; color: var(--soft); }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 40px; align-items: center; }
+  .split img { width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); }
+  @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
+  ul.plain { padding-left: 20px; margin: 0; color: var(--soft); }
+  ul.plain li { margin: 4px 0; }
+  footer { padding: 32px 0 48px; font-size: 15px; color: var(--soft); }
+  footer nav { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="brand"><img src="logo.png" alt="" width="52" height="52" /><span>Read Sparrow</span></div>
+    <h1>Listen to any article or PDF, offline.</h1>
+    <p class="lead">A natural voice that runs on your own computer reads web pages and PDFs aloud and highlights each word as it goes. English and Spanish, for Chrome and Firefox. Free and open source.</p>
+    <div class="actions">
+      <a class="button primary" href="https://github.com/M-Bekheet/read-sparrow">Get it on GitHub</a>
+      <a class="button secondary" href="privacy">Privacy policy</a>
+    </div>
+    <p class="note">Chrome Web Store and Firefox Add-ons listings are on their way.</p>
+    <img class="shot" src="screenshot-article.png" alt="Read Sparrow reading an article: the current sentence is highlighted and a small player sits at the top of the page" width="1280" height="800" />
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="wrap">
+      <h2>What it does</h2>
+      <div class="grid">
+        <div><h3>14 natural voices</h3><p>10 US English and 4 Spanish voices, from 0.5× to 3×. The voice keeps its pitch at every speed.</p></div>
+        <div><h3>Follows along</h3><p>Highlights the sentence and word being read and scrolls with it. Double-click any word to jump there.</p></div>
+        <div><h3>Reads the article, not the menus</h3><p>Finds the main content of the page. Select text to start there, or right-click and choose "Read from here".</p></div>
+        <div><h3>Works offline</h3><p>After a one-time 42 MB voice download, reading needs no network connection. No GPU needed.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap split">
+      <div>
+        <h2>PDFs too</h2>
+        <p>Click the icon on a PDF and it opens in Read Sparrow's reader, which keeps the page's look and highlights the words on the page. Two-column papers are read column by column; page numbers and running heads are skipped.</p>
+      </div>
+      <img src="screenshot-pdf.png" alt="A two-column paper in the Read Sparrow PDF reader, with the sentence being read highlighted in the second column" width="1280" height="800" loading="lazy" />
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Private by design</h2>
+      <ul class="plain">
+        <li>The text you listen to never leaves your computer.</li>
+        <li>No account, no analytics, no ads, no server.</li>
+        <li>The only download is the voice, after you agree, and every file is checked against a fingerprint built into the extension.</li>
+      </ul>
+      <p>Details are in the <a href="privacy">privacy policy</a>.</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <nav>
+      <a href="https://github.com/M-Bekheet/read-sparrow">Source code</a>
+      <a href="https://github.com/M-Bekheet/read-sparrow/issues">Report a problem</a>
+      <a href="privacy">Privacy policy</a>
+      <a href="https://ko-fi.com/bekheet">Support on Ko-fi</a>
+    </nav>
+    <p>Read Sparrow is GPL-3.0-or-later. The voice is <a href="https://huggingface.co/KittenML/kitten-tts-2-nano">Kitten TTS 2 nano</a> (Apache-2.0). Made by <a href="https://bekheet.vercel.app">Mahmoud Bekheet</a>.</p>
+  </div>
+</footer>
+</body>
+</html>
