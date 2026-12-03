@@ -32,7 +32,9 @@ English and Spanish. The text of the pages and documents you listen to never lea
 
 ## Install
 
-- **Chrome Web Store / Firefox Add-ons:** links coming with the 1.0 listings.
+- **Chrome** (and other Chromium browsers): [Chrome Web Store](https://chromewebstore.google.com/detail/read-sparrow-offline-text/gigmmdpgokbbonpgbfmbffeicjklpjdb)
+- **Firefox** (desktop): [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/read-sparrow/)
+- **Release zips:** [GitHub Releases](https://github.com/M-Bekheet/read-sparrow/releases)
 - **From source:** see [Build](#build), then load `dist/` (Chrome) or `dist-firefox/` (Firefox).
 
 ## Supported browsers and platforms
