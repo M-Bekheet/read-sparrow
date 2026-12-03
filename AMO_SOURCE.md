@@ -65,8 +65,11 @@ to third-party code; ONNX Runtime loads its WASM files from the extension's own 
   stays in the browser.
 - **Known `web-ext lint` warnings**, all in third-party code:
   - `UNSAFE_VAR_ASSIGNMENT` (dynamic `import()`) in `engine-worker.js`, `pdf.js` and
-    `pdfjs/pdf.worker.min.mjs`: ONNX Runtime imports its own `.mjs` from the extension URL; pdf.js
-    has a dynamic import for optional modules that this configuration never loads.
+    `pdfjs/pdf.worker.min.mjs`: ONNX Runtime imports its own `ort-wasm-simd-threaded.mjs` from the
+    extension URL (`wasmPaths`); the pdf.js worker imports its packaged image decoders from
+    `pdfjs/wasm/` (`wasmUrl`) when a PDF contains JPEG 2000 or JBIG2 images; `pdf.js` imports the
+    packaged worker on the main thread only if a Worker cannot be created (`workerSrc`). All three
+    URLs come from `runtime.getURL`.
   - `UNSAFE_VAR_ASSIGNMENT` (innerHTML) in `content.js`: Mozilla's Readability, which works on a
     detached clone of the page to find the article; nothing from it is inserted into the page.
 - Firefox-specific code paths are selected at build time (`__BROWSER__`), see

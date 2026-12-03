@@ -41,4 +41,14 @@ project site, generated from PRIVACY.md by `npm run docs`).
 - **Data collection** is declared in the manifest: `browser_specific_settings.gecko.data_collection_permissions = { "required": ["none"] }`. Firefox shows "no data collection" at install.
 - **Source code**: upload `release/read-sparrow-<version>-source.zip` (built by `npm run package`); it contains `AMO_SOURCE.md` with build steps and notes on the known `web-ext lint` warnings.
 - **Privacy policy**: same URL as above.
-- **Reviewer notes** (paste): "Local text-to-speech. All code and WebAssembly are in the package (ONNX Runtime Web, pdf.js, eSpeak NG via phonemizer). After the user clicks Download, the add-on downloads model weights and voice vectors (data) from a pinned huggingface.co revision, or from the identical copy on raw.githubusercontent.com if that fails; each file must match the size and SHA-256 pinned in src/engine/download.ts. The PDF reader asks for a single site's host permission only when the user wants to read a PDF from that site. No data collection. Build: see AMO_SOURCE.md in the source upload. To test: open any article and click the toolbar button; accept the 42 MB download."
+- **Reviewer notes** (paste):
+
+  ```text
+  Reads web pages and PDFs aloud with a text-to-speech model that runs locally. All code and WebAssembly are in the package.
+
+  Network: only after the user clicks Download, it fetches the voice model (42 MB of data, not code) from huggingface.co, or the same files from raw.githubusercontent.com as a fallback. Each file must match a SHA-256 hash in src/engine/download.ts. The PDF reader asks for access to one site only when the user opens a PDF from it. No data is collected.
+
+  Validator warnings (innerHTML, import): all 5 are in unmodified libraries (Readability, pdf.js, ONNX Runtime). They only touch a detached copy of the page or files inside the add-on.
+
+  To test: open an article, click the toolbar button, accept the download. Build steps: AMO_SOURCE.md.
+  ```
