@@ -20,7 +20,7 @@
  */
 
 import * as ort from 'onnxruntime-web/wasm';
-import { getVoice, SUPPORTED_LANGS, type Lang } from '../shared/languages';
+import { getVoice, type Lang } from '../shared/languages';
 import { clampSpeed } from '../shared/settings';
 import {
   DownloadError,
@@ -36,7 +36,7 @@ import {
 } from './download';
 import { phonemizeText } from './g2p';
 import { readNpz } from './npz';
-import { timeStretch } from './stretch';
+import { applySpeed } from './stretch';
 import { buildTokenChunks, kittenVocab, type Vocab } from './tokenize';
 import { SAMPLE_RATE, wordTimingsFromDurations } from './timing';
 import type {
@@ -146,21 +146,6 @@ export function processChunk(input: {
   return { audio, words };
 }
 
-/** Time-stretches a result to `speed` (pitch kept) and scales its word timings to match. */
-export function applySpeed(result: SynthesisResult, speed: number): SynthesisResult {
-  if (Math.abs(speed - 1) < 1e-3) return result;
-  const audio = timeStretch(result.audio, speed);
-  const duration = audio.length / result.sampleRate;
-  const scale = (seconds: number): number => Math.min(duration, Math.round((seconds / speed) * 1000) / 1000);
-  return {
-    audio,
-    sampleRate: result.sampleRate,
-    ...(result.words === undefined
-      ? {}
-      : { words: result.words.map((word) => ({ ...word, start: scale(word.start), end: scale(word.end) })) }),
-  };
-}
-
 /** Joins chunk outputs with the vendor's silence gap, offsetting their word timings. */
 export function joinChunks(chunks: readonly ProcessedChunk[]): SynthesisResult {
   const gap = Math.round(CHUNK_GAP_SECONDS * SAMPLE_RATE);
@@ -223,6 +208,7 @@ export class KittenEngine implements TtsEngine {
   private readonly vocab: Vocab = kittenVocab();
   private readonly cache: CacheLike | undefined;
   private readonly downloadPack: NonNullable<KittenEngineOptions['downloadPack']>;
+  private readonly loadingLangs = new Map<Lang, Promise<LanguageModel>>();
   private loaded = false;
   private cancelled = false;
   private onProgress: ((progress: EngineProgress) => void) | null = null;
@@ -256,17 +242,12 @@ export class KittenEngine implements TtsEngine {
 
     try {
       await this.ensureFiles(options);
-      this.report({ loaded: 0, total: SUPPORTED_LANGS.length, file: 'model', phase: 'load' });
-      let done = 0;
-      // Both languages up front: a page can switch language mid-read, and creating a session then
-      // would stall playback.
-      await Promise.all(
-        SUPPORTED_LANGS.map(async (lang) => {
-          this.models.set(lang, await this.loadLanguage(lang));
-          done += 1;
-          this.report({ loaded: done, total: SUPPORTED_LANGS.length, file: onnxFile(lang).path, phase: 'load' });
-        }),
-      );
+      // Only the language the session starts in; the other one is created on first use
+      // (`synthesize`), so a monolingual session never pays for its session or its RAM.
+      const initialLang = options.lang ?? 'en';
+      this.report({ loaded: 0, total: 1, file: 'model', phase: 'load' });
+      await this.ensureLanguage(initialLang);
+      this.report({ loaded: 1, total: 1, file: onnxFile(initialLang).path, phase: 'load' });
       this.loaded = true;
     } catch (error) {
       await this.dispose();
@@ -314,6 +295,29 @@ export class KittenEngine implements TtsEngine {
     }
   }
 
+  /** One load per language: concurrent callers share the promise, so no duplicate ORT session. */
+  private ensureLanguage(lang: Lang): Promise<LanguageModel> {
+    const ready = this.models.get(lang);
+    if (ready !== undefined) return Promise.resolve(ready);
+    const pending = this.loadingLangs.get(lang);
+    if (pending !== undefined) return pending;
+    const task = this.loadLanguage(lang)
+      .then(async (model) => {
+        if (this.loadingLangs.get(lang) !== task) {
+          // dispose() ran while this was loading: nobody owns the session any more.
+          await model.session.release().catch(() => {});
+          throw engineError('cancelled', 'Engine disposed while loading');
+        }
+        this.models.set(lang, model);
+        return model;
+      })
+      .finally(() => {
+        if (this.loadingLangs.get(lang) === task) this.loadingLangs.delete(lang);
+      });
+    this.loadingLangs.set(lang, task);
+    return task;
+  }
+
   private async loadLanguage(lang: Lang): Promise<LanguageModel> {
     const [modelBytesBuffer, voicesBuffer] = await Promise.all([
       readCachedBytes(onnxFile(lang), this.cache),
@@ -342,8 +346,17 @@ export class KittenEngine implements TtsEngine {
   }
 
   async synthesize(request: SynthesizeRequest): Promise<SynthesisResult> {
-    const model = this.models.get(request.lang);
-    if (!this.loaded || model === undefined) throw engineError('load-failed', 'The voice model is not loaded');
+    if (!this.loaded) throw engineError('load-failed', 'The voice model is not loaded');
+    let model = this.models.get(request.lang);
+    if (model === undefined) {
+      try {
+        model = await this.ensureLanguage(request.lang);
+      } catch (error) {
+        if (hasCode(error)) throw error;
+        throw engineError('load-failed', `Could not load the voice model: ${messageOf(error)}`);
+      }
+      if (!this.loaded) throw engineError('cancelled', 'Engine disposed while loading');
+    }
     assertVoiceForLang(request.voice, request.lang);
     const voice = model.voices.get(request.voice);
     if (voice === undefined) throw engineError('voice-mismatch', `Voice "${request.voice}" is not in the model`);
@@ -394,6 +407,7 @@ export class KittenEngine implements TtsEngine {
 
   async dispose(): Promise<void> {
     this.loaded = false;
+    this.loadingLangs.clear();
     const sessions = [...this.models.values()].map((model) => model.session);
     this.models.clear();
     for (const session of sessions) {

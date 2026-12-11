@@ -20,6 +20,7 @@ import type { EngineError, SynthesisResult, WordTiming } from '../engine/types';
 import { MODEL_VARIANT, type ModelVariant } from '../engine/download';
 import type { ModelStatusEvent } from '../engine/protocol';
 import type { BenchmarkResult, ModelDownloadEvent, ModelInventory, SystemInfo } from '../shared/control';
+import { applySpeed } from '../engine/stretch';
 import { estimateWordTimings } from '../engine/timing';
 import type { Scope } from '../shared/ids';
 import { nextGeneration } from '../shared/ids';
@@ -190,6 +191,12 @@ export class PlaybackController {
   private langOverride: LangOverride = 'auto';
 
   private buffered = new Map<number, BufferedSentence>();
+  /**
+   * The raw 1× audio of every sentence currently on the timeline (playing + look-ahead). The
+   * scheduled copy is the 1× audio stretched to `speed`; a speed change re-stretches from here
+   * instead of asking the worker again. Entries leave when their sentence ends or the queue clears.
+   */
+  private rawCache = new Map<number, BufferedSentence>();
   private requested = new Set<number>();
   private jobs = new Map<string, JobInfo>();
   private skipped = new Set<number>();
@@ -462,12 +469,14 @@ export class PlaybackController {
     if (scope === null) return;
     this.ensureEngine();
     this.engineReady = false;
+    const first = this.sentences[this.index];
     const request = {
       type: 'load',
       sessionId: scope.sessionId,
       generationId: scope.generationId,
       opts: {
         wasmPaths: this.wasmPaths(),
+        lang: first === undefined ? 'en' : this.langFor(first),
         ...(this.consentedVariant === null ? {} : { downloadVariant: this.consentedVariant }),
       },
     };
@@ -907,9 +916,12 @@ export class PlaybackController {
     this.armSynthesisWatchdog();
   }
 
-  /** The requested speed; the engine decides how to produce it (see `src/engine/kitten.ts`). */
+  /**
+   * The worker always synthesizes at 1×; `pump` time-stretches to `this.speed`, so a speed change
+   * never invalidates buffered or in-flight audio.
+   */
   private synthesisSpeed(): number {
-    return this.speed;
+    return 1;
   }
 
   /** Coalesces a burst of interruptions into one synthesis request for the final target. */
@@ -984,13 +996,18 @@ export class PlaybackController {
         this.sentences[nextIndex + 1],
         this.config.blockGapSeconds,
       );
+      this.rawCache.set(nextIndex, entry);
+      const stretched = applySpeed(
+        { audio: entry.audio, sampleRate: entry.sampleRate, words: entry.words },
+        this.speed,
+      );
       this.audio.schedule(
         {
           index: nextIndex,
           textBase: entry.textBase,
-          audio: entry.audio,
-          sampleRate: entry.sampleRate,
-          words: entry.words,
+          audio: stretched.audio,
+          sampleRate: stretched.sampleRate,
+          words: stretched.words ?? entry.words,
           estimated: entry.estimated,
         },
         gap,
@@ -1014,6 +1031,7 @@ export class PlaybackController {
     if (segment.ended || segment.stopped) return;
     segment.ended = true;
     this.audio.removeEnded(segment);
+    this.rawCache.delete(segment.index);
     if (this.scope === null) return;
 
     if (segment.index >= this.sentences.length - 1) {
@@ -1040,6 +1058,7 @@ export class PlaybackController {
 
   private clearQueue(): void {
     this.buffered.clear();
+    this.rawCache.clear();
     this.requested.clear();
     this.jobs.clear();
     if (this.requestTimer !== null) {
@@ -1131,6 +1150,8 @@ export class PlaybackController {
 
   private resume(): void {
     if (this.machine.state !== 'paused') return;
+    // A speed change while paused leaves the sentences in `buffered` (nothing is scheduled).
+    if (!this.audio.hasAudioFor(this.index)) this.pump();
     const ready = this.audio.hasAudioFor(this.index);
     this.transition({ type: 'resume', audioReady: ready });
     if (!ready) {
@@ -1196,8 +1217,23 @@ export class PlaybackController {
   private setSpeed(speed: number): void {
     if (this.sentences.length === 0) return;
     this.speed = clampSpeed(speed);
-    // SP-2: regenerate the current sentence at the new speed.
-    if (this.isLivePlaybackState()) this.restartAt(this.index, 0, this.machine.autoplay, false);
+    if (!this.isLivePlaybackState()) return;
+    // SP-2: synthesis is always 1×, so the new speed is a re-stretch of the cached PCM: same
+    // generation, no cancel, look-ahead and in-flight jobs stay valid.
+    this.audio.stopAllSources();
+    this.audio.stopPositionClock();
+    for (const [index, entry] of this.rawCache) {
+      if (index >= this.index && !this.buffered.has(index)) this.buffered.set(index, entry);
+    }
+    this.rawCache.clear();
+    if (this.machine.state === 'paused') return;
+    if (this.machine.autoplay || this.machine.state === 'playing') {
+      if (this.machine.state === 'playing' && !this.buffered.has(this.index)) {
+        this.transition({ type: 'audioMissing' });
+      }
+      this.pump();
+      this.requestLookAhead();
+    }
   }
 
   private setLangOverride(langOverride: LangOverride): void {
@@ -1226,6 +1262,7 @@ export class PlaybackController {
     if (index < this.index) return;
     this.skipped.add(index);
     this.buffered.delete(index);
+    this.rawCache.delete(index);
     this.requested.delete(index);
     this.audio.stopSegmentAt(index);
     for (const [jobId, info] of [...this.jobs.entries()]) {

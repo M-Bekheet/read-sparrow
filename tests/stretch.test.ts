@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { timeStretch } from '../src/engine/stretch';
+import { applySpeed, timeStretch } from '../src/engine/stretch';
 
 const RATE = 24_000;
 
@@ -57,5 +57,27 @@ describe('timeStretch (WSOLA)', () => {
   it('resamples very short inputs instead of failing', () => {
     const input = new Float32Array([0, 1, 0, -1, 0, 1]);
     expect(timeStretch(input, 2)).toHaveLength(3);
+  });
+});
+
+describe('applySpeed', () => {
+  const base = {
+    audio: new Float32Array(24000),
+    sampleRate: 24000,
+    words: [{ start: 0.2, end: 0.8, charStart: 0, charEnd: 3 }],
+  };
+
+  it('returns the same object at 1×', () => {
+    expect(applySpeed(base, 1)).toBe(base);
+  });
+
+  it('shortens audio and divides word timings, clamped to the duration', () => {
+    const fast = applySpeed(base, 2);
+    expect(fast.audio.length).toBe(12000);
+    expect(fast.words?.[0]).toMatchObject({ start: 0.1, end: 0.4 });
+  });
+
+  it('handles empty audio', () => {
+    expect(applySpeed({ audio: new Float32Array(0), sampleRate: 24000 }, 2).audio.length).toBe(0);
   });
 });

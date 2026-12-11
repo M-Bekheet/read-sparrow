@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applySpeed, joinChunks, processChunk, wasmThreads } from '../src/engine/kitten';
+import { joinChunks, processChunk, wasmThreads } from '../src/engine/kitten';
+import { applySpeed } from '../src/engine/stretch';
 
 const SPF = 600; // 24 kHz / 40 frames per second
 

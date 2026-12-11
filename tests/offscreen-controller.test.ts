@@ -410,10 +410,13 @@ describe('controller: start and look-ahead', () => {
     expect(h.controller.snapshot().index).toBe(0);
   });
 
-  it('passes 3× to the engine unchanged, with no notice', async () => {
+  it('always synthesizes at 1× and stretches to 3× itself, with no notice', async () => {
     const h = await createHarness({ sync: { speed: 3 } });
     await h.start();
-    expect(synthesizeRequests(h.engine())[0]?.request?.speed).toBe(3);
+    await h.flush();
+    expect(synthesizeRequests(h.engine())[0]?.request?.speed).toBe(1);
+    const raw = fakeAudioLength(fakeWordTimings(SENTENCES[0]!.text, { speed: 1 }));
+    expect(h.ctx.sources[0]?.buffer?.duration).toBeCloseTo(Math.round(raw / 3) / 24000, 6);
     expect(h.notices()).toEqual([]);
   });
 
@@ -847,19 +850,13 @@ describe('controller: interruption and stale work', () => {
     expect(h.lastState()).toBe('playing');
   });
 
-  it('restarts the current sentence on voice, speed and language changes', async () => {
+  it('restarts the current sentence on voice and language changes', async () => {
     const h = await createHarness();
     await h.start();
     await h.flush();
     h.engine().holdSynthesis = true;
 
     let generation = h.controller.getScope()?.generationId ?? 0;
-    h.command({ type: 'setSpeed', speed: 1.4 });
-    await h.flush();
-    expect(h.controller.getScope()?.generationId).toBe(generation + 1);
-    expect(synthesizeRequests(h.engine(), generation + 1).at(-1)?.request?.speed).toBe(1.4);
-
-    generation = h.controller.getScope()?.generationId ?? 0;
     h.command({ type: 'setVoice', voice: 'martha' });
     await h.flush();
     expect(synthesizeRequests(h.engine(), generation + 1).at(-1)?.request?.voice).toBe('martha');
@@ -961,6 +958,98 @@ describe('controller: navigation', () => {
     h.command({ type: 'nextBlock' });
     await h.flush();
     expect(h.lastState()).toBe('finished');
+  });
+
+  describe('instant speed changes (cached 1× PCM)', () => {
+    const rawLength = (index: number): number =>
+      fakeAudioLength(fakeWordTimings(SENTENCES[index]!.text, { speed: 1 }));
+
+    it('re-stretches playing and look-ahead audio with zero extra synthesis', async () => {
+      const h = await createHarness();
+      await h.start();
+      await h.flush();
+      const generation = h.controller.getScope()?.generationId;
+      const before = synthesizeRequests(h.engine()).length;
+      const scheduledBefore = h.controller.snapshot().scheduled;
+      expect(scheduledBefore.length).toBeGreaterThan(1);
+      const sourcesBefore = h.ctx.sources.length;
+
+      h.command({ type: 'setSpeed', speed: 2 });
+      await h.flush();
+
+      expect(h.controller.getScope()?.generationId).toBe(generation);
+      expect(h.engine().posted.some((m) => m.type === 'cancel' && m.generationId !== generation)).toBe(false);
+      expect(synthesizeRequests(h.engine()).length).toBe(before);
+      expect(h.controller.snapshot().scheduled).toEqual(scheduledBefore);
+      expect(h.lastState()).toBe('playing');
+      const fresh = h.ctx.sources.slice(sourcesBefore);
+      expect(fresh.length).toBe(scheduledBefore.length);
+      scheduledBefore.forEach((index, i) => {
+        expect(fresh[i]?.buffer?.duration).toBeCloseTo(Math.round(rawLength(index) / 2) / 24000, 6);
+      });
+      expect(h.ctx.sources.slice(0, sourcesBefore).every((source) => source.stopped)).toBe(true);
+    });
+
+    it('stays paused on a speed change and resumes at the new speed without synthesis', async () => {
+      const h = await createHarness();
+      await h.start();
+      await h.flush();
+      h.command({ type: 'pause' });
+      await h.flush();
+      const before = synthesizeRequests(h.engine()).length;
+      const sourcesBefore = h.ctx.sources.length;
+
+      h.command({ type: 'setSpeed', speed: 2 });
+      await h.flush();
+      expect(h.lastState()).toBe('paused');
+      expect(h.ctx.sources.length).toBe(sourcesBefore);
+      expect(h.controller.snapshot().scheduled).toEqual([]);
+
+      h.command({ type: 'resume' });
+      await h.flush();
+      expect(h.lastState()).toBe('playing');
+      expect(synthesizeRequests(h.engine()).length).toBe(before);
+      expect(h.ctx.sources[sourcesBefore]?.buffer?.duration).toBeCloseTo(Math.round(rawLength(0) / 2) / 24000, 6);
+    });
+
+    it('lets an in-flight 1× job finish and schedules it at the new speed', async () => {
+      const h2 = await createHarness();
+      await h2.start();
+      await h2.flush();
+      h2.engine().holdSynthesis = true;
+      h2.command({ type: 'seek', sentenceId: 's3', charOffset: 0 });
+      await h2.flush();
+      expect(h2.engine().pending.length).toBeGreaterThan(0);
+      const generation = h2.controller.getScope()?.generationId;
+      const before = synthesizeRequests(h2.engine()).length;
+
+      h2.command({ type: 'setSpeed', speed: 2 });
+      await h2.flush();
+      expect(h2.controller.getScope()?.generationId).toBe(generation);
+      expect(synthesizeRequests(h2.engine()).length).toBe(before);
+      expect(h2.lastState()).toBe('buffering');
+
+      const sourcesBefore = h2.ctx.sources.length;
+      h2.engine().deliverPending();
+      await h2.flush();
+      expect(h2.lastState()).toBe('playing');
+      expect(h2.ctx.sources[sourcesBefore]?.buffer?.duration).toBeCloseTo(Math.round(rawLength(3) / 2) / 24000, 6);
+    });
+
+    it('evicts a sentence\'s raw audio when it ends', async () => {
+      const h = await createHarness({ sentences: [SENTENCES[0]!, SENTENCES[1]!, SENTENCES[2]!] });
+      await h.start();
+      await h.flush();
+      const cache = (): Map<number, unknown> =>
+        (h.controller as unknown as { rawCache: Map<number, unknown> }).rawCache;
+      expect([...cache().keys()].sort()).toEqual([0, 1, 2]);
+      await h.advance(rawLength(0) / 24000 + 0.1);
+      await h.flush();
+      expect(cache().has(0)).toBe(false);
+      expect(cache().has(1)).toBe(true);
+      h.command({ type: 'stop' });
+      expect(cache().size).toBe(0);
+    });
   });
 
   it('keeps a finished session finished when settings or navigation arrive', async () => {

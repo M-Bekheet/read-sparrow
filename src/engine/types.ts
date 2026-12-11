@@ -52,6 +52,8 @@ export interface LoadOptions {
   onProgress?: (progress: EngineProgress) => void;
   /** Set when the user agreed to download the model pack during this load (see `WorkerLoadOptions`). */
   downloadVariant?: 'int8';
+  /** Language to load up front (default `en`); the other loads on first use. */
+  lang?: Lang;
   /** Aborts an in-flight download; staged chunks are kept for a later resume. */
   signal?: AbortSignal;
 }

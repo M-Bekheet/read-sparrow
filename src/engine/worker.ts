@@ -216,6 +216,7 @@ async function loadEngine(request: EngineLoadRequest): Promise<TtsEngine | null>
       ...(request.opts.downloadVariant === undefined
         ? {}
         : { downloadVariant: request.opts.downloadVariant }),
+      ...(request.opts.lang === undefined ? {} : { lang: request.opts.lang }),
       signal: abort.signal,
       onProgress: progressPoster(scope),
     });

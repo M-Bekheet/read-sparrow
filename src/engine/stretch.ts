@@ -12,6 +12,8 @@
  * so periods line up and no phasing is heard.
  */
 
+import type { SynthesisResult } from './types';
+
 export interface StretchOptions {
   /** Frame length in samples (default 15 ms at 24 kHz: lowest WER in a 360/480/720/960 sweep). */
   frame?: number;
@@ -88,4 +90,19 @@ function resampleLinear(input: Float32Array, length: number): Float32Array {
     output[i] = (input[left] as number) * (1 - fraction) + (input[right] as number) * fraction;
   }
   return output;
+}
+
+/** Time-stretches a result to `speed` (pitch kept) and scales its word timings to match. */
+export function applySpeed(result: SynthesisResult, speed: number): SynthesisResult {
+  if (Math.abs(speed - 1) < 1e-3) return result;
+  const audio = timeStretch(result.audio, speed);
+  const duration = audio.length / result.sampleRate;
+  const scale = (seconds: number): number => Math.min(duration, Math.round((seconds / speed) * 1000) / 1000);
+  return {
+    audio,
+    sampleRate: result.sampleRate,
+    ...(result.words === undefined
+      ? {}
+      : { words: result.words.map((word) => ({ ...word, start: scale(word.start), end: scale(word.end) })) }),
+  };
 }

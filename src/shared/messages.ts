@@ -292,6 +292,8 @@ export interface WorkerLoadOptions {
    * missing fails with `download-required` instead of downloading without consent.
    */
   downloadVariant?: 'int8';
+  /** Language to load up front; the other one loads on first use. */
+  lang?: Lang;
 }
 
 export interface EngineLoadRequest extends Scope {
@@ -517,7 +519,8 @@ export function isEngineWorkerRequest(value: unknown): value is EngineWorkerRequ
       return (
         isRecord(value.opts) &&
         (value.opts.wasmPaths === undefined || isString(value.opts.wasmPaths)) &&
-        (value.opts.downloadVariant === undefined || value.opts.downloadVariant === 'int8')
+        (value.opts.downloadVariant === undefined || value.opts.downloadVariant === 'int8') &&
+        (value.opts.lang === undefined || value.opts.lang === 'en' || value.opts.lang === 'es')
       );
     case 'synthesize':
       return isString(value.jobId) && isSynthesizeRequest(value.request);
