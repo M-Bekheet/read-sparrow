@@ -30,7 +30,7 @@
   },
   "dependencies": {
     "@mozilla/readability": "0.6.0",
-    "onnxruntime-web": "1.22.0-dev.20250409-89f8206ba4",
+    "onnxruntime-web": "1.31.1",
     "pdfjs-dist": "6.5.438",
     "phonemizer": "1.2.1"
   },

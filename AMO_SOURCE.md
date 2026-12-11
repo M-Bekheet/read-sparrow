@@ -38,7 +38,7 @@ third-party files unmodified from `node_modules`:
 
 | File in the package | From | Version |
 | --- | --- | --- |
-| `ort/ort-wasm-simd-threaded.mjs`, `.wasm` | `onnxruntime-web/dist/` (ONNX Runtime Web, CPU build) | 1.22.0-dev.20250409-89f8206ba4 |
+| `ort/ort-wasm-simd-threaded.mjs`, `.wasm` | `onnxruntime-web/dist/` (ONNX Runtime Web, CPU build) | 1.31.1 |
 | `pdfjs/pdf.worker.min.mjs` | `pdfjs-dist/build/` | 6.5.438 |
 | `pdfjs/standard_fonts/*` | `pdfjs-dist/standard_fonts/` (Foxit and Liberation Sans fonts, licenses) | 6.5.438 |
 | `pdfjs/wasm/{openjpeg,jbig2,qcms_bg}.wasm`, licenses | `pdfjs-dist/wasm/` | 6.5.438 |

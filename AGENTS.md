@@ -83,7 +83,7 @@ the chrome-API glue.
 - Cross-origin isolation: the manifest sets COOP `same-origin` + COEP `require-corp` so the offscreen
   document and the engine worker get `SharedArrayBuffer`; ORT's WASM pool uses
   `min(4, hardwareConcurrency - 1)` threads when isolated, 1 otherwise.
-- ONNX Runtime WASM files (`ort-wasm-simd-threaded.{mjs,wasm}`, non-JSEP, 10.6 MB) are copied from
+- ONNX Runtime WASM files (`ort-wasm-simd-threaded.{mjs,wasm}`, non-JSEP, 14.8 MB) are copied from
   `onnxruntime-web/dist` into `dist/ort/`; esbuild resolves `onnxruntime-web/wasm` with the
   `onnxruntime-web-use-extern-wasm` condition and `ort.env.wasm.wasmPaths` points at the extension
   URL (passed into the worker). Nothing remote is ever loaded as code (MV3). CSP `extension_pages`:

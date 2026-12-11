@@ -6,7 +6,7 @@ The extension as a whole is distributed under GPL-3.0-or-later (see `LICENSE`).
 | Component | License | How it is used |
 | --- | --- | --- |
 | [@mozilla/readability 0.6.0](https://github.com/mozilla/readability) | Apache-2.0 | npm package, bundled into the extension. |
-| [onnxruntime-web 1.22.0-dev.20250409-89f8206ba4](https://github.com/Microsoft/onnxruntime) | MIT | npm package, bundled into the extension. |
+| [onnxruntime-web 1.31.1](https://github.com/Microsoft/onnxruntime) | MIT | npm package, bundled into the extension. |
 | [pdfjs-dist 6.5.438](https://mozilla.github.io/pdf.js/) | Apache-2.0 | npm package, bundled into the extension. |
 | [phonemizer 1.2.1](https://github.com/xenova/phonemizer.js#readme) | Apache-2.0 | npm package, bundled into the extension. |
 | [eSpeak NG](https://github.com/espeak-ng/espeak-ng) | GPL-3.0-or-later | Compiled to WebAssembly inside the phonemizer package (English pronunciation only). Its GPL-3.0-or-later license is why this extension is distributed under GPL-3.0-or-later. |
@@ -39,7 +39,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-## onnxruntime-web 1.22.0-dev.20250409-89f8206ba4
+## onnxruntime-web 1.31.1
 
 License: MIT. Source: https://github.com/Microsoft/onnxruntime
 
