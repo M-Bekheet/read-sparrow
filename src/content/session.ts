@@ -40,118 +40,48 @@ import {
 import { extract, type Extraction, type Sentence } from './text';
 import { focusChain, sameOriginFrameDocuments } from './text/embedded';
 import { Highlighter, type HighlightApi } from './highlight/highlighter';
-import {
-  DARK_BACKGROUND,
-  LIGHT_BACKGROUND,
-  backgroundColorBehind,
-  schemeForBackground,
-} from './highlight/color';
 import { AutoScroll } from './scroll/auto-scroll';
-import { inTopViewport } from './scroll/frames';
-import type { RectLike } from './scroll/math';
 import { DoubleClickSeek, wordBoundsAt } from './seek/dblclick';
 import { firstSentenceOnScreen, type StartPoint } from './read-from-here';
 import { Player, type PlayerAction } from './ui/player';
 import { buildPlayerView, formatSpeed, type PlayerTheme } from './ui/model';
+import { inTopViewport } from './scroll/frames';
 import type { ContentTransport } from './transport';
+import {
+  IDLE_STOP_MS,
+  createUrlWatcher,
+  noticeText,
+  prefersDark,
+  prefersReducedMotion,
+  readingRect,
+  samplePageTheme,
+  toggleIntent,
+  type SessionOptions,
+  type SessionSettings,
+  type SessionSnapshot,
+  type UrlWatcher,
+} from './session-helpers';
 
-export interface SessionSettings {
-  sync: SyncSettings;
-  local: LocalSettings;
-}
-
-export interface SessionOptions {
-  document: Document;
-  window: Window;
-  settings: SessionSettings;
-  transport: ContentTransport;
-  /** Injectable persistence (tests); defaults to `chrome.storage` helpers. */
-  saveSync?: (patch: Partial<SyncSettings>) => unknown;
-  saveLocal?: (patch: Partial<LocalSettings>) => unknown;
-  onTeardown?: () => void;
-  /** Injectable URL source for the SPA-change watcher (tests). */
-  getUrl?: () => string;
-  now?: () => number;
-  /** Test seam for the CSS Custom Highlight API. */
-  highlightApi?: HighlightApi | null;
-  /** Injectable extension version for bug reports (tests); defaults to the manifest's. */
-  extensionVersion?: () => string;
-}
+// Public surface: everything that used to be declared here is still importable from this module.
+export {
+  IDLE_STOP_MS,
+  noticeText,
+  readingRect,
+  toggleIntent,
+  type SessionOptions,
+  type SessionSettings,
+  type SessionSnapshot,
+  type ToggleIntent,
+} from './session-helpers';
 
 type WithoutScope<T> = T extends unknown ? Omit<T, 'sessionId' | 'generationId'> : never;
 type CommandPayload = WithoutScope<ContentCommand>;
-
-/** Paused sessions keep their player for ten minutes (PRD: "until Stop, navigation, or 10 min"). */
-export const IDLE_STOP_MS = 10 * 60 * 1000;
-const URL_POLL_MS = 1000;
-
-/** Read-only session view exposed by the fake build for e2e assertions. */
-export interface SessionSnapshot {
-  active: boolean;
-  state: PlaybackState;
-  sessionId: string;
-  generationId: number;
-  sentenceId: string | null;
-  sentenceIndex: number;
-  finished: boolean;
-  stopped: boolean;
-  noContent: boolean;
-  consent: boolean;
-  error: PlaybackError | null;
-  notice: string | null;
-  /** Auto-scroll is suspended because the user scrolled ("Follow reading" is showing). */
-  autoScrollPaused: boolean;
-  playerVisible: boolean;
-  statusText: string;
-  sentences: Array<{ id: string; blockId: string; text: string }>;
-}
-
-/** What the action/shortcut toggle should do for a given visible state (UI-1). */
-export type ToggleIntent = 'restart' | 'pause' | 'resume' | 'play' | 'consentNotice';
-
-export function toggleIntent(
-  state: PlaybackState,
-  flags: { finished: boolean; stopped: boolean },
-): ToggleIntent {
-  if (flags.finished || flags.stopped) return 'restart';
-  switch (state) {
-    case 'playing':
-    case 'buffering':
-    case 'loadingModel':
-      return 'pause';
-    case 'paused':
-      return 'resume';
-    case 'downloadConsent':
-      return 'consentNotice';
-    default:
-      return 'play';
-  }
-}
 
 const ONCE_NOTICES: ReadonlySet<NoticeKind> = new Set<NoticeKind>([
   'languageUnsupported',
   'slowDevice',
   'engineReloaded',
 ]);
-
-export function noticeText(kind: NoticeKind, message?: string): string | null {
-  switch (kind) {
-    case 'languageUnsupported':
-      return 'Language not supported, reading as English.';
-    case 'slowDevice':
-      return 'This device may read slower than real time.';
-    case 'engineReloaded':
-      return 'Voice engine reloaded.';
-    case 'sessionReplaced':
-      return 'Stopped';
-    case 'downloadStarted':
-      return 'Downloading voice model…';
-    case 'downloadConsent':
-      return 'Download the voice model to start reading.';
-    default:
-      return message !== undefined && message !== '' ? message : null;
-  }
-}
 
 interface StartAt {
   startSentence: number;
@@ -179,14 +109,6 @@ function startAt(extraction: Extraction, from: Exclude<StartPoint, { kind: 'view
     if (screen !== null && screen.startSentence > index) return screen;
   }
   return { startSentence: index, startChar: at.charOffset };
-}
-
-function elementAt(document: Document, x: number, y: number): Element | null {
-  try {
-    return document.elementFromPoint(x, y);
-  } catch {
-    return null;
-  }
 }
 
 function ownSelectionRange(document: Document): Range | null {
@@ -230,7 +152,7 @@ export class Session {
   private readonly saveSync: (patch: Partial<SyncSettings>) => unknown;
   private readonly saveLocal: (patch: Partial<LocalSettings>) => unknown;
   private readonly onTeardown: (() => void) | undefined;
-  private readonly getUrl: () => string;
+  private readonly urlWatcher: UrlWatcher;
   private readonly extensionVersion: () => string;
   private readonly now: () => number;
   private readonly highlightApi: HighlightApi | null | undefined;
@@ -277,9 +199,6 @@ export class Session {
   private offDisconnect: (() => void) | null = null;
   private offSettings: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
-  private urlTimer: ReturnType<typeof setInterval> | null = null;
-  private navigation: EventTarget | null = null;
-  private urlAtStart = '';
 
   constructor(options: SessionOptions) {
     this.document = options.document;
@@ -289,7 +208,13 @@ export class Session {
     this.saveSync = options.saveSync ?? ((patch) => setSyncSettings(patch));
     this.saveLocal = options.saveLocal ?? ((patch) => setLocalSettings(patch));
     this.onTeardown = options.onTeardown;
-    this.getUrl = options.getUrl ?? (() => this.window.location.href);
+    this.urlWatcher = createUrlWatcher({
+      window: this.window,
+      getUrl: options.getUrl ?? (() => this.window.location.href),
+      isActive: () => this.active,
+      // SPA navigation replaced the page under the session: stop everything (PB-3, ER-7).
+      onChange: () => this.teardown({ notify: true }),
+    });
     this.extensionVersion = options.extensionVersion ?? (() => chrome.runtime.getManifest().version);
     this.now = options.now ?? (() => Date.now());
     this.highlightApi = options.highlightApi;
@@ -353,7 +278,7 @@ export class Session {
         this.autoScrollPaused = suspended;
         this.render();
       },
-      prefersReducedMotion: () => this.prefersReducedMotion(),
+      prefersReducedMotion: () => prefersReducedMotion(this.window),
       now: this.now,
     });
     this.autoScroll.attach();
@@ -361,7 +286,7 @@ export class Session {
 
     this.window.addEventListener('resize', this.handleResize);
     this.window.addEventListener('pagehide', this.handlePageHide, true);
-    this.watchUrl();
+    this.urlWatcher.start();
 
     if (prepared.extraction.sentences.length === 0) {
       this.showNoContent();
@@ -405,7 +330,7 @@ export class Session {
     if (options.notify && this.sessionStarted) this.send({ type: 'stop' });
 
     this.stopIdleTimer();
-    this.stopUrlWatch();
+    this.urlWatcher.stop();
     this.cancelSelectionWait();
     this.clearNoticeTimer();
     this.offEvent?.();
@@ -1073,7 +998,7 @@ export class Session {
       segmentMap: extraction.segmentMap,
       root: extraction.root,
       onSkip: (sentenceId) => this.skipSentence(sentenceId),
-      prefersDark: () => this.prefersDark(),
+      prefersDark: () => prefersDark(this.window),
       style: this.settings.sync.highlight,
       color: this.settings.sync.highlightColor,
       ...(this.highlightApi === undefined ? {} : { highlightApi: this.highlightApi }),
@@ -1238,34 +1163,9 @@ export class Session {
   }
 
   private sampleTheme(): PlayerTheme {
-    const prefersDark = this.prefersDark();
-    const width = this.window.innerWidth;
-    let element: Element | null = elementAt(this.document, Math.round(width / 2), 40);
-    if (element !== null && this.player?.isInside(element) === true) {
-      element = elementAt(this.document, Math.round(width / 2), this.playerBottom + 32);
-    }
-    const background = backgroundColorBehind(
-      element ?? this.document.body,
-      this.document,
-      prefersDark ? DARK_BACKGROUND : LIGHT_BACKGROUND,
-    );
-    return schemeForBackground(background, prefersDark);
-  }
-
-  private prefersDark(): boolean {
-    try {
-      return this.window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-    } catch {
-      return false;
-    }
-  }
-
-  private prefersReducedMotion(): boolean {
-    try {
-      return this.window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    } catch {
-      return false;
-    }
+    return samplePageTheme(this.window, this.document, this.playerBottom, (element) => {
+      return this.player?.isInside(element) === true;
+    });
   }
 
   private persistSync(patch: Partial<SyncSettings>): void {
@@ -1307,33 +1207,6 @@ export class Session {
     }
   }
 
-  private watchUrl(): void {
-    this.urlAtStart = this.getUrl();
-    this.urlTimer = setInterval(this.checkUrl, URL_POLL_MS);
-    this.window.addEventListener('popstate', this.checkUrl);
-    this.navigation = (this.window as Window & { navigation?: EventTarget }).navigation ?? null;
-    this.navigation?.addEventListener('navigate', this.checkUrl);
-  }
-
-  private stopUrlWatch(): void {
-    if (this.urlTimer !== null) {
-      clearInterval(this.urlTimer);
-      this.urlTimer = null;
-    }
-    this.window.removeEventListener('popstate', this.checkUrl);
-    this.navigation?.removeEventListener('navigate', this.checkUrl);
-    this.navigation = null;
-  }
-
-  private readonly checkUrl = (): void => {
-    if (!this.active) return;
-    const url = this.getUrl();
-    if (url === this.urlAtStart) return;
-    // SPA navigation replaced the page under the session: stop everything (PB-3, ER-7).
-    this.urlAtStart = url;
-    this.teardown({ notify: true });
-  };
-
   private readonly handleResize = (): void => {
     this.playerBottom = this.coveredTop();
     const theme = this.sampleTheme();
@@ -1346,16 +1219,4 @@ export class Session {
   private readonly handlePageHide = (): void => {
     this.teardown({ notify: true });
   };
-}
-
-/**
- * The part of a sentence auto-scroll keeps in view, in the page's viewport (text in a same-origin
- * frame is offset by the frame's position). Usually its bounding box; when that is taller than half
- * the window (a sentence running from the bottom of one PDF column to the top of the next spans the
- * whole page), the first line, so the page doesn't jump to the gap between them.
- */
-export function readingRect(range: Range, viewportHeight: number): RectLike {
-  const bounding = range.getBoundingClientRect();
-  const rect = bounding.height <= viewportHeight / 2 ? bounding : (range.getClientRects()[0] ?? bounding);
-  return inTopViewport(rect, range.startContainer.ownerDocument);
 }

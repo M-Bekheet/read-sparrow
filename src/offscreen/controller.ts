@@ -17,29 +17,10 @@
  */
 
 import type { EngineError, SynthesisResult, WordTiming } from '../engine/types';
-import { KITTEN_REVISION, MODEL_VARIANT, type ModelVariant } from '../engine/download';
-import {
-  isBenchmarkEvent,
-  isDownloadedEvent,
-  isInventoryEvent,
-  isSystemInfoEvent,
-  type BenchmarkEvent,
-  type SystemInfoEvent,
-  isModelClearedEvent,
-  isModelStatusEvent,
-  isVariantDeletedEvent,
-  type InventoryEvent,
-  type ModelStatusEvent,
-} from '../engine/protocol';
-import {
-  MODEL_DOWNLOAD_CHANNEL,
-  type BenchmarkResult,
-  type ModelDownloadEvent,
-  type ModelInventory,
-  type SystemInfo,
-} from '../shared/control';
+import { MODEL_VARIANT, type ModelVariant } from '../engine/download';
+import type { ModelStatusEvent } from '../engine/protocol';
+import type { BenchmarkResult, ModelDownloadEvent, ModelInventory, SystemInfo } from '../shared/control';
 import { estimateWordTimings } from '../engine/timing';
-import { RateMeter } from '../shared/rate';
 import type { Scope } from '../shared/ids';
 import { nextGeneration } from '../shared/ids';
 import type {
@@ -53,6 +34,7 @@ import type {
   StateMessage,
 } from '../shared/messages';
 import { isEngineWorkerEvent } from '../shared/messages';
+import { RateMeter } from '../shared/rate';
 import {
   defaultVoiceFor,
   normalizeVoiceForLang,
@@ -61,7 +43,6 @@ import {
 import {
   DEFAULT_LOCAL_SETTINGS,
   DEFAULT_SPEED,
-  DEFAULT_SYNC_SETTINGS,
   clampSpeed,
   resolveVoice,
   type LangOverride,
@@ -69,7 +50,6 @@ import {
   type SyncSettings,
 } from '../shared/settings';
 import {
-  BLOCK_GAP_SECONDS,
   areValidWordTimings,
   blockGap,
   clamp,
@@ -86,196 +66,47 @@ import {
   type MachineEvent,
   type MachineState,
 } from './state-machine';
+import { AudioScheduler, type ScheduledSegment } from './audio-scheduler';
+import {
+  DEFAULT_CONTROLLER_CONFIG,
+  DOWNLOAD_FAILED_MESSAGE,
+  IN_MEMORY_SETTINGS,
+  OFFLINE_MESSAGE,
+  cloneDefaultSync,
+  createBrowserAudioContext,
+  createWorkerEnginePort,
+  defaultPersistStorage,
+  defaultWasmPaths,
+  type ControllerConfig,
+  type ControllerSettings,
+  type ControllerSnapshot,
+  type EnginePort,
+  type PlaybackControllerDeps,
+  type SettingsPort,
+  type SynthesisStats,
+} from './ports';
+import { WorkerControl } from './worker-control';
 
-// ---------------------------------------------------------------------------------------------
-// Injected ports
-// ---------------------------------------------------------------------------------------------
-
-/** The playback-controller view of the TTS worker. Injectable for tests. */
-export interface EnginePort {
-  post(message: unknown): void;
-  onMessage(handler: (data: unknown) => void): void;
-  onError(handler: (error: unknown) => void): void;
-  terminate(): void;
-}
-
-export interface AudioBufferLike {
-  readonly duration: number;
-  copyToChannel(source: Float32Array, channel: number): void;
-}
-
-export interface AudioSourceLike {
-  buffer: AudioBufferLike | null;
-  onended: (() => void) | null;
-  connect(destination: unknown): void;
-  disconnect(): void;
-  start(when?: number, offset?: number): void;
-  stop(): void;
-}
-
-/** The slice of `AudioContext` the controller uses; a fake clock in tests implements the same. */
-export interface AudioContextLike {
-  readonly currentTime: number;
-  readonly state: string;
-  readonly destination: unknown;
-  createBuffer(channels: number, length: number, sampleRate: number): AudioBufferLike;
-  createBufferSource(): AudioSourceLike;
-  resume(): Promise<void>;
-  suspend(): Promise<void>;
-  close(): void | Promise<void>;
-}
-
-export interface ControllerSettings {
-  sync: SyncSettings;
-  local: LocalSettings;
-}
-
-/** Settings access (offscreen has no `chrome.storage`; the real port talks to the service worker). */
-export interface SettingsPort {
-  load(): Promise<ControllerSettings>;
-  save(patch: Partial<LocalSettings>): Promise<void> | void;
-}
-
-export interface ControllerConfig {
-  /** Sentences requested ahead of the playhead (PB-4: current + 2). */
-  lookAhead: number;
-  /** Silence after headings / between blocks (PB-5). */
-  blockGapSeconds: number;
-  /** Position heartbeat while playing (PB: 250 ms). */
-  heartbeatMs: number;
-  /** Shortest sleep between position timers. */
-  minTickMs: number;
-  /** Interrupts inside this window share one synthesis request (rapid Next / slider drags). */
-  requestDelayMs: number;
-  modelStatusTimeoutMs: number;
-  loadTimeoutMs: number;
-  synthesisTimeoutMs: number;
-  /** A paused session stops itself after this long. */
-  pausedTimeoutMs: number;
-}
-
-export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
-  lookAhead: 2,
-  blockGapSeconds: BLOCK_GAP_SECONDS,
-  heartbeatMs: 250,
-  minTickMs: 20,
-  requestDelayMs: 25,
-  modelStatusTimeoutMs: 15_000,
-  loadTimeoutMs: 120_000,
-  synthesisTimeoutMs: 45_000,
-  pausedTimeoutMs: 10 * 60_000,
-};
-
-export interface PlaybackControllerDeps {
-  /** Where controller events go (the offscreen document posts them to the service worker). */
-  emit: (event: OffscreenEvent) => void;
-  createEngine?: () => EnginePort;
-  createAudioContext?: () => AudioContextLike;
-  settings?: SettingsPort;
-  now?: () => number;
-  /** Called when the 5-minute idle timer fires; the service worker closes the offscreen document. */
-  closeOffscreen?: () => void;
-  /** Broadcasts options/onboarding download progress to every extension page. */
-  broadcast?: (event: ModelDownloadEvent) => void;
-  /** Asks the browser to keep the model storage (navigator.storage.persist), best effort. */
-  persistStorage?: () => Promise<boolean>;
-  /** navigator.onLine, to tell "offline" from other network failures. */
-  isOnline?: () => boolean;
-  /** Extension URL of `dist/ort/` (with a trailing slash). */
-  wasmPaths?: () => string;
-  config?: Partial<ControllerConfig>;
-  /** TEST_HOOK builds only: one measurement per synthesized sentence (M0 feasibility numbers). */
-  onSynthesisStats?: (stats: SynthesisStats) => void;
-}
-
-/** TEST_HOOK builds only: synthesis measurement with no page text (ids, device and numbers). */
-export interface SynthesisStats {
-  device: string;
-  lang: Lang;
-  voice: string;
-  /** Synthesis seconds inside the worker (look-ahead queueing excluded). */
-  wallSeconds: number;
-  /** Audio duration of the result. */
-  audioSeconds: number;
-  /** Real-time factor (wall / audio); below 1 is faster than real time. */
-  rtf: number;
-  /** True when the model's durations were used instead of character-proportional estimates. */
-  timed: boolean;
-  /** Offscreen document cross-origin isolation (ORT threads need it). */
-  isolated: boolean;
-}
-
-const IN_MEMORY_SETTINGS: SettingsPort = {
-  async load() {
-    return { sync: cloneDefaultSync(), local: { ...DEFAULT_LOCAL_SETTINGS } };
-  },
-  save() {},
-};
-
-function cloneDefaultSync(): SyncSettings {
-  return {
-    ...DEFAULT_SYNC_SETTINGS,
-    voiceByLang: { ...DEFAULT_SYNC_SETTINGS.voiceByLang },
-  };
-}
-
-/** The scope options/onboarding downloads run under; never a reading session's id. */
-const DOWNLOAD_SCOPE = { sessionId: 'ra_download', generationId: 0 } as const;
-
-/** Shown only after every download source failed; the player pairs it with Try again. */
-export const DOWNLOAD_FAILED_MESSAGE = "Couldn't download the voice. Check your internet connection, then try again.";
-export const OFFLINE_MESSAGE = "You're offline. Connect to the internet, then try again.";
-const CONTROL_SCOPE = { sessionId: 'ra_control', generationId: 0 } as const;
-
-async function defaultPersistStorage(): Promise<boolean> {
-  try {
-    return (await navigator.storage?.persist?.()) ?? false;
-  } catch {
-    return false;
-  }
-}
-
-function defaultWasmPaths(): string {
-  try {
-    return chrome.runtime.getURL('ort/');
-  } catch {
-    return '';
-  }
-}
-
-/** Wraps the module worker in the small port the controller needs. */
-export function createWorkerEnginePort(): EnginePort {
-  const worker = new Worker(chrome.runtime.getURL('engine-worker.js'), { type: 'module' });
-  const messageHandlers = new Set<(data: unknown) => void>();
-  const errorHandlers = new Set<(error: unknown) => void>();
-  worker.addEventListener('message', (event: MessageEvent<unknown>) => {
-    for (const handler of [...messageHandlers]) handler(event.data);
-  });
-  worker.addEventListener('error', (event: ErrorEvent) => {
-    for (const handler of [...errorHandlers]) handler(event.error ?? event.message);
-  });
-  return {
-    post(message: unknown): void {
-      worker.postMessage(message);
-    },
-    onMessage(handler): void {
-      messageHandlers.add(handler);
-    },
-    onError(handler): void {
-      errorHandlers.add(handler);
-    },
-    terminate(): void {
-      messageHandlers.clear();
-      errorHandlers.clear();
-      worker.terminate();
-    },
-  };
-}
-
-/** The real browser AudioContext, narrowed to `AudioContextLike`. */
-export function createBrowserAudioContext(): AudioContextLike {
-  return new AudioContext() as unknown as AudioContextLike;
-}
+// Public surface: everything that used to be declared here is still importable from this module.
+export type {
+  AudioBufferLike,
+  AudioContextLike,
+  AudioSourceLike,
+  ControllerConfig,
+  ControllerSettings,
+  ControllerSnapshot,
+  EnginePort,
+  PlaybackControllerDeps,
+  SettingsPort,
+  SynthesisStats,
+} from './ports';
+export {
+  DEFAULT_CONTROLLER_CONFIG,
+  DOWNLOAD_FAILED_MESSAGE,
+  OFFLINE_MESSAGE,
+  createBrowserAudioContext,
+  createWorkerEnginePort,
+} from './ports';
 
 // ---------------------------------------------------------------------------------------------
 // Internal types
@@ -297,36 +128,6 @@ interface JobInfo {
   textBase: number;
   /** `now()` when the request was sent, for the real-time-factor measurement (ER-6). */
   startedAt: number;
-}
-
-interface ScheduledSegment {
-  index: number;
-  textBase: number;
-  source: AudioSourceLike;
-  words: WordTiming[];
-  estimated: boolean;
-  /** AudioContext time the sentence starts. */
-  startAt: number;
-  /** Playable audio duration in seconds. */
-  duration: number;
-  /** Start of the next segment (audio + PB-5 silence). */
-  endAt: number;
-  ended: boolean;
-  stopped: boolean;
-}
-
-export interface ControllerSnapshot {
-  state: PlaybackState;
-  sessionId: string | null;
-  generationId: number | null;
-  /** Playhead sentence index. */
-  index: number;
-  /** Sentence indices with audio scheduled in the AudioContext. */
-  scheduled: number[];
-  buffered: number[];
-  requested: number[];
-  autoplay: boolean;
-  downloadSizeBytes?: number;
 }
 
 /** Commands that should ask the content script to resend a lost session (ER-8 / idle close). */
@@ -356,20 +157,12 @@ function formatMegabytes(bytes: number | undefined): string {
 export class PlaybackController {
   private readonly emitEvent: (event: OffscreenEvent) => void;
   private readonly createEngine: () => EnginePort;
-  private readonly createAudioContext: () => AudioContextLike;
   private readonly settings: SettingsPort;
   private readonly now: () => number;
   private readonly closeOffscreen: (() => void) | undefined;
   private readonly broadcast: (event: ModelDownloadEvent) => void;
   private readonly persistStorage: () => Promise<boolean>;
   private readonly isOnline: () => boolean;
-  /** A download started from the options page / onboarding (not tied to a reading session). */
-  private controlDownload: { variant: ModelVariant; loaded: number; total: number } | null = null;
-  private readonly controlRate = new RateMeter();
-  private readonly workerWaiters = new Set<{
-    match: (raw: unknown) => boolean;
-    resolve: (raw: unknown) => void;
-  }>();
   private readonly wasmPaths: () => string;
   private readonly config: ControllerConfig;
   /** TEST_HOOK builds only; `declare` keeps the field out of the emitted class. */
@@ -386,13 +179,6 @@ export class PlaybackController {
   private engineDevice: string = 'none';
   /** Machine-local settings (download hint, idle unload). */
   private local: LocalSettings = { ...DEFAULT_LOCAL_SETTINGS };
-  private pendingStatus: {
-    promise: Promise<ModelStatusEvent>;
-    resolve: (event: ModelStatusEvent) => void;
-    reject: (error: Error) => void;
-    timer: ReturnType<typeof setTimeout>;
-  } | null = null;
-  private pendingClear: { promise: Promise<void>; finish: () => void } | null = null;
   /** Bumped whenever the worker is replaced; stale model-status waits are ignored. */
   private engineEpoch = 0;
 
@@ -406,11 +192,10 @@ export class PlaybackController {
   private buffered = new Map<number, BufferedSentence>();
   private requested = new Set<number>();
   private jobs = new Map<string, JobInfo>();
-  private scheduled: ScheduledSegment[] = [];
   private skipped = new Set<number>();
 
-  private ctx: AudioContextLike | null = null;
-  private positionTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly audio: AudioScheduler;
+  private readonly control: WorkerControl;
   private requestTimer: ReturnType<typeof setTimeout> | null = null;
   private loadTimer: ReturnType<typeof setTimeout> | null = null;
   /**
@@ -447,7 +232,6 @@ export class PlaybackController {
   constructor(deps: PlaybackControllerDeps) {
     this.emitEvent = deps.emit;
     this.createEngine = deps.createEngine ?? createWorkerEnginePort;
-    this.createAudioContext = deps.createAudioContext ?? createBrowserAudioContext;
     this.settings = deps.settings ?? IN_MEMORY_SETTINGS;
     this.now = deps.now ?? (() => Date.now());
     this.closeOffscreen = deps.closeOffscreen;
@@ -456,6 +240,40 @@ export class PlaybackController {
     this.isOnline = deps.isOnline ?? (() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
     this.wasmPaths = deps.wasmPaths ?? defaultWasmPaths;
     this.config = { ...DEFAULT_CONTROLLER_CONFIG, ...deps.config };
+    this.audio = new AudioScheduler({
+      createAudioContext: deps.createAudioContext ?? createBrowserAudioContext,
+      heartbeatMs: this.config.heartbeatMs,
+      minTickMs: this.config.minTickMs,
+      isTicking: () => this.machine.state === 'playing' || this.machine.state === 'paused',
+      onTick: () => this.onPositionTick(),
+    });
+    this.control = new WorkerControl({
+      host: {
+        scope: () => this.scope,
+        playbackState: () => this.machine.state,
+        acquireEngine: () => {
+          this.ensureEngine();
+          return this.engine;
+        },
+        currentEngine: () => this.engine,
+        isSessionDownloading: () => this.downloading,
+        stopSession: () => this.stopSession(),
+        syncLifecycleTimers: () => this.syncLifecycleTimers(),
+        markEngineNotReady: () => {
+          this.engineReady = false;
+        },
+        forgetConsent: (variant) => {
+          if (variant === undefined || this.consentedVariant === variant) this.consentedVariant = null;
+        },
+      },
+      config: this.config,
+      settings: this.settings,
+      now: this.now,
+      broadcast: this.broadcast,
+      persistStorage: this.persistStorage,
+      isOnline: this.isOnline,
+      wasmPaths: this.wasmPaths,
+    });
     // Compile-time branch: a normal build has no sink, no field and no stats code.
     if (__TEST_HOOK__) this.onSynthesisStats = deps.onSynthesisStats;
   }
@@ -477,7 +295,7 @@ export class PlaybackController {
       sessionId: scope?.sessionId ?? null,
       generationId: scope?.generationId ?? null,
       index: this.index,
-      scheduled: this.scheduled.map((segment) => segment.index),
+      scheduled: this.audio.scheduled.map((segment) => segment.index),
       buffered: [...this.buffered.keys()],
       requested: [...this.requested],
       autoplay: this.machine.autoplay,
@@ -676,12 +494,7 @@ export class PlaybackController {
     this.engineReady = false;
     this.engineEpoch += 1;
     this.clearSynthesisWatchdog();
-    if (this.pendingStatus !== null) {
-      const pending = this.pendingStatus;
-      this.pendingStatus = null;
-      clearTimeout(pending.timer);
-      pending.reject(new Error('engine replaced'));
-    }
+    this.control.rejectPendingStatus();
     if (engine !== null) {
       try {
         engine.terminate();
@@ -721,9 +534,9 @@ export class PlaybackController {
     this.abortDownload();
     this.sessionToken += 1;
     const scope = this.scope;
-    this.stopAllSources();
+    this.audio.stopAllSources();
     this.clearQueue();
-    this.stopPositionClock();
+    this.audio.stopPositionClock();
     if (scope !== null) {
       this.sendCancel(scope);
       if (options.notifyPrevious) {
@@ -746,301 +559,59 @@ export class PlaybackController {
   // --- model status / options -----------------------------------------------------------------
 
   queryModelStatus(): Promise<ModelStatusEvent> {
-    if (this.pendingStatus !== null) return this.pendingStatus.promise;
-    this.ensureEngine();
-    const engine = this.engine;
-    if (engine === null) return Promise.reject(new Error('no engine'));
-    const scope = this.scope ?? { sessionId: 'ra_control', generationId: 0 };
-    let resolveFn: (event: ModelStatusEvent) => void = () => {};
-    let rejectFn: (error: Error) => void = () => {};
-    const promise = new Promise<ModelStatusEvent>((resolve, reject) => {
-      resolveFn = resolve;
-      rejectFn = reject;
-    });
-    const timer = setTimeout(() => {
-      if (this.pendingStatus === null) return;
-      this.pendingStatus = null;
-      rejectFn(new Error('model status timed out'));
-    }, this.config.modelStatusTimeoutMs);
-    this.pendingStatus = {
-      promise,
-      timer,
-      resolve: (event) => {
-        clearTimeout(timer);
-        this.pendingStatus = null;
-        resolveFn(event);
-      },
-      reject: (error) => {
-        clearTimeout(timer);
-        this.pendingStatus = null;
-        rejectFn(error);
-      },
-    };
-    engine.post({
-      type: 'modelStatus',
-      sessionId: scope.sessionId,
-      generationId: scope.generationId,
-    });
-    return promise;
+    return this.control.queryModelStatus();
   }
 
   /** Options page: model download status (UI-5). */
-  async modelStatus(): Promise<{ variant: ModelVariant; cached: boolean; bytes: number }> {
-    const status = await this.queryModelStatus();
-    // No session was started just for an options-page query: let the idle timer close the document.
-    this.syncLifecycleTimers();
-    return { variant: status.variant, cached: status.cached, bytes: status.bytes };
+  modelStatus(): Promise<{ variant: ModelVariant; cached: boolean; bytes: number }> {
+    return this.control.modelStatus();
   }
 
   // --- download manager (options page / onboarding) ----------------------------------------------
 
-  /** Sends a worker request and waits for the first event `match` accepts. */
-  private requestWorker<T>(
-    message: Record<string, unknown>,
-    match: (raw: unknown) => raw is T,
-    timeoutMs = this.config.modelStatusTimeoutMs,
-  ): Promise<T> {
-    this.ensureEngine();
-    const engine = this.engine;
-    if (engine === null) return Promise.reject(new Error('no engine'));
-    return new Promise<T>((resolve, reject) => {
-      const waiter = {
-        match: (raw: unknown) =>
-          match(raw) ||
-          // A failure answer for the same request scope.
-          (typeof raw === 'object' && raw !== null && (raw as { type?: unknown }).type === 'error' &&
-            (raw as { sessionId?: unknown }).sessionId === message.sessionId &&
-            (raw as { jobId?: unknown }).jobId === undefined),
-        resolve: (raw: unknown) => {
-          clearTimeout(timer);
-          if (match(raw)) resolve(raw);
-          else reject(new Error((raw as { error?: { message?: string } }).error?.message ?? 'worker error'));
-        },
-      };
-      const timer = setTimeout(() => {
-        this.workerWaiters.delete(waiter);
-        reject(new Error('The voice engine did not answer in time.'));
-      }, timeoutMs);
-      this.workerWaiters.add(waiter);
-      engine.post(message);
-    });
-  }
-
   /** What is installed: the pack's size on disk and the pinned revision. */
-  async modelInventory(): Promise<ModelInventory> {
-    const event = await this.requestWorker<InventoryEvent>(
-      { type: 'inventory', ...CONTROL_SCOPE },
-      isInventoryEvent,
-    );
-    this.syncLifecycleTimers();
-    return {
-      variants: event.variants,
-      revision: KITTEN_REVISION,
-      activeDownload: this.controlDownload === null ? null : { ...this.controlDownload },
-    };
+  modelInventory(): Promise<ModelInventory> {
+    return this.control.modelInventory();
   }
 
   /**
    * Starts a download from the options page or onboarding. Returns once it has started; progress,
    * completion, cancellation and errors are broadcast on MODEL_DOWNLOAD_CHANNEL.
    */
-  async downloadModel(variant: ModelVariant): Promise<void> {
-    if (this.downloading) throw new Error('The voice model is already downloading for the page being read.');
-    if (this.controlDownload !== null) {
-      if (this.controlDownload.variant === variant) return;
-      throw new Error('Another model is downloading. Cancel it first.');
-    }
-    // Claimed before the first await: a second request arriving meanwhile must see it, or it would
-    // post a second `download` whose cancellation of the first would orphan this one's events.
-    const download = { variant, loaded: 0, total: 0 };
-    this.controlDownload = download;
-    this.controlRate.reset();
-    this.syncLifecycleTimers();
-    // Best effort: ask the browser not to evict the model under storage pressure.
-    await this.persistStorage().catch(() => false);
-    if (this.controlDownload !== download) return;
-    this.ensureEngine();
-    const engine = this.engine;
-    if (engine === null) {
-      this.controlDownload = null;
-      this.syncLifecycleTimers();
-      throw new Error('The voice engine could not start.');
-    }
-    engine.post({ type: 'download', ...DOWNLOAD_SCOPE, variant });
+  downloadModel(variant: ModelVariant): Promise<void> {
+    return this.control.downloadModel(variant);
   }
 
   cancelModelDownload(): void {
-    if (this.controlDownload === null) return;
-    this.engine?.post({ type: 'abortDownload', ...DOWNLOAD_SCOPE });
+    this.control.cancelModelDownload();
   }
 
-  async deleteVariant(variant: ModelVariant): Promise<void> {
-    if (this.controlDownload?.variant === variant) this.cancelModelDownload();
-    if (this.scope !== null) this.stopSession();
-    await this.requestWorker(
-      { type: 'deleteVariant', ...CONTROL_SCOPE, variant },
-      isVariantDeletedEvent,
-    );
-    this.engineReady = false;
-    if (this.consentedVariant === variant) this.consentedVariant = null;
-    this.syncLifecycleTimers();
+  deleteVariant(variant: ModelVariant): Promise<void> {
+    return this.control.deleteVariant(variant);
   }
 
   /** System check: isolation and the threads the engine gets. */
-  async systemInfo(): Promise<SystemInfo> {
-    const event = await this.requestWorker<SystemInfoEvent>(
-      { type: 'systemInfo', ...CONTROL_SCOPE },
-      isSystemInfoEvent,
-    );
-    this.syncLifecycleTimers();
-    return { isolated: event.isolated, cores: event.cores, threads: event.threads };
+  systemInfo(): Promise<SystemInfo> {
+    return this.control.systemInfo();
   }
 
   /**
    * The ~5 s benchmark. Refused while reading (it would compete for the engine) and never
    * downloads: an uncached model answers "download it first".
    */
-  async benchmark(): Promise<BenchmarkResult['benchmark']> {
-    if (this.scope !== null && this.machine.state !== 'finished' && this.machine.state !== 'error') {
-      throw new Error('Stop reading first, then run the benchmark.');
-    }
-    if (this.scope !== null) this.stopSession();
-    let event: BenchmarkEvent;
-    try {
-      event = await this.requestWorker<BenchmarkEvent>(
-        { type: 'benchmark', ...CONTROL_SCOPE, wasmPaths: this.wasmPaths() },
-        isBenchmarkEvent,
-        this.config.loadTimeoutMs,
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (/not downloaded/i.test(message)) {
-        throw new Error('Download the voice model first, then run the benchmark.', { cause: error });
-      }
-      throw error;
-    } finally {
-      this.syncLifecycleTimers();
-    }
-    // The benchmark left a loaded engine in the worker; the next session reuses it.
-    return {
-      device: event.device,
-      loadMs: event.loadMs,
-      firstMs: event.firstMs,
-      audioSeconds: event.audioSeconds,
-      wallSeconds: event.wallSeconds,
-      rtf: event.rtf,
-    };
-  }
-
-  /** Worker events for the options/onboarding download; true when consumed. */
-  private handleControlDownloadMessage(raw: unknown): boolean {
-    const download = this.controlDownload;
-    if (download === null || typeof raw !== 'object' || raw === null) return false;
-    if ((raw as { sessionId?: unknown }).sessionId !== DOWNLOAD_SCOPE.sessionId) return false;
-    const finish = (event: Omit<ModelDownloadEvent, 'channel' | 'variant' | 'loaded' | 'total'>): void => {
-      this.controlDownload = null;
-      this.broadcast({ channel: MODEL_DOWNLOAD_CHANNEL, variant: download.variant, loaded: download.loaded, total: download.total, ...event });
-      this.syncLifecycleTimers();
-    };
-    if (isDownloadedEvent(raw)) {
-      download.loaded = download.total;
-      void this.settings.save({ modelDownloaded: true });
-      finish({ phase: 'done' });
-      return true;
-    }
-    if (!isEngineWorkerEvent(raw)) return false;
-    if (raw.type === 'progress') {
-      download.loaded = raw.loaded;
-      download.total = raw.total;
-      this.controlRate.add(this.now(), raw.loaded);
-      const rate = this.controlRate.bytesPerSecond();
-      this.broadcast({
-        channel: MODEL_DOWNLOAD_CHANNEL,
-        variant: download.variant,
-        phase: 'downloading',
-        loaded: raw.loaded,
-        total: raw.total,
-        ...(rate === undefined ? {} : { bytesPerSecond: Math.round(rate) }),
-        ...(raw.backup === true ? { backup: true } : {}),
-      });
-      return true;
-    }
-    if (raw.type === 'error') {
-      if (raw.error.code === 'cancelled') {
-        finish({ phase: 'cancelled' });
-        return true;
-      }
-      const offline = raw.error.code === 'download-failed' && !this.isOnline();
-      finish({
-        phase: 'error',
-        error: {
-          code: offline ? 'offline' : raw.error.code,
-          message: offline ? "You're offline. Connect to the internet and try again." : raw.error.message,
-          ...(raw.error.neededBytes === undefined ? {} : { neededBytes: raw.error.neededBytes }),
-        },
-      });
-      return true;
-    }
-    return false;
+  benchmark(): Promise<BenchmarkResult['benchmark']> {
+    return this.control.benchmark();
   }
 
   /** Options page: release the model + voices and reset download state. */
-  async clearModel(): Promise<void> {
-    if (this.scope !== null) this.stopSession();
-    // The worker also waits for the download to settle before deleting anything.
-    this.cancelModelDownload();
-    this.ensureEngine();
-    const engine = this.engine;
-    if (engine === null) return;
-    const scope = this.scope ?? { sessionId: 'ra_control', generationId: 0 };
-    if (this.pendingClear !== null) {
-      await this.pendingClear.promise;
-      return;
-    }
-    let finish: () => void = () => {};
-    const promise = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (this.pendingClear === null) return;
-        this.pendingClear = null;
-        reject(new Error('clearing the model timed out'));
-      }, this.config.modelStatusTimeoutMs);
-      finish = () => {
-        clearTimeout(timer);
-        this.pendingClear = null;
-        resolve();
-      };
-    });
-    this.pendingClear = { promise, finish };
-    engine.post({
-      type: 'clearModel',
-      sessionId: scope.sessionId,
-      generationId: scope.generationId,
-    });
-    await promise;
-    this.engineReady = false;
-    this.consentedVariant = null;
-    await this.settings.save({ modelDownloaded: false });
+  clearModel(): Promise<void> {
+    return this.control.clearModel();
   }
 
   // --- engine messages -----------------------------------------------------------------------
 
   private handleEngineMessage(raw: unknown): void {
-    for (const waiter of [...this.workerWaiters]) {
-      if (waiter.match(raw)) {
-        this.workerWaiters.delete(waiter);
-        waiter.resolve(raw);
-        return;
-      }
-    }
-    if (this.handleControlDownloadMessage(raw)) return;
-    if (isModelStatusEvent(raw)) {
-      this.pendingStatus?.resolve(raw);
-      return;
-    }
-    if (isModelClearedEvent(raw)) {
-      this.pendingClear?.finish();
-      return;
-    }
+    if (this.control.handleMessage(raw)) return;
     if (!isEngineWorkerEvent(raw)) return;
     switch (raw.type) {
       case 'ready':
@@ -1240,24 +811,9 @@ export class PlaybackController {
     }
   }
 
-  /** An options/onboarding download whose worker died: tell the pages, or they wait forever. */
-  private failControlDownload(): void {
-    const download = this.controlDownload;
-    if (download === null) return;
-    this.controlDownload = null;
-    this.broadcast({
-      channel: MODEL_DOWNLOAD_CHANNEL,
-      variant: download.variant,
-      phase: 'error',
-      loaded: download.loaded,
-      total: download.total,
-      error: { code: 'download-failed', message: 'The voice engine stopped during the download.' },
-    });
-  }
-
   /** ER-8: recreate the worker once, reload from cache and resume the current sentence. */
   private handleEngineCrash(_error: unknown): void {
-    this.failControlDownload();
+    this.control.failControlDownload();
     if (this.scope === null) {
       this.destroyEngine();
       return;
@@ -1309,7 +865,7 @@ export class PlaybackController {
     return (
       this.requested.has(index) ||
       this.buffered.has(index) ||
-      this.scheduled.some((segment) => segment.index === index)
+      this.audio.scheduled.some((segment) => segment.index === index)
     );
   }
 
@@ -1375,11 +931,6 @@ export class PlaybackController {
 
   // --- audio scheduling ----------------------------------------------------------------------
 
-  private getContext(): AudioContextLike {
-    if (this.ctx === null) this.ctx = this.createAudioContext();
-    return this.ctx;
-  }
-
   /**
    * Schedules every buffered sentence that follows the playhead, back to back, adding the PB-5
    * silence as scheduling space between blocks. Called after every result so the next sentence is
@@ -1387,11 +938,11 @@ export class PlaybackController {
    */
   private pump(): void {
     if (this.scope === null || this.buffered.size === 0) return;
-    const ctx = this.getContext();
+    this.audio.getContext();
     let guard = 0;
     while (guard < this.sentences.length + 2) {
       guard += 1;
-      const last = this.scheduled[this.scheduled.length - 1];
+      const last = this.audio.scheduled[this.audio.scheduled.length - 1];
       let nextIndex = last === undefined ? this.index : last.index + 1;
 
       // Sentences whose DOM range vanished are stepped over and never scheduled (EX-7).
@@ -1428,102 +979,63 @@ export class PlaybackController {
         continue;
       }
 
-      const startAt = last === undefined ? Math.max(0, ctx.currentTime) : last.endAt;
-      const buffer = ctx.createBuffer(1, entry.audio.length, entry.sampleRate);
-      buffer.copyToChannel(entry.audio, 0);
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.connect(ctx.destination);
       const gap = blockGap(
         this.sentences[nextIndex],
         this.sentences[nextIndex + 1],
         this.config.blockGapSeconds,
       );
-      const segment: ScheduledSegment = {
-        index: nextIndex,
-        textBase: entry.textBase,
-        source,
-        words: entry.words,
-        estimated: entry.estimated,
-        startAt,
-        duration: buffer.duration,
-        endAt: startAt + buffer.duration + gap,
-        ended: false,
-        stopped: false,
-      };
-      source.onended = () => this.handleSegmentEnded(segment);
-      this.scheduled.push(segment);
-      try {
-        source.start(startAt);
-      } catch {
-        // A closed context rejects new sources; the next session creates a fresh one.
-      }
+      this.audio.schedule(
+        {
+          index: nextIndex,
+          textBase: entry.textBase,
+          audio: entry.audio,
+          sampleRate: entry.sampleRate,
+          words: entry.words,
+          estimated: entry.estimated,
+        },
+        gap,
+        (segment) => this.handleSegmentEnded(segment),
+      );
     }
 
-    const hasTarget = this.scheduled.some((segment) => segment.index === this.index);
+    const hasTarget = this.audio.scheduled.some((segment) => segment.index === this.index);
     if (!hasTarget) return;
     this.transition({ type: 'audioReady' });
     if (this.machine.autoplay) {
-      const ctxState = this.getContext().state;
-      if (ctxState !== 'running') {
-        void this.getContext()
-          .resume()
-          .catch(() => {
-            // Autoplay may be blocked until the next user gesture; the next state event retries.
-          });
-      }
-      this.startPositionClock();
+      // Autoplay may be blocked until the next user gesture; the next state event retries.
+      this.audio.resumeContext();
+      this.audio.startPositionClock();
     } else {
-      this.emitPosition(this.getContext().currentTime);
+      this.emitPosition(this.audio.getContext().currentTime);
     }
   }
 
   private handleSegmentEnded(segment: ScheduledSegment): void {
     if (segment.ended || segment.stopped) return;
     segment.ended = true;
-    const position = this.scheduled.indexOf(segment);
-    if (position >= 0) this.scheduled.splice(position, 1);
+    this.audio.removeEnded(segment);
     if (this.scope === null) return;
 
     if (segment.index >= this.sentences.length - 1) {
       this.finish();
       return;
     }
-    if (this.scheduled.some((candidate) => candidate.index > segment.index)) return;
+    if (this.audio.scheduled.some((candidate) => candidate.index > segment.index)) return;
 
     // The next sentence is not ready: show buffering instead of a silent gap (ER-6).
     this.index = segment.index + 1;
     this.textBase = 0;
     this.transition({ type: 'audioMissing' });
     this.requestLookAhead();
-    this.schedulePositionTick(this.ctx?.currentTime ?? 0);
+    this.audio.schedulePositionTick(this.audio.currentTime());
   }
 
   private finish(): void {
     if (this.scope === null) return;
-    this.stopAllSources();
+    this.audio.stopAllSources();
     this.clearQueue();
     this.sendCancel(this.scope);
     this.transition({ type: 'finish' });
-  }
-
-  private stopAllSources(): void {
-    const segments = this.scheduled;
-    this.scheduled = [];
-    for (const segment of segments) {
-      segment.stopped = true;
-      segment.source.onended = null;
-      try {
-        segment.source.stop();
-      } catch {
-        // Already stopped.
-      }
-      try {
-        segment.source.disconnect();
-      } catch {
-        // Already disconnected.
-      }
-    }
   }
 
   private clearQueue(): void {
@@ -1545,11 +1057,7 @@ export class PlaybackController {
     this.index = target;
     this.textBase = this.clampTextBase(target, textBase);
     this.transition({ type: 'restart', playing });
-    if (playing) {
-      if (this.ctx !== null && this.ctx.state !== 'running') {
-        void this.ctx.resume().catch(() => {});
-      }
-    }
+    if (playing) this.audio.resumeContext();
     if (emitPosition) this.emitSentencePosition();
     this.deferRequest();
   }
@@ -1559,9 +1067,9 @@ export class PlaybackController {
     const scope = this.scope;
     if (scope === null) return;
     this.scope = { sessionId: scope.sessionId, generationId: nextGeneration(scope.generationId) };
-    this.stopAllSources();
+    this.audio.stopAllSources();
     this.clearQueue();
-    this.stopPositionClock();
+    this.audio.stopPositionClock();
     this.sendCancel(this.scope);
   }
 
@@ -1606,8 +1114,8 @@ export class PlaybackController {
       case 'downloadConsent':
         return;
       default:
-        this.transition({ type: 'play', audioReady: this.hasAudioForPlayhead() });
-        if (this.machine.state === 'playing') this.startPositionClock();
+        this.transition({ type: 'play', audioReady: this.audio.hasAudioFor(this.index) });
+        if (this.machine.state === 'playing') this.audio.startPositionClock();
         return;
     }
   }
@@ -1615,26 +1123,22 @@ export class PlaybackController {
   private pause(): void {
     const state = this.machine.state;
     if (state !== 'playing' && state !== 'buffering' && state !== 'loadingModel') return;
-    if (state === 'playing') this.emitPosition(this.ctx?.currentTime ?? 0);
-    this.stopPositionClock();
-    if (this.ctx !== null && this.ctx.state !== 'suspended') {
-      void this.ctx.suspend().catch(() => {});
-    }
+    if (state === 'playing') this.emitPosition(this.audio.currentTime());
+    this.audio.stopPositionClock();
+    this.audio.suspendContext();
     this.transition({ type: 'pause' });
   }
 
   private resume(): void {
     if (this.machine.state !== 'paused') return;
-    const ready = this.hasAudioForPlayhead();
+    const ready = this.audio.hasAudioFor(this.index);
     this.transition({ type: 'resume', audioReady: ready });
     if (!ready) {
       this.requestLookAhead();
       return;
     }
-    if (this.ctx !== null && this.ctx.state !== 'running') {
-      void this.ctx.resume().catch(() => {});
-    }
-    this.startPositionClock();
+    this.audio.resumeContext();
+    this.audio.startPositionClock();
   }
 
   private retry(): void {
@@ -1669,7 +1173,7 @@ export class PlaybackController {
       this.restartAt(target, 0, playing, true);
       return;
     }
-    const target = previousBlockTarget(this.sentences, this.index, this.secondsIntoPlayhead());
+    const target = previousBlockTarget(this.sentences, this.index, this.audio.secondsIntoPlayhead(this.index));
     this.restartAt(target, 0, playing, true);
   }
 
@@ -1723,18 +1227,7 @@ export class PlaybackController {
     this.skipped.add(index);
     this.buffered.delete(index);
     this.requested.delete(index);
-    const segment = this.scheduled.find((candidate) => candidate.index === index);
-    if (segment !== undefined) {
-      segment.stopped = true;
-      segment.source.onended = null;
-      try {
-        segment.source.stop();
-        segment.source.disconnect();
-      } catch {
-        // Already gone.
-      }
-      this.scheduled = this.scheduled.filter((candidate) => candidate !== segment);
-    }
+    this.audio.stopSegmentAt(index);
     for (const [jobId, info] of [...this.jobs.entries()]) {
       if (info.index !== index) continue;
       this.jobs.delete(jobId);
@@ -1753,70 +1246,11 @@ export class PlaybackController {
 
   // --- position clock ------------------------------------------------------------------------
 
-  private hasAudioForPlayhead(): boolean {
-    return this.scheduled.some((segment) => segment.index === this.index);
-  }
-
-  private audibleSegment(now: number): ScheduledSegment | null {
-    let audible: ScheduledSegment | null = null;
-    for (const segment of this.scheduled) {
-      if (segment.startAt <= now + 1e-3) audible = segment;
-      else break;
-    }
-    return audible;
-  }
-
-  private secondsIntoPlayhead(): number {
-    const ctx = this.ctx;
-    if (ctx === null) return 0;
-    const now = ctx.currentTime;
-    const segment = this.audibleSegment(now) ?? this.scheduled.find((item) => item.index === this.index);
-    if (segment === undefined) return 0;
-    return Math.max(0, now - segment.startAt);
-  }
-
-  private startPositionClock(): void {
-    this.schedulePositionTick(this.ctx?.currentTime ?? 0);
-  }
-
-  private stopPositionClock(): void {
-    if (this.positionTimer !== null) {
-      clearTimeout(this.positionTimer);
-      this.positionTimer = null;
-    }
-  }
-
-  /** setTimeout to the next word boundary (or sentence start), with a heartbeat cap (PB position). */
-  private schedulePositionTick(now: number): void {
-    this.stopPositionClock();
-    if (this.machine.state !== 'playing' && this.machine.state !== 'paused') return;
-
-    let wait = this.config.heartbeatMs / 1000;
-    for (const segment of this.scheduled) {
-      const delta = segment.startAt - now;
-      if (delta > 0.001 && delta < wait) wait = delta;
-      if (segment.startAt <= now + 1e-3) {
-        for (const word of segment.words) {
-          const boundary = segment.startAt + word.start - now;
-          if (boundary > 0.001 && boundary < wait) {
-            wait = boundary;
-            break;
-          }
-        }
-      }
-    }
-    const delay = Math.max(this.config.minTickMs, Math.round(wait * 1000));
-    this.positionTimer = setTimeout(() => {
-      this.positionTimer = null;
-      this.onPositionTick();
-    }, delay);
-  }
-
   private onPositionTick(): void {
     if (this.disposed) return;
     if (this.machine.state !== 'playing' && this.machine.state !== 'paused') return;
-    const now = this.ctx?.currentTime ?? 0;
-    const audible = this.audibleSegment(now);
+    const now = this.audio.currentTime();
+    const audible = this.audio.audibleSegment(now);
     if (audible !== null) {
       if (audible.index !== this.index && audible.index > this.index) {
         this.index = audible.index;
@@ -1824,16 +1258,16 @@ export class PlaybackController {
         this.requestLookAhead();
       }
       this.emitPosition(now);
-    } else if (this.scheduled.length === 0 && this.machine.state === 'playing') {
+    } else if (this.audio.scheduled.length === 0 && this.machine.state === 'playing') {
       this.transition({ type: 'audioMissing' });
     }
-    this.schedulePositionTick(now);
+    this.audio.schedulePositionTick(now);
   }
 
   private emitPosition(now: number): void {
     const scope = this.scope;
     if (scope === null) return;
-    const segment = this.audibleSegment(now) ?? this.scheduled[0];
+    const segment = this.audio.audibleSegment(now) ?? this.audio.scheduled[0];
     if (segment === undefined) return;
     const sentence = this.sentences[segment.index];
     if (sentence === undefined) return;
@@ -1896,9 +1330,9 @@ export class PlaybackController {
 
   private fail(code: PlaybackError['code'], message: string): void {
     if (this.scope === null) return;
-    this.stopAllSources();
+    this.audio.stopAllSources();
     this.clearQueue();
-    this.stopPositionClock();
+    this.audio.stopPositionClock();
     this.transition({ type: 'fail', error: { code, message } });
   }
 
@@ -1977,7 +1411,7 @@ export class PlaybackController {
 
     // A download started from the options page keeps the document (and its worker) alive.
     const idle =
-      this.controlDownload === null && (state === 'idle' || state === 'finished' || state === 'error');
+      !this.control.hasActiveDownload() && (state === 'idle' || state === 'finished' || state === 'error');
     // The user picks the idle unload delay in Settings (0 = keep the model loaded).
     const idleMinutes = this.local.idleUnloadMin;
     if (idle && idleMinutes > 0) {
@@ -2013,23 +1447,16 @@ export class PlaybackController {
     if (this.disposed) return;
     this.disposed = true;
     this.sessionToken += 1;
-    this.stopAllSources();
+    this.audio.stopAllSources();
     this.clearQueue();
-    this.stopPositionClock();
+    this.audio.stopPositionClock();
     this.clearLoadTimer();
     if (this.idleTimer !== null) clearTimeout(this.idleTimer);
     if (this.pausedTimer !== null) clearTimeout(this.pausedTimer);
     this.idleTimer = null;
     this.pausedTimer = null;
     this.destroyEngine();
-    if (this.ctx !== null) {
-      try {
-        void this.ctx.close();
-      } catch {
-        // Already closed.
-      }
-      this.ctx = null;
-    }
+    this.audio.closeContext();
     this.scope = null;
     this.sentences = [];
     this.machine = { ...INITIAL_MACHINE_STATE };
