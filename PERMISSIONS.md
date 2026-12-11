@@ -138,7 +138,7 @@ The only downloads are **data**, all at once after the user clicks Download, fro
    each file request with a redirect to its own CDN, a host under `hf.co` (for example
    `us.aws.cdn.hf.co`; the exact host depends on the region), which serves the bytes.
 2. **`https://raw.githubusercontent.com`** (backup, only when the primary fails): the identical
-   files committed to this repository under `models/kitten-2-nano-0843ae6/`. The downloader moves
+   files committed to this repository, under `kitten-2-nano-0843ae6/` on its `models` branch. The downloader moves
    on to it after a network error, an HTTP error, 30 s without data, or a file that fails the
    check below, and continues from the bytes already downloaded where it can.
 

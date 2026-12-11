@@ -4,7 +4,7 @@
  *   release/read-sparrow-<version>-chrome.zip    Chrome Web Store upload (from a fresh dist/)
  *   release/read-sparrow-<version>-firefox.zip   AMO upload (from a fresh dist-firefox/)
  *   release/read-sparrow-<version>-source.zip    AMO source upload: every git-tracked file except
- *                                                 the committed model data (models/), so a reviewer
+ *                                                 any model data (kept on the `models` branch, not main), so a reviewer
  *                                                 can rebuild the Firefox package exactly (see
  *                                                 AMO_SOURCE.md inside it)
  *
@@ -131,7 +131,7 @@ async function packageSource(version) {
   if (status !== '') console.warn('warning: the working tree has uncommitted changes; the source zip contains the files as they are on disk');
   const files = sourceZipFiles(tracked);
   const model = files.filter(isModelData);
-  if (model.length > 0) throw new Error(`Refusing to package source: model data outside models/: ${model.join(', ')}`);
+  if (model.length > 0) throw new Error(`Refusing to package source: model data tracked on this branch (it belongs on the models branch): ${model.join(', ')}`);
   await zip(ROOT, files, join(RELEASE, `read-sparrow-${version}-source.zip`));
 }
 

@@ -53,7 +53,7 @@ describe('per-browser manifests', () => {
 });
 
 describe('AMO source zip', () => {
-  it('leaves out the committed model data and nothing else', () => {
+  it('leaves out model data (which belongs on the `models` branch, never on main) and nothing else', () => {
     const tracked = [
       'AMO_SOURCE.md',
       'models/kitten-2-nano-0843ae6/kitten_tts_2_nano_en.onnx',

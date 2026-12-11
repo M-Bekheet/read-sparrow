@@ -8,7 +8,7 @@
  * Each screenshot is the real extension in the real browser (Playwright's Chromium): the
  * `--test-hook` build (`dist-test`: the production bundle with the real engine, plus the e2e
  * activation message, because automation cannot click the toolbar button), reading one of the demo
- * pages in store/assets/src/ with the real voice. The voice files come from models/ through a local
+ * pages in store/assets/src/ with the real voice. The voice files come from the `models` git branch through a local
  * stand-in for raw.githubusercontent.com (the extension's backup source; huggingface.co does not
  * resolve), downloaded once from the Settings page into a seed profile; every shot runs in its own
  * copy of that profile, so the download prompt, the System check and the rating prompt never appear.
@@ -17,7 +17,7 @@
  * The capture is placed unscaled into a caption frame on the brand green; the script checks that
  * the framed pixels equal the capture. Audio is muted (`--mute-audio`).
  *
- * Needs `npm run build:real`, models/ and `openssl`.
+ * Needs `npm run build:real`, the `models` branch (local or origin) and `openssl`.
  */
 
 import { chromium } from '@playwright/test';
@@ -34,9 +34,21 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist-test');
 const SRC = join(ROOT, 'store', 'assets', 'src');
 const OUT = join(ROOT, 'store', 'assets');
-const MODELS = join(ROOT, 'models', 'kitten-2-nano-0843ae6');
 const LOGO = join(ROOT, 'assets', 'brand', 'read-sparrow.jpeg');
-const RAW_PREFIX = '/M-Bekheet/read-sparrow/main/models/kitten-2-nano-0843ae6/';
+const RAW_PREFIX = '/M-Bekheet/read-sparrow/models/kitten-2-nano-0843ae6/';
+
+/** The backup copy lives on the orphan `models` branch: `models`, or `origin/models` if not local. */
+function modelsRef() {
+  for (const ref of ['models', 'origin/models']) {
+    try {
+      execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: ROOT, stdio: 'ignore' });
+      return ref;
+    } catch {
+      // try the next ref
+    }
+  }
+  throw new Error('Neither the `models` nor the `origin/models` branch exists; fetch it first.');
+}
 
 /** Logo ground, `--brand-ground` in static/ui.css. */
 const BRAND_GROUND = '#163b34';
@@ -63,7 +75,7 @@ function log(message) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Local servers: the demo pages, and models/ served like raw.githubusercontent.com
+// Local servers: the demo pages, and the `models` branch served like raw.githubusercontent.com
 // ---------------------------------------------------------------------------------------------
 
 async function pageServer() {
@@ -100,6 +112,7 @@ async function modelServer(work) {
   const paths = certificate(work);
   const tls = { key: await readFile(paths.key), cert: await readFile(paths.cert) };
   const requests = [];
+  const ref = modelsRef();
   const server = createHttpsServer(tls, async (request, response) => {
     const path = new URL(request.url ?? '/', 'https://raw.githubusercontent.com').pathname;
     requests.push(path);
@@ -110,7 +123,11 @@ async function modelServer(work) {
       return;
     }
     try {
-      const bytes = await readFile(join(MODELS, path.slice(RAW_PREFIX.length)));
+      const bytes = execFileSync('git', ['show', `${ref}:kitten-2-nano-0843ae6/${path.slice(RAW_PREFIX.length)}`], {
+        cwd: ROOT,
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
       const start = Number(request.headers.range?.match(/^bytes=(\d+)-$/)?.[1] ?? 0);
       const body = bytes.subarray(start);
       if (start > 0) headers['content-range'] = `bytes ${start}-${bytes.length - 1}/${bytes.length}`;
@@ -446,7 +463,7 @@ async function main() {
   const framer = await chromium.launch({ channel: 'chromium', headless: true });
   try {
     const seed = join(work, 'seed');
-    log('Downloading the voice into a seed profile (local copy of models/)...');
+    log('Downloading the voice into a seed profile (local copy of the models branch)...');
     await seedProfile(extension, seed, servers);
     for (let index = 0; index < SHOTS.length; index += 1) {
       const { file, caption } = SHOTS[index];

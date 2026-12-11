@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_CHUNK_BYTES,
@@ -575,7 +574,26 @@ describe('packProgress', () => {
 
 // --- the real pack ---------------------------------------------------------------------------------
 
-const MODELS_DIR = join(import.meta.dirname, '..', 'models', 'kitten-2-nano-0843ae6');
+// The backup copy lives on the orphan `models` branch, not in main's working tree. A shallow
+// single-branch checkout has neither ref; the two tests that need the bytes are skipped then.
+function gitRef(): string | undefined {
+  for (const ref of ['models', 'origin/models']) {
+    try {
+      execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { stdio: 'ignore' });
+      return ref;
+    } catch {
+      // try the next ref
+    }
+  }
+  return undefined;
+}
+
+const MODELS_REF = gitRef();
+const itWithBackup = it.skipIf(MODELS_REF === undefined);
+
+function backupBytes(file: string): Buffer {
+  return execFileSync('git', ['show', `${MODELS_REF}:kitten-2-nano-0843ae6/${file}`], { maxBuffer: 64 * 1024 * 1024 });
+}
 
 describe('model metadata', () => {
   it('pins the size and SHA-256 of every file', () => {
@@ -588,30 +606,30 @@ describe('model metadata', () => {
     expect(modelBytes()).toBe(17364795 * 2 + 5224846 + 2089950);
   });
 
-  it('the files committed as the backup copy are exactly the pinned files', () => {
+  itWithBackup('the files committed as the backup copy are exactly the pinned files', () => {
     // A typo in a pinned hash would make every install fail; this catches it before release.
     for (const file of MODEL_FILES) {
-      const path = join(MODELS_DIR, file.path);
-      expect(statSync(path).size).toBe(file.bytes);
-      expect(createHash('sha256').update(readFileSync(path)).digest('hex')).toBe(file.sha256);
+      const bytes = backupBytes(file.path);
+      expect(bytes.length).toBe(file.bytes);
+      expect(createHash('sha256').update(bytes).digest('hex')).toBe(file.sha256);
     }
   });
 
-  it('downloads from Hugging Face at the pinned revision first, then from this repository on main', () => {
+  it('downloads from Hugging Face at the pinned revision first, then from this repository on the models branch', () => {
     expect(MODEL_SOURCES.map((source) => source.fileUrl('voices_es.npz'))).toEqual([
       'https://huggingface.co/KittenML/kitten-tts-2-nano/resolve/0843ae614780b04e4260c91b601e374c4b81250d/voices_es.npz',
-      'https://raw.githubusercontent.com/M-Bekheet/read-sparrow/main/models/kitten-2-nano-0843ae6/voices_es.npz',
+      'https://raw.githubusercontent.com/M-Bekheet/read-sparrow/models/kitten-2-nano-0843ae6/voices_es.npz',
     ]);
-    expect(GITHUB_MODEL_BASE).toBe(`${REPO_URL.replace('https://github.com/', 'https://raw.githubusercontent.com/')}/main/models/kitten-2-nano-0843ae6`);
+    expect(GITHUB_MODEL_BASE).toBe(`${REPO_URL.replace('https://github.com/', 'https://raw.githubusercontent.com/')}/models/kitten-2-nano-0843ae6`);
   });
 
-  it('installs the real pack from the backup when Hugging Face is down', async () => {
+  itWithBackup('installs the real pack from the backup when Hugging Face is down', async () => {
     const cache = createMemoryCache();
     const requests: Request[] = [];
     const fetchImpl: FetchLike = async (input, init) => {
       if (input.startsWith('https://huggingface.co/')) return serve(new Uint8Array(0), requests, { status: 503 })(input, init);
       const path = input.slice(input.lastIndexOf('/') + 1);
-      return serve(new Uint8Array(readFileSync(join(MODELS_DIR, path))), requests)(input, init);
+      return serve(new Uint8Array(backupBytes(path)), requests)(input, init);
     };
     await downloadModel('int8', { fetch: fetchImpl, cache, store: createMemoryStore() });
     expect(await isModelCached('int8', cache)).toBe(true);

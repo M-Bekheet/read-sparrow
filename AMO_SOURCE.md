@@ -4,10 +4,10 @@ This archive is the complete source of Read Sparrow's code. The uploaded Firefox
 from it with open-source tools only, offline after `npm ci`, and the result is byte-for-byte
 identical.
 
-The repository also holds a copy of the voice model (`models/kitten-2-nano-0843ae6/`, four files,
-42 MB), which is left out of this archive. It is not part of the add-on package or the build: the
+The repository also holds a copy of the voice model (`kitten-2-nano-0843ae6/` on the repository's separate `models` branch, four files,
+42 MB), which is not part of this archive. It is not part of the add-on package or the build: the
 extension downloads those files at run time, after the user agrees, from huggingface.co or (as a
-backup) from that repository folder, and accepts a file only if its size and SHA-256 equal the
+backup) from that branch, and accepts a file only if its size and SHA-256 equal the
 values pinned in `src/engine/download.ts` (`MODEL_FILES`). Because the folder is left out, two unit
 tests in `tests/download.test.ts` that read it ("the files committed as the backup copy are exactly
 the pinned files" and "installs the real pack from the backup when Hugging Face is down") fail if

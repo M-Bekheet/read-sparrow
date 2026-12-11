@@ -4,8 +4,8 @@
  *
  *   LIVE_SOURCES=1 npx vitest run tests/model-sources.live.test.ts
  *
- * The GitHub copy (raw.githubusercontent.com on `main`) answers 404 until the repository is public
- * and `models/` is on `main`; run this once after that (release checklist).
+ * The GitHub copy (raw.githubusercontent.com on the `models` branch) answers 404 until the repository is public
+ * and the `models` branch is pushed; run this once after that (release checklist).
  */
 
 import { createHash } from 'node:crypto';

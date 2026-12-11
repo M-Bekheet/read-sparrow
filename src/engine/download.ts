@@ -78,14 +78,15 @@ export function modelFileUrl(path: string): string {
 
 /**
  * Backup host: this project's own copy of the same four files, committed under
- * `models/kitten-2-nano-0843ae6/`. Addressed by branch, not by commit: the repository history may be
+ * `kitten-2-nano-0843ae6/` on the orphan `models` branch (not on `main`, so the binaries stay out of
+ * `main`'s history and checkouts). Addressed by branch, not by commit: the branch history may be
  * rewritten, and the pinned SHA-256 values (not the URL) are what make a file acceptable.
  * raw.githubusercontent.com sends `Access-Control-Allow-Origin: *` and honours Range requests
  * without a CORS preflight (checked in Chrome and Firefox); GitHub Release downloads send no CORS
  * header, so they cannot be used from an extension page without host permissions.
  */
 export const GITHUB_MODEL_BASE =
-  'https://raw.githubusercontent.com/M-Bekheet/read-sparrow/main/models/kitten-2-nano-0843ae6';
+  'https://raw.githubusercontent.com/M-Bekheet/read-sparrow/models/kitten-2-nano-0843ae6';
 
 export interface ModelSource {
   id: 'huggingface' | 'github';

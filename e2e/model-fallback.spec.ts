@@ -4,7 +4,7 @@
  *
  *   - huggingface.co (and its CDN) does not resolve, like a network that blocks it;
  *   - raw.githubusercontent.com is mapped to a local HTTPS server that serves the files committed in
- *     models/ with the same headers the real host sends (Access-Control-Allow-Origin: *, byte
+ *     the `models` git branch with the same headers the real host sends (Access-Control-Allow-Origin: *, byte
  *     ranges, Content-Range hidden from CORS readers).
  *
  * The local server cuts the first response for the English model after 5 MB, so the first attempt
@@ -19,7 +19,7 @@
 import { expect, test, chromium, type BrowserContext } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:https';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -27,8 +27,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIST = resolve(HERE, '..', 'dist');
-const MODELS = resolve(HERE, '..', 'models', 'kitten-2-nano-0843ae6');
-const PREFIX = '/M-Bekheet/read-sparrow/main/models/kitten-2-nano-0843ae6/';
+const PREFIX = '/M-Bekheet/read-sparrow/models/kitten-2-nano-0843ae6/';
 const CUT_AFTER = 5 * 1024 * 1024;
 
 interface Seen {
@@ -48,9 +47,23 @@ function certificate(dir: string): { key: Buffer; cert: Buffer } {
   return { key: readFileSync(key), cert: readFileSync(cert) };
 }
 
-/** Serves models/ like raw.githubusercontent.com, cutting the first English model response. */
+/** The backup copy lives on the orphan `models` branch; read it from the local clone. */
+function modelsRef(): string {
+  for (const ref of ['models', 'origin/models']) {
+    try {
+      execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: HERE, stdio: 'ignore' });
+      return ref;
+    } catch {
+      // try the next ref
+    }
+  }
+  throw new Error('Neither the `models` nor the `origin/models` branch exists; fetch it first.');
+}
+
+/** Serves the `models` branch like raw.githubusercontent.com, cutting the first English model response. */
 function rawHost(tls: { key: Buffer; cert: Buffer }, seen: Seen[]): Server {
   let cut = false;
+  const ref = modelsRef();
   return createServer(tls, (req, res) => {
     void (async () => {
       const path = new URL(req.url ?? '/', 'https://raw.githubusercontent.com').pathname;
@@ -68,7 +81,11 @@ function rawHost(tls: { key: Buffer; cert: Buffer }, seen: Seen[]): Server {
       }
       let bytes: Buffer;
       try {
-        bytes = await readFile(join(MODELS, path.slice(PREFIX.length)));
+        bytes = execFileSync('git', ['show', `${ref}:kitten-2-nano-0843ae6/${path.slice(PREFIX.length)}`], {
+          cwd: HERE,
+          maxBuffer: 64 * 1024 * 1024,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
       } catch {
         res.writeHead(404, headers);
         res.end();

@@ -52,11 +52,11 @@ the chrome-API glue.
   (`voices_{en,es}.npz`: uncompressed zip of `<f4` 510×256 arrays, parsed by `src/engine/npz.ts`).
   The four files (42.0 MB) are one pack with one consent; both language sessions are created at load.
   Sources (`MODEL_SOURCES`): Hugging Face at the pinned revision, then this repo's committed copy in
-  `models/kitten-2-nano-0843ae6/` via raw.githubusercontent.com on `main` (no LFS; never GitHub
+  `kitten-2-nano-0843ae6/` on the orphan `models` branch (not on `main`) via raw.githubusercontent.com (no LFS; never GitHub
   Release URLs, which send no CORS header). One attempt tries each source at most once, in order;
   delivery failures keep staged bytes, size/SHA-256 failures discard them. One pack download runs
-  per worker (`pack-download.ts`); other callers join it. `models/` is excluded from the AMO source
-  zip.
+  per worker (`pack-download.ts`); other callers join it. The AMO source zip excludes any
+  `models/` path (`SOURCE_ZIP_EXCLUDED_DIRS`), so model data can't land on `main`.
   The int4 files do not load in ORT (duplicate node names); don't switch to them.
 - Run with `onnxruntime-web` directly (`import * as ort from 'onnxruntime-web/wasm'`, CPU-only build,
   no transformers.js, no WebGPU). Types come from `src/onnxruntime-web-wasm.d.ts` (ambient); never
