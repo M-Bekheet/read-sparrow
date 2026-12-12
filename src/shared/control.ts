@@ -9,6 +9,7 @@
  */
 
 import type { ModelVariant } from '../engine/download';
+import type { Lang } from './languages';
 import type { LocalSettings } from './settings';
 
 /** Content script → service worker: open the options page (the player's settings button). */
@@ -52,6 +53,8 @@ export const CONTROL_ACTIONS = [
   'deleteVariant',
   'systemInfo',
   'benchmark',
+  'previewVoice',
+  'stopPreview',
 ] as const;
 
 export type ControlAction = (typeof CONTROL_ACTIONS)[number];
@@ -63,6 +66,9 @@ export interface ControlRequest {
   relayed?: boolean;
   /** For `downloadModel` / `deleteVariant`. */
   variant?: ModelVariant;
+  /** For `previewVoice`. */
+  lang?: Lang;
+  voice?: string;
 }
 
 /** The model pack as the options page shows it. */
@@ -249,6 +255,8 @@ export function isControlRequest(value: unknown): value is ControlRequest {
   if (!isRecord(value) || value.channel !== CONTROL_CHANNEL) return false;
   if (!(CONTROL_ACTIONS as readonly unknown[]).includes(value.action)) return false;
   if (value.variant !== undefined && !isVariant(value.variant)) return false;
+  if (value.lang !== undefined && value.lang !== 'en' && value.lang !== 'es') return false;
+  if (value.voice !== undefined && typeof value.voice !== 'string') return false;
   return value.relayed === undefined || typeof value.relayed === 'boolean';
 }
 

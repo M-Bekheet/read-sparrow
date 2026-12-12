@@ -168,6 +168,42 @@ export function previousBlockTarget(
   return blockStartIndex(sentences, start - 1);
 }
 
+/**
+ * Next sentence after `index` that is not in `skipped`, or null on the last one (Next on the last
+ * sentence finishes the session, like NV-4 for blocks).
+ */
+export function nextSentenceTarget(
+  sentences: readonly SessionSentence[],
+  index: number,
+  skipped: ReadonlySet<number> = new Set(),
+): number | null {
+  for (let next = Math.max(0, index + 1); next < sentences.length; next += 1) {
+    if (!skipped.has(next)) return next;
+  }
+  return null;
+}
+
+/**
+ * Previous-sentence target: restart the current sentence once more than two seconds of it have
+ * played; otherwise the closest earlier sentence that is not skipped. At the first sentence (or
+ * with nothing earlier to play) it restarts the current one, never below 0.
+ */
+export function previousSentenceTarget(
+  sentences: readonly SessionSentence[],
+  index: number,
+  secondsIntoCurrentSentence: number,
+  skipped: ReadonlySet<number> = new Set(),
+  windowSeconds: number = PREVIOUS_BLOCK_WINDOW_SECONDS,
+): number {
+  if (sentences.length === 0 || index < 0) return 0;
+  const current = Math.min(index, sentences.length - 1);
+  if (Number.isFinite(secondsIntoCurrentSentence) && secondsIntoCurrentSentence > windowSeconds) return current;
+  for (let previous = current - 1; previous >= 0; previous -= 1) {
+    if (!skipped.has(previous)) return previous;
+  }
+  return current;
+}
+
 /** Character-proportional estimate of the word at `progress` (0..1) when timings are missing. */
 export function estimateCharRange(
   text: string,

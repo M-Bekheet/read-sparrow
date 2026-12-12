@@ -35,6 +35,10 @@ interface PostedRequest {
   jobId?: string;
   request?: { text: string; lang: string; voice: string; speed: number };
   variant?: string;
+  requestId?: string;
+  lang?: string;
+  voice?: string;
+  text?: string;
   opts?: { wasmPaths?: string; downloadVariant?: string; variant?: string };
 }
 
@@ -134,6 +138,11 @@ class FakeEnginePort implements EnginePort {
   onSynthesize: ((request: PendingSynthesis) => void) | null = null;
   /** The worker's own synthesis time sent with each result (absent: like an older worker). */
   synthesisMs: number | undefined = undefined;
+  /** Answer every voice preview with this error (null: a one-second sample). */
+  previewError: EngineError | null = null;
+  /** When true, previews are held until `answerPreviews`. */
+  holdPreview = false;
+  readonly heldPreviews: PostedRequest[] = [];
 
   post(message: unknown): void {
     const request = message as PostedRequest;
@@ -147,6 +156,11 @@ class FakeEnginePort implements EnginePort {
         cached: this.cached,
         bytes: this.bytes,
       });
+      return;
+    }
+    if (request.type === 'preview') {
+      if (this.holdPreview) this.heldPreviews.push(request);
+      else this.answerPreview(request);
       return;
     }
     if (request.type === 'load') {
@@ -201,6 +215,18 @@ class FakeEnginePort implements EnginePort {
       result,
       ...(this.synthesisMs === undefined ? {} : { synthesisMs: this.synthesisMs }),
     });
+  }
+
+  private answerPreview(request: PostedRequest): void {
+    if (this.previewError !== null) {
+      this.reply({ type: 'previewError', requestId: request.requestId, error: this.previewError });
+      return;
+    }
+    this.reply({ type: 'previewResult', requestId: request.requestId, audio: new Float32Array(24_000), sampleRate: 24_000 });
+  }
+
+  answerPreviews(): void {
+    for (const request of this.heldPreviews.splice(0)) this.answerPreview(request);
   }
 
   deliverPending(): void {
@@ -1377,5 +1403,226 @@ describe('controller: lifecycle', () => {
 
     h.controller.handleCommand({ type: 'pause', sessionId: SESSION, generationId: generation });
     expect(h.lastState()).toBe('paused');
+  });
+});
+
+describe('controller: sentence navigation (Shift+←/→)', () => {
+  const positions = (h: Harness): Array<Extract<OffscreenEvent, { type: 'position' }>> =>
+    h.events.filter((event): event is Extract<OffscreenEvent, { type: 'position' }> => event.type === 'position');
+
+  it('nextSentence moves one sentence (not one block) while playing', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    h.command({ type: 'nextSentence' });
+    await h.flush();
+    expect(h.controller.snapshot().index).toBe(1);
+    expect(h.lastState()).toBe('playing');
+    expect(positions(h).at(-1)?.sentenceId).toBe('s1');
+  });
+
+  it('bumps the generation like any other jump', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    const before = h.controller.getScope()?.generationId ?? 0;
+    h.command({ type: 'nextSentence' });
+    await h.flush();
+    expect(h.controller.getScope()?.generationId).toBeGreaterThan(before);
+  });
+
+  it('prevSentence within two seconds goes to the previous sentence', async () => {
+    const h = await createHarness();
+    await h.start({ startSentence: 2 });
+    await h.flush();
+    await h.advance(1);
+    h.command({ type: 'prevSentence' });
+    await h.flush();
+    expect(h.controller.snapshot().index).toBe(1);
+  });
+
+  it('prevSentence after two seconds restarts the current sentence', async () => {
+    const longText =
+      'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo';
+    const sentences: SessionSentence[] = [
+      { id: 's0', blockId: 'b0', text: 'Short opening.', lang: 'en', kind: 'paragraph', blockStart: true },
+      { id: 's1', blockId: 'b0', text: longText, lang: 'en', kind: 'paragraph' },
+    ];
+    const h = await createHarness({ sentences });
+    await h.start({ sentences, startSentence: 1 });
+    await h.flush();
+    await h.advance(5);
+    h.command({ type: 'prevSentence' });
+    await h.flush();
+    expect(h.controller.snapshot().index).toBe(1);
+  });
+
+  it('prevSentence on the first sentence stays at 0', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    h.command({ type: 'prevSentence' });
+    await h.flush();
+    expect(h.controller.snapshot().index).toBe(0);
+  });
+
+  it('keeps a paused session paused for both directions (NV-3)', async () => {
+    const h = await createHarness();
+    await h.start({ startSentence: 2 });
+    await h.flush();
+    h.command({ type: 'pause' });
+    await h.flush();
+    h.engine().holdSynthesis = true;
+
+    h.command({ type: 'nextSentence' });
+    await h.flush();
+    expect(h.lastState()).toBe('paused');
+    expect(positions(h).at(-1)?.sentenceId).toBe('s3');
+
+    h.command({ type: 'prevSentence' });
+    await h.flush();
+    expect(h.lastState()).toBe('paused');
+    expect(positions(h).at(-1)?.sentenceId).toBe('s2');
+  });
+
+  it('finishes the session on nextSentence from the last sentence', async () => {
+    const h = await createHarness();
+    await h.start({ startSentence: SENTENCES.length - 1 });
+    await h.flush();
+    h.command({ type: 'nextSentence' });
+    await h.flush();
+    expect(h.lastState()).toBe('finished');
+  });
+
+  it('does not resurrect a finished session', async () => {
+    const h = await createHarness({ sentences: [SENTENCES[0] as SessionSentence] });
+    await h.start();
+    await h.flush();
+    await h.advance(5);
+    expect(h.lastState()).toBe('finished');
+    h.command({ type: 'prevSentence' });
+    h.command({ type: 'nextSentence' });
+    await h.flush();
+    expect(h.lastState()).toBe('finished');
+  });
+});
+
+describe('controller: voice preview', () => {
+  const previews = (h: Harness): PostedRequest[] => h.engine().posted.filter((message) => message.type === 'preview');
+  const DOWNLOAD_MESSAGE = 'Download the voice model first to preview voices.';
+
+  it('plays the sample on its own source and leaves the reading queue and generation alone', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    h.command({ type: 'pause' });
+    await h.flush();
+    const before = h.controller.snapshot();
+    const sourcesBefore = h.ctx.sources.length;
+
+    h.command({ type: 'previewVoice', lang: 'es', voice: 'sofia' });
+    await h.flush();
+
+    expect(previews(h)).toHaveLength(1);
+    expect(previews(h)[0]).toMatchObject({ lang: 'es', voice: 'sofia', variant: 'nano' });
+    expect(previews(h)[0]?.text).toBe('Read Sparrow lee artículos y documentos en voz alta en tu ordenador.');
+    expect(h.ctx.sources).toHaveLength(sourcesBefore + 1);
+    expect(h.ctx.sources.at(-1)?.startedAt).not.toBeNull();
+    const after = h.controller.snapshot();
+    expect(after.scheduled).toEqual(before.scheduled);
+    expect(after.buffered).toEqual(before.buffered);
+    expect(after.generationId).toBe(before.generationId);
+    expect(after.state).toBe('paused');
+    // The reading sources were not stopped by the preview.
+    expect(h.ctx.sources.slice(0, sourcesBefore).some((source) => source.stopped)).toBe(false);
+  });
+
+  it('pauses active playback so two voices never overlap', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    expect(h.lastState()).toBe('playing');
+
+    h.command({ type: 'previewVoice', lang: 'en', voice: 'martha' });
+    await h.flush();
+    expect(h.lastState()).toBe('paused');
+    expect(h.ctx.sources.at(-1)?.startedAt).not.toBeNull();
+  });
+
+  it('works without any reading session', async () => {
+    const h = await createHarness();
+    await h.controller.previewVoice('en', 'eleanor', 'nano');
+    expect(previews(h)).toHaveLength(1);
+    expect(h.ctx.sources).toHaveLength(1);
+    expect(h.controller.getScope()).toBeNull();
+  });
+
+  it('replaces a sample in progress', async () => {
+    const h = await createHarness();
+    await h.controller.previewVoice('en', 'eleanor', 'nano');
+    const first = h.ctx.sources[0];
+    await h.controller.previewVoice('en', 'martha', 'nano');
+    expect(first?.stopped).toBe(true);
+    expect(h.ctx.sources.at(-1)?.stopped).toBe(false);
+  });
+
+  it('stopPreview stops the sample and drops one still being synthesized', async () => {
+    const h = await createHarness();
+    await h.controller.previewVoice('en', 'eleanor', 'nano');
+    h.controller.stopPreview();
+    expect(h.ctx.sources[0]?.stopped).toBe(true);
+
+    h.engine().holdPreview = true;
+    const pending = h.controller.previewVoice('en', 'martha', 'nano');
+    await h.flush();
+    h.controller.stopPreview();
+    h.engine().answerPreviews();
+    await pending;
+    await h.flush();
+    expect(h.ctx.sources).toHaveLength(1);
+  });
+
+  it('resuming the reading stops the sample', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    h.command({ type: 'previewVoice', lang: 'en', voice: 'martha' });
+    await h.flush();
+    const preview = h.ctx.sources.at(-1);
+    h.command({ type: 'resume' });
+    await h.flush();
+    expect(preview?.stopped).toBe(true);
+    expect(h.lastState()).toBe('playing');
+  });
+
+  it('starting a session stops the sample', async () => {
+    const h = await createHarness();
+    await h.controller.previewVoice('en', 'eleanor', 'nano');
+    await h.start();
+    expect(h.ctx.sources[0]?.stopped).toBe(true);
+  });
+
+  it('rejects with the download message when the pack is not cached, and plays nothing', async () => {
+    const h = await createHarness();
+    h.engine().previewError = { code: 'download-required', message: DOWNLOAD_MESSAGE };
+    await expect(h.controller.previewVoice('en', 'eleanor', 'nano')).rejects.toThrow(DOWNLOAD_MESSAGE);
+    expect(h.ctx.sources).toHaveLength(0);
+  });
+
+  it('from the player a failed preview becomes a notice, not an exception', async () => {
+    const h = await createHarness();
+    await h.start();
+    await h.flush();
+    h.engine().previewError = { code: 'download-required', message: DOWNLOAD_MESSAGE };
+    h.command({ type: 'previewVoice', lang: 'en', voice: 'martha' });
+    await h.flush();
+    const notice = h.events.find((event) => event.type === 'notice');
+    expect(notice).toMatchObject({ message: DOWNLOAD_MESSAGE });
+  });
+
+  it('maps a voice of the wrong language to the language default', async () => {
+    const h = await createHarness();
+    await h.controller.previewVoice('es', 'eleanor', 'nano');
+    expect(previews(h)[0]?.voice).toBe('sofia');
   });
 });

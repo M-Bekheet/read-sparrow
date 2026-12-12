@@ -16,13 +16,14 @@ import {
   type ModelDownloadEvent,
 } from '../shared/control';
 import type { ModelVariant } from '../engine/download';
+import type { Lang } from '../shared/languages';
 import { sendRuntimeMessage } from '../shared/messaging';
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 
 export async function requestControl(
   action: ControlAction,
-  options: { variant?: ModelVariant; timeoutMs?: number } = {},
+  options: { variant?: ModelVariant; lang?: Lang; voice?: string; timeoutMs?: number } = {},
 ): Promise<ControlResponse> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -31,6 +32,8 @@ export async function requestControl(
         channel: CONTROL_CHANNEL,
         action,
         ...(options.variant === undefined ? {} : { variant: options.variant }),
+        ...(options.lang === undefined ? {} : { lang: options.lang }),
+        ...(options.voice === undefined ? {} : { voice: options.voice }),
       }),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(

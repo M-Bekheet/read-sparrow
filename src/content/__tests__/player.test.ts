@@ -393,6 +393,68 @@ describe('Player', () => {
     expect(shadow.querySelector<HTMLElement>('[data-menu="speed"]')?.hidden).toBe(true);
   });
 
+  it('Shift+Arrow moves by sentence while plain arrows keep moving by paragraph', () => {
+    const panel = player.shadowRoot.querySelector<HTMLElement>('.panel');
+    expect(panel).not.toBeNull();
+    if (panel === null) return;
+    const shifted = (key: string): void => {
+      const event = new page.window.KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true });
+      panel.dispatchEvent(event as unknown as Event);
+    };
+
+    shifted('ArrowLeft');
+    shifted('ArrowRight');
+    keydown(page, panel, 'ArrowLeft');
+    keydown(page, panel, 'ArrowRight');
+    expect(actions).toEqual([
+      { type: 'prevSentence' },
+      { type: 'nextSentence' },
+      { type: 'previous' },
+      { type: 'next' },
+    ]);
+
+    // The range input keeps its own arrow keys, shifted or not.
+    actions.length = 0;
+    click(page, toolbarButtons()[4] ?? null);
+    const slider = player.shadowRoot.querySelector('input[type="range"]');
+    if (slider !== null) {
+      const event = new page.window.KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true });
+      slider.dispatchEvent(event as unknown as Event);
+    }
+    expect(actions).toEqual([]);
+  });
+
+  it('previews a voice from the menu without selecting it or closing the menu', () => {
+    click(page, toolbarButtons()[3] ?? null);
+    const menu = player.shadowRoot.querySelector<HTMLElement>('[data-menu="voice"]');
+    expect(menu?.hidden).toBe(false);
+
+    const button = player.shadowRoot.querySelector<HTMLButtonElement>('[data-preview-voice="martha"]');
+    expect(button).not.toBeNull();
+    expect(button?.tagName).toBe('BUTTON');
+    expect(button?.type).toBe('button');
+    expect(button?.getAttribute('aria-label')).toBe('Preview Martha');
+    expect(button?.title).toBe('Preview voice');
+    // A sibling of the radio button, not nested inside it (no button in a button).
+    expect(button?.closest('[data-voice]')).toBeNull();
+
+    // A click that reaches the document would close the menu; the preview click must not.
+    const documentClicks: Event[] = [];
+    page.document.addEventListener('click', (event) => documentClicks.push(event));
+    click(page, button);
+    expect(actions).toEqual([{ type: 'previewVoice', lang: 'en', voice: 'martha' }]);
+    expect(actions.some((action) => action.type === 'setVoice')).toBe(false);
+    expect(menu?.hidden).toBe(false);
+    expect(documentClicks).toHaveLength(0);
+  });
+
+  it('previews in the language the player is reading', () => {
+    player.render(view({ lang: 'es' }));
+    click(page, toolbarButtons()[3] ?? null);
+    click(page, player.shadowRoot.querySelector('[data-preview-voice="sofia"]'));
+    expect(actions).toEqual([{ type: 'previewVoice', lang: 'es', voice: 'sofia' }]);
+  });
+
   it('renders a compact pill below 600px (UI-3)', () => {
     player.destroy();
     Object.defineProperty(page.window, 'innerWidth', { configurable: true, value: 480 });

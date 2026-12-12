@@ -16,7 +16,9 @@
 import type { EngineReadyEvent, EngineWorkerEvent, EngineWorkerRequest } from '../shared/messages';
 import type { Scope } from '../shared/ids';
 import { isEngineWorkerRequest } from '../shared/messages';
+import type { Lang } from '../shared/languages';
 import type { ModelVariant } from './download';
+import type { EngineError } from './types';
 
 export type ReadyEvent = EngineReadyEvent;
 
@@ -127,6 +129,54 @@ export function isBenchmarkEvent(value: unknown): value is BenchmarkEvent {
   return isRecord(value) && value.type === 'benchmark' && hasScope(value) && typeof value.rtf === 'number';
 }
 
+/**
+ * Voice preview: synthesizes one short text with one voice. Not part of any reading session (no
+ * scope; `requestId` pairs the answer), never downloads, never touches the session's scope or jobs.
+ */
+export interface PreviewRequest {
+  type: 'preview';
+  requestId: string;
+  lang: Lang;
+  voice: string;
+  variant: ModelVariant;
+  text: string;
+  wasmPaths: string;
+}
+
+export interface PreviewResultEvent {
+  type: 'previewResult';
+  requestId: string;
+  audio: Float32Array;
+  sampleRate: number;
+}
+
+export interface PreviewErrorEvent {
+  type: 'previewError';
+  requestId: string;
+  error: EngineError;
+}
+
+export function isPreviewResultEvent(value: unknown): value is PreviewResultEvent {
+  return (
+    isRecord(value) &&
+    value.type === 'previewResult' &&
+    typeof value.requestId === 'string' &&
+    value.audio instanceof Float32Array &&
+    typeof value.sampleRate === 'number'
+  );
+}
+
+export function isPreviewErrorEvent(value: unknown): value is PreviewErrorEvent {
+  return (
+    isRecord(value) &&
+    value.type === 'previewError' &&
+    typeof value.requestId === 'string' &&
+    isRecord(value.error) &&
+    typeof value.error.code === 'string' &&
+    typeof value.error.message === 'string'
+  );
+}
+
 export interface VariantDeletedEvent extends Scope {
   type: 'variantDeleted';
   variant: ModelVariant;
@@ -146,7 +196,8 @@ export type WorkerRequest =
   | AbortDownloadRequest
   | DeleteVariantRequest
   | SystemInfoRequest
-  | BenchmarkRequest;
+  | BenchmarkRequest
+  | PreviewRequest;
 
 export type WorkerEvent =
   | EngineWorkerEvent
@@ -156,7 +207,9 @@ export type WorkerEvent =
   | DownloadedEvent
   | VariantDeletedEvent
   | SystemInfoEvent
-  | BenchmarkEvent;
+  | BenchmarkEvent
+  | PreviewResultEvent
+  | PreviewErrorEvent;
 
 function isVariantValue(value: unknown): value is ModelVariant {
   return value === 'nano' || value === 'mini';
@@ -207,6 +260,16 @@ export function isModelClearedEvent(value: unknown): value is ModelClearedEvent 
 export function isWorkerRequest(value: unknown): value is WorkerRequest {
   if (isEngineWorkerRequest(value)) return true;
   if (!isRecord(value) || typeof value.type !== 'string') return false;
+  if (value.type === 'preview') {
+    return (
+      typeof value.requestId === 'string' &&
+      (value.lang === 'en' || value.lang === 'es') &&
+      typeof value.voice === 'string' &&
+      isVariantValue(value.variant) &&
+      typeof value.text === 'string' &&
+      typeof value.wasmPaths === 'string'
+    );
+  }
   if (typeof value.sessionId !== 'string' || typeof value.generationId !== 'number') return false;
   switch (value.type) {
     case 'modelStatus':

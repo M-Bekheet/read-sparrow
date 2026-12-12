@@ -11,6 +11,7 @@ import {
   curatedVoices,
   moreVoices,
   normalizeVoiceForLang,
+  type Lang,
   type VoiceInfo,
 } from '../../shared/languages';
 import { MODEL_VARIANTS, type ModelVariant } from '../../engine/download';
@@ -43,7 +44,11 @@ export type PlayerAction =
   | { type: 'resume' }
   | { type: 'previous' }
   | { type: 'next' }
+  | { type: 'prevSentence' }
+  | { type: 'nextSentence' }
   | { type: 'setVoice'; voice: string }
+  /** Audition a voice from the voice menu; never selects it. */
+  | { type: 'previewVoice'; lang: Lang; voice: string }
   | { type: 'setSpeed'; speed: number }
   | { type: 'setLangOverride'; langOverride: LangOverride }
   | { type: 'stop' }
@@ -764,6 +769,16 @@ export class Player {
       return;
     }
 
+    const previewOption = target.closest<HTMLElement>('[data-preview-voice]');
+    if (previewOption !== null && previewOption.dataset['previewVoice'] !== undefined) {
+      // A sample only: it neither selects the voice nor closes the menu.
+      event.stopPropagation();
+      if (this.view !== null) {
+        this.onAction({ type: 'previewVoice', lang: this.view.lang, voice: previewOption.dataset['previewVoice'] });
+      }
+      return;
+    }
+
     const voiceOption = target.closest<HTMLElement>('[data-voice]');
     if (voiceOption !== null && voiceOption.dataset['voice'] !== undefined) {
       this.onAction({ type: 'setVoice', voice: voiceOption.dataset['voice'] });
@@ -877,6 +892,12 @@ export class Player {
         break;
       case 'next':
         this.onAction({ type: 'next' });
+        break;
+      case 'previousSentence':
+        this.onAction({ type: 'prevSentence' });
+        break;
+      case 'nextSentence':
+        this.onAction({ type: 'nextSentence' });
         break;
       case 'stop':
         this.onAction({ type: 'stop' });
@@ -1019,7 +1040,7 @@ export class Player {
     if (this.moreVoices) voices.push(...moreVoices(view.lang, view.modelVariant));
 
     this.voiceList.replaceChildren(
-      ...voices.map((voice) => this.voiceMenuItem(voice, voice.id === current)),
+      ...voices.map((voice) => this.voiceMenuRow(voice, voice.id === current)),
     );
 
     const hasMore = moreVoices(view.lang, view.modelVariant).length > 0;
@@ -1032,6 +1053,19 @@ export class Player {
       );
       next?.focus();
     }
+  }
+
+  /** One row: the radio button that selects the voice, and a sibling button that previews it. */
+  private voiceMenuRow(voice: VoiceInfo, checked: boolean): HTMLElement {
+    const row = this.element('div', 'voice-row');
+    const preview = this.element('button', 'preview-voice');
+    preview.type = 'button';
+    preview.dataset['previewVoice'] = voice.id;
+    preview.setAttribute('aria-label', `Preview ${voice.label}`);
+    preview.title = 'Preview voice';
+    preview.append(createIcon(this.document, 'play'));
+    row.append(this.voiceMenuItem(voice, checked), preview);
+    return row;
   }
 
   private voiceMenuItem(voice: VoiceInfo, checked: boolean): HTMLButtonElement {

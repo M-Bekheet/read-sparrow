@@ -90,6 +90,15 @@ async function handleControl(request: ControlRequest): Promise<ControlResponse> 
         return { ok: true, system: await controller.systemInfo() };
       case 'benchmark':
         return { ok: true, benchmark: await controller.benchmark(request.variant) };
+      case 'previewVoice':
+        if (request.lang === undefined || request.voice === undefined) {
+          return { ok: false, error: 'No voice given' };
+        }
+        await controller.previewVoice(request.lang, request.voice, request.variant);
+        return { ok: true };
+      case 'stopPreview':
+        controller.stopPreview();
+        return { ok: true };
       case 'deleteVariant':
         if (request.variant === undefined) return { ok: false, error: 'No model variant given' };
         await controller.deleteVariant(request.variant);

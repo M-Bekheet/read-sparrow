@@ -12,6 +12,8 @@ import {
   isInventoryEvent,
   isModelClearedEvent,
   isModelStatusEvent,
+  isPreviewErrorEvent,
+  isPreviewResultEvent,
   isSystemInfoEvent,
   isVariantDeletedEvent,
   type BenchmarkEvent,
@@ -27,6 +29,7 @@ import {
   type SystemInfo,
 } from '../shared/control';
 import type { Scope } from '../shared/ids';
+import { previewSampleText, type Lang } from '../shared/languages';
 import { isEngineWorkerEvent, type PlaybackState } from '../shared/messages';
 import { RateMeter } from '../shared/rate';
 import type { ControllerConfig, EnginePort, SettingsPort } from './ports';
@@ -79,6 +82,7 @@ export class WorkerControl {
     reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout>;
   } | null = null;
+  private previewSeq = 0;
   private pendingClear: { promise: Promise<void>; finish: () => void } | null = null;
   private readonly o: WorkerControlOptions;
 
@@ -322,6 +326,43 @@ export class WorkerControl {
       wallSeconds: event.wallSeconds,
       rtf: event.rtf,
     };
+  }
+
+  /**
+   * Synthesizes the sample sentence for one voice. The worker never downloads for it: an uncached
+   * pack rejects with the "Download the voice model first" message. Paired by `requestId`, so a
+   * reading session's results and errors can never be mistaken for the answer.
+   */
+  preview(lang: Lang, voice: string, variant: ModelVariant): Promise<{ audio: Float32Array; sampleRate: number }> {
+    const engine = this.o.host.acquireEngine();
+    if (engine === null) return Promise.reject(new Error('no engine'));
+    this.previewSeq += 1;
+    const requestId = `preview_${this.previewSeq}`;
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        match: (raw: unknown) =>
+          (isPreviewResultEvent(raw) || isPreviewErrorEvent(raw)) && raw.requestId === requestId,
+        resolve: (raw: unknown) => {
+          clearTimeout(timer);
+          if (isPreviewResultEvent(raw)) resolve({ audio: raw.audio, sampleRate: raw.sampleRate });
+          else if (isPreviewErrorEvent(raw)) reject(new Error(raw.error.message));
+        },
+      };
+      const timer = setTimeout(() => {
+        this.workerWaiters.delete(waiter);
+        reject(new Error('The voice engine did not answer in time.'));
+      }, this.o.config.loadTimeoutMs);
+      this.workerWaiters.add(waiter);
+      engine.post({
+        type: 'preview',
+        requestId,
+        lang,
+        voice,
+        variant,
+        text: previewSampleText(lang),
+        wasmPaths: this.o.wasmPaths(),
+      });
+    });
   }
 
   /** Worker events for the options/onboarding download; true when consumed. */

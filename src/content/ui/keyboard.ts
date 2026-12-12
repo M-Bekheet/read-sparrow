@@ -1,15 +1,24 @@
 /**
  * Keyboard mapping for the floating player ("Keyboard and accessibility" in the PRD).
  *
- * Space/K play-pause, Left/Right previous/next paragraph, Escape stop. Up/Down on the speed slider
+ * Space/K play-pause, Left/Right previous/next paragraph, Shift+Left/Right previous/next sentence,
+ * Escape stop. Up/Down on the speed slider
  * is left to the native range input, and Space on a focused button is left to the browser so the
  * button is never activated twice.
  */
 
-export type PlayerKeyAction = 'toggle' | 'previous' | 'next' | 'stop' | null;
+export type PlayerKeyAction =
+  | 'toggle'
+  | 'previous'
+  | 'next'
+  | 'previousSentence'
+  | 'nextSentence'
+  | 'stop'
+  | null;
 
 export interface PlayerKeyEventLike {
   key: string;
+  shiftKey?: boolean;
   altKey?: boolean;
   ctrlKey?: boolean;
   metaKey?: boolean;
@@ -46,8 +55,14 @@ export function playerKeyAction(event: PlayerKeyEventLike): PlayerKeyAction {
     return isTextEntryTarget(event.target) ? null : 'toggle';
   }
 
-  if (event.key === 'ArrowLeft') return tag === 'INPUT' ? null : 'previous';
-  if (event.key === 'ArrowRight') return tag === 'INPUT' ? null : 'next';
+  if (event.key === 'ArrowLeft') {
+    if (tag === 'INPUT') return null;
+    return event.shiftKey === true ? 'previousSentence' : 'previous';
+  }
+  if (event.key === 'ArrowRight') {
+    if (tag === 'INPUT') return null;
+    return event.shiftKey === true ? 'nextSentence' : 'next';
+  }
 
   return null;
 }

@@ -215,11 +215,56 @@ function renderSpeedValue(value: number): void {
   if (output !== null) output.textContent = `${clampSpeed(value).toFixed(1)}×`;
 }
 
+/** Bumped by every preview click and stop, so a slower earlier request cannot reset a newer button. */
+let previewSeq = 0;
+
+function resetPreviewButtons(): void {
+  previewSeq += 1;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-preview-lang]')) {
+    button.disabled = false;
+    button.textContent = 'Preview';
+  }
+}
+
+function stopVoicePreview(): void {
+  resetPreviewButtons();
+  void requestControl('stopPreview');
+}
+
+async function previewVoice(code: Lang, select: HTMLSelectElement, button: HTMLButtonElement): Promise<void> {
+  // The controller replaces a sample in progress itself; a separate stop could arrive after this request.
+  resetPreviewButtons();
+  const seq = previewSeq;
+  button.disabled = true;
+  button.textContent = 'Previewing…';
+  try {
+    const { modelVariant } = await getLocalSettings();
+    const response = await requestControl('previewVoice', {
+      lang: code,
+      voice: select.value,
+      variant: modelVariant,
+      timeoutMs: 30_000,
+    });
+    if (!response.ok && seq === previewSeq) announce(response.error, 'error');
+  } finally {
+    if (seq === previewSeq) {
+      button.disabled = false;
+      button.textContent = 'Preview';
+    }
+  }
+}
+
 function wireReading(): void {
   for (const code of ['en', 'es'] as const) {
     const select = byId<HTMLSelectElement>(`voice-${code}`);
     if (select === null) continue;
+    document
+      .querySelector<HTMLButtonElement>(`button[data-preview-lang="${code}"]`)
+      ?.addEventListener('click', (event) => {
+        void previewVoice(code, select, event.currentTarget as HTMLButtonElement);
+      });
     select.addEventListener('change', () => {
+      stopVoicePreview();
       void (async () => {
         const sync = await getSyncSettings();
         await setSyncSettings({ voiceByLang: { ...sync.voiceByLang, [code]: select.value } });

@@ -228,3 +228,10 @@ export function isLangTagSupported(tag: string | null | undefined): boolean {
   const normalized = tag.trim().toLowerCase();
   return normalized === 'en' || normalized.startsWith('en-') || normalized === 'es' || normalized.startsWith('es-');
 }
+
+/** The sentence the voice previews read (Settings and the player's voice menu). */
+export function previewSampleText(lang: Lang): string {
+  return lang === 'es'
+    ? 'Read Sparrow lee artículos y documentos en voz alta en tu ordenador.'
+    : 'Read Sparrow reads articles and PDFs aloud on your own computer.';
+}

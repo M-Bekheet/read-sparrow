@@ -595,6 +595,15 @@ export class Session {
       case 'next':
         this.send({ type: 'nextBlock' });
         break;
+      case 'prevSentence':
+        this.send({ type: 'prevSentence' });
+        break;
+      case 'nextSentence':
+        this.send({ type: 'nextSentence' });
+        break;
+      case 'previewVoice':
+        this.send({ type: 'previewVoice', lang: action.lang, voice: action.voice });
+        break;
       case 'stop':
         this.teardown({ notify: true });
         break;

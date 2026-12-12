@@ -60,7 +60,16 @@ describe('content command guards', () => {
   });
 
   it('accepts simple playback commands', () => {
-    for (const type of ['play', 'pause', 'resume', 'stop', 'nextBlock', 'prevBlock'] as const) {
+    for (const type of [
+      'play',
+      'pause',
+      'resume',
+      'stop',
+      'nextBlock',
+      'prevBlock',
+      'nextSentence',
+      'prevSentence',
+    ] as const) {
       expect(isContentCommand({ type, ...scope }), type).toBe(true);
       expect(isContentCommand({ type }), type).toBe(false);
     }
@@ -77,6 +86,13 @@ describe('content command guards', () => {
     expect(isContentCommand({ type: 'setLangOverride', ...scope, langOverride: 'fr' })).toBe(false);
   });
 
+  it('guards previewVoice', () => {
+    expect(isContentCommand({ type: 'previewVoice', ...scope, lang: 'es', voice: 'sofia' })).toBe(true);
+    expect(isContentCommand({ type: 'previewVoice', ...scope, lang: 'fr', voice: 'sofia' })).toBe(false);
+    expect(isContentCommand({ type: 'previewVoice', ...scope, lang: 'en' })).toBe(false);
+    expect(isContentCommand({ type: 'previewVoice', lang: 'en', voice: 'eleanor' })).toBe(false);
+  });
+
   it('rejects unknown and non-object messages', () => {
     expect(isContentCommand({ type: 'toggle', ...scope })).toBe(false);
     expect(isContentCommand('play')).toBe(false);
@@ -85,7 +101,16 @@ describe('content command guards', () => {
 
   it('lists exactly the interrupting commands', () => {
     expect([...INTERRUPTING_COMMANDS].sort()).toEqual(
-      ['seek', 'nextBlock', 'prevBlock', 'setVoice', 'setSpeed', 'setLangOverride'].sort(),
+      [
+        'seek',
+        'nextBlock',
+        'prevBlock',
+        'nextSentence',
+        'prevSentence',
+        'setVoice',
+        'setSpeed',
+        'setLangOverride',
+      ].sort(),
     );
   });
 });
@@ -228,6 +253,31 @@ describe('model variant in messages and control', () => {
     expect(isControlRequest({ ...base, variant: 'int8' })).toBe(false);
     expect(isControlRequest({ ...base, action: 'benchmark', variant: 'mini' })).toBe(true);
     expect(isControlRequest({ ...base, action: 'modelStatus' })).toBe(true);
+  });
+
+  it('control requests accept previewVoice / stopPreview with a validated lang and voice', () => {
+    const base = { channel: CONTROL_CHANNEL };
+    expect(isControlRequest({ ...base, action: 'previewVoice', lang: 'en', voice: 'eleanor', variant: 'nano' })).toBe(true);
+    expect(isControlRequest({ ...base, action: 'stopPreview' })).toBe(true);
+    expect(isControlRequest({ ...base, action: 'previewVoice', lang: 'fr', voice: 'x' })).toBe(false);
+    expect(isControlRequest({ ...base, action: 'previewVoice', lang: 'en', voice: 3 })).toBe(false);
+  });
+
+  it('worker preview requests need no scope but a lang, voice, variant, text and wasmPaths', () => {
+    const preview = {
+      type: 'preview',
+      requestId: 'preview_1',
+      lang: 'en',
+      voice: 'eleanor',
+      variant: 'nano',
+      text: 'Hello.',
+      wasmPaths: 'chrome-extension://id/ort/',
+    };
+    expect(isWorkerRequest(preview)).toBe(true);
+    expect(isWorkerRequest({ ...preview, lang: 'fr' })).toBe(false);
+    expect(isWorkerRequest({ ...preview, variant: 'int8' })).toBe(false);
+    expect(isWorkerRequest({ ...preview, requestId: 1 })).toBe(false);
+    expect(isWorkerRequest({ ...preview, wasmPaths: undefined })).toBe(false);
   });
 
   it('worker requests carry an optional variant for status and benchmark', () => {

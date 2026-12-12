@@ -21,6 +21,9 @@ import {
   type ModelClearedEvent,
   type ModelStatusEvent,
   type VariantDeletedEvent,
+  type PreviewErrorEvent,
+  type PreviewRequest,
+  type PreviewResultEvent,
   type ReadyEvent,
   type WorkerEvent,
   type WorkerRequest,
@@ -336,6 +339,73 @@ async function handleBenchmark(request: Extract<WorkerRequest, { type: 'benchmar
   }
 }
 
+// --- voice preview -----------------------------------------------------------------------------
+
+const PREVIEW_DOWNLOAD_REQUIRED = 'Download the voice model first to preview voices.';
+/** Scope for an idle preview load's progress events; never observed, so no session sees it. */
+const PREVIEW_SCOPE: Scope = { sessionId: 'ra_preview', generationId: 0 };
+
+function postPreviewError(requestId: string, error: EngineError): void {
+  const event: PreviewErrorEvent = { type: 'previewError', requestId, error };
+  post(event);
+}
+
+/**
+ * Synthesizes one preview sentence. Never downloads (`downloadVariant` is never passed) and never
+ * calls `observe`, so the reading session's scope, queue and cancellation are untouched. The
+ * loaded engine is reused when it is the requested model; with no engine at all the model is
+ * loaded from the cache (and kept for the next preview or session); while another model is loaded
+ * or loading, a temporary engine is used and released, so the session's engine and any download in
+ * flight are not disturbed.
+ */
+async function handlePreview(request: PreviewRequest): Promise<void> {
+  const { requestId, variant } = request;
+  try {
+    const cached = __FAKE_ENGINE__ ? fakeCachedVariants.has(variant) : await isModelCached(variant);
+    if (!cached) {
+      postPreviewError(requestId, {
+        code: 'download-required',
+        message: PREVIEW_DOWNLOAD_REQUIRED,
+        neededBytes: modelBytes(variant),
+      });
+      return;
+    }
+    const loadOptions = { variant, wasmPaths: request.wasmPaths, lang: request.lang };
+    let target: TtsEngine;
+    let temporary = false;
+    if (engine !== null && loadedKey !== null && loadedVariant === variant) {
+      target = engine;
+    } else if (engine === null && loadAbort === null) {
+      const loaded = await loadEngine({ type: 'load', ...PREVIEW_SCOPE, opts: loadOptions });
+      if (loaded === null) throw Object.assign(new Error('The preview was interrupted'), { code: 'cancelled' });
+      target = loaded;
+    } else {
+      target = createEngine();
+      temporary = true;
+      await target.load(loadOptions);
+    }
+    try {
+      const result = await target.synthesize({ text: request.text, lang: request.lang, voice: request.voice, speed: 1 });
+      const event: PreviewResultEvent = { type: 'previewResult', requestId, audio: result.audio, sampleRate: result.sampleRate };
+      workerScope.postMessage(event, [result.audio.buffer]);
+    } finally {
+      if (temporary) {
+        try {
+          await target.dispose?.();
+        } catch {
+          // The temporary engine is discarded either way.
+        }
+      }
+    }
+  } catch (error) {
+    const failure = toEngineError(error);
+    postPreviewError(
+      requestId,
+      failure.code === 'download-required' ? { ...failure, message: PREVIEW_DOWNLOAD_REQUIRED } : failure,
+    );
+  }
+}
+
 /**
  * Stops the load in progress. The download's completed chunks stay staged in IndexedDB, so the
  * next load resumes. The superseded load reports nothing: the controller already moved on.
@@ -641,6 +711,9 @@ workerScope.addEventListener('message', (message: MessageEvent<unknown>) => {
         break;
       case 'benchmark':
         void handleBenchmark(request);
+        break;
+      case 'preview':
+        void handlePreview(request);
         break;
       default:
         break;

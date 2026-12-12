@@ -48,6 +48,10 @@ export class AudioScheduler {
   /** Segments in timeline order; the controller reads it, only this class mutates it. */
   scheduled: ScheduledSegment[] = [];
   private ctx: AudioContextLike | null = null;
+  /** Voice previews play here, apart from the reading context (which is suspended while paused). */
+  private previewCtx: AudioContextLike | null = null;
+  /** The voice sample in progress; never part of `scheduled`. */
+  private previewSource: AudioSourceLike | null = null;
   private positionTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly options: AudioSchedulerOptions;
 
@@ -81,6 +85,15 @@ export class AudioScheduler {
   }
 
   closeContext(): void {
+    this.stopPreview();
+    if (this.previewCtx !== null) {
+      try {
+        void this.previewCtx.close();
+      } catch {
+        // Already closed.
+      }
+      this.previewCtx = null;
+    }
     if (this.ctx === null) return;
     try {
       void this.ctx.close();
@@ -88,6 +101,64 @@ export class AudioScheduler {
       // Already closed.
     }
     this.ctx = null;
+  }
+
+  // --- voice preview -------------------------------------------------------------------------
+
+  /**
+   * Plays a voice sample on its own source and its own context, so it never touches `scheduled`
+   * and is audible while the reading context is suspended (paused). Replaces a preview in
+   * progress; `onEnded` fires only when this sample ends by itself (not when it is replaced or
+   * stopped).
+   */
+  playPreview(audio: Float32Array, sampleRate: number, onEnded?: () => void): void {
+    this.stopPreview();
+    if (this.previewCtx === null) this.previewCtx = this.options.createAudioContext();
+    const ctx = this.previewCtx;
+    if (ctx.state !== 'running') void ctx.resume().catch(() => {});
+    const buffer = ctx.createBuffer(1, audio.length, sampleRate);
+    buffer.copyToChannel(audio, 0);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.onended = () => {
+      if (this.previewSource !== source) return;
+      this.previewSource = null;
+      try {
+        source.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+      onEnded?.();
+    };
+    this.previewSource = source;
+    try {
+      source.start();
+    } catch {
+      // A closed context rejects new sources.
+      this.previewSource = null;
+    }
+  }
+
+  stopPreview(): void {
+    const source = this.previewSource;
+    if (source === null) return;
+    this.previewSource = null;
+    source.onended = null;
+    try {
+      source.stop();
+    } catch {
+      // Already stopped.
+    }
+    try {
+      source.disconnect();
+    } catch {
+      // Already disconnected.
+    }
+  }
+
+  isPreviewing(): boolean {
+    return this.previewSource !== null;
   }
 
   // --- segments ------------------------------------------------------------------------------

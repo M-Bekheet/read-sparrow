@@ -541,6 +541,22 @@ body.settings {
   width: 100%;
 }
 
+/* A select with a small button beside it (voice + Preview). */
+.select-with-action {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.select-with-action select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.select-with-action .button {
+  flex: 0 0 auto;
+}
+
 .field-label {
   display: flex;
   align-items: baseline;

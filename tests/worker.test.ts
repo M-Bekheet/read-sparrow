@@ -155,6 +155,94 @@ describe('engine worker (fake engine)', () => {
   });
 });
 
+describe('engine worker: voice preview (fake engine)', () => {
+  const preview = (requestId: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    type: 'preview',
+    requestId,
+    lang: 'en',
+    voice: 'eleanor',
+    variant: 'nano',
+    text: 'Read Sparrow reads articles and PDFs aloud on your own computer.',
+    wasmPaths: 'chrome-extension://id/ort/',
+    ...extra,
+  });
+  const previewEvents = (): Array<Record<string, unknown>> =>
+    harness.posted
+      .map((entry) => entry.event as Record<string, unknown>)
+      .filter((event) => event.type === 'previewResult' || event.type === 'previewError');
+
+  it('synthesizes a cached voice and transfers the PCM', async () => {
+    harness.send(preview('p1'));
+    await flush();
+    const events = previewEvents();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: 'previewResult', requestId: 'p1' });
+    const audio = events[0]?.['audio'] as Float32Array;
+    expect(audio).toBeInstanceOf(Float32Array);
+    expect(audio.length).toBeGreaterThan(0);
+    expect(events[0]?.['sampleRate']).toBeGreaterThan(0);
+    const posted = harness.posted.find((entry) => entry.event.type === 'previewResult');
+    expect(posted?.transfer).toHaveLength(1);
+    expect(posted?.transfer?.[0]).toBeInstanceOf(ArrayBuffer);
+    // A preview is not a session: no ready, result or error events for any scope.
+    expect(harness.ready()).toHaveLength(0);
+    expect(harness.results()).toHaveLength(0);
+    expect(harness.errors()).toHaveLength(0);
+  });
+
+  it('answers download-required for an uncached pack, without downloading anything', async () => {
+    harness.send(preview('p2', { variant: 'mini', voice: 'diana' }));
+    await flush();
+    const events = previewEvents();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: 'previewError',
+      requestId: 'p2',
+      error: { code: 'download-required', message: 'Download the voice model first to preview voices.' },
+    });
+    expect(harness.posted.some((entry) => entry.event.type === 'progress')).toBe(false);
+    expect(harness.posted.some((entry) => entry.event.type === 'downloaded')).toBe(false);
+    harness.send({ type: 'modelStatus', ...scope(1), variant: 'mini' });
+    await flush();
+    const status = harness.posted.map((entry) => entry.event).filter((event) => event.type === 'modelStatus').at(-1);
+    expect(status).toMatchObject({ cached: false, variant: 'mini' });
+  });
+
+  it('leaves the session scope and queued work alone', async () => {
+    harness.send({ type: 'load', ...scope(1), opts: { device: 'auto' } });
+    await flush();
+    harness.send({ type: 'cancel', ...scope(5) });
+    harness.send(preview('p3'));
+    await flush();
+    expect(previewEvents()[0]).toMatchObject({ type: 'previewResult' });
+    // The newest generation is still 5: older work is dropped, current work runs.
+    harness.send(request('synthesize', 'stale', 3));
+    harness.send(request('synthesize', 'current', 5));
+    await flush();
+    expect(harness.results().map((result) => result.jobId)).toEqual(['current']);
+  });
+
+  it('reuses the loaded engine instead of reloading it', async () => {
+    harness.send({ type: 'load', ...scope(1), opts: { variant: 'nano' } });
+    await flush();
+    harness.send(preview('p4'));
+    await flush();
+    expect(previewEvents()[0]).toMatchObject({ type: 'previewResult' });
+    // Still ready for the session: synthesis works without another load.
+    harness.send(request('synthesize', 'after', 1));
+    await flush();
+    expect(harness.results().map((result) => result.jobId)).toEqual(['after']);
+    expect(harness.ready()).toHaveLength(1);
+  });
+
+  it('ignores malformed preview requests', async () => {
+    harness.send(preview('p5', { lang: 'fr' }));
+    harness.send(preview('p6', { variant: 'int4' }));
+    await flush();
+    expect(harness.posted).toHaveLength(0);
+  });
+});
+
 describe('engine worker: system check and download manager (fake engine)', () => {
   it('reports system info: isolation, cores and the WASM thread count', async () => {
     harness.send({ type: 'systemInfo', ...scope(0) });

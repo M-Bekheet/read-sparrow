@@ -492,6 +492,23 @@ input:focus-visible {
   font-size: 13px;
   text-align: left;
 }
+.voice-row { display: flex; align-items: center; gap: 2px; }
+.voice-row .menu-item { flex: 1 1 auto; width: auto; min-width: 0; }
+.preview-voice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+.preview-voice:hover { background: var(--chip-hover); color: var(--fg); }
+.preview-voice svg { width: 14px; height: 14px; }
 .menu-item:hover { background: var(--chip-hover); }
 .menu-item[aria-checked="true"] { font-weight: 700; }
 .menu-item .check { width: 16px; height: 16px; color: var(--accent); visibility: hidden; }

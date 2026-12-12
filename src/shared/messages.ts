@@ -146,6 +146,26 @@ export interface PrevBlockMessage extends Scope {
   type: 'prevBlock';
 }
 
+/** Shift+←: restart the current sentence, or go to the previous one within two seconds of its start. */
+export interface PrevSentenceMessage extends Scope {
+  type: 'prevSentence';
+}
+
+/** Shift+→: the next sentence; on the last one the session finishes. */
+export interface NextSentenceMessage extends Scope {
+  type: 'nextSentence';
+}
+
+/**
+ * Audition a voice (player voice menu). Not a reading command: it plays a short sample on its own
+ * audio source and pauses active playback first, without changing the session's generation.
+ */
+export interface PreviewVoiceMessage extends Scope {
+  type: 'previewVoice';
+  lang: Lang;
+  voice: string;
+}
+
 export interface SetVoiceMessage extends Scope {
   type: 'setVoice';
   voice: string;
@@ -200,6 +220,9 @@ export type ContentCommand =
   | SeekMessage
   | NextBlockMessage
   | PrevBlockMessage
+  | NextSentenceMessage
+  | PrevSentenceMessage
+  | PreviewVoiceMessage
   | SetVoiceMessage
   | SetSpeedMessage
   | SetLangOverrideMessage
@@ -215,6 +238,8 @@ export const INTERRUPTING_COMMANDS: readonly ContentCommandType[] = [
   'seek',
   'nextBlock',
   'prevBlock',
+  'nextSentence',
+  'prevSentence',
   'setVoice',
   'setSpeed',
   'setLangOverride',
@@ -442,7 +467,15 @@ export function isContentCommand(value: unknown): value is ContentCommand {
     case 'stop':
     case 'nextBlock':
     case 'prevBlock':
+    case 'nextSentence':
+    case 'prevSentence':
       return hasVariant(value, value.type);
+    case 'previewVoice':
+      return (
+        hasVariant(value, 'previewVoice') &&
+        (value.lang === 'en' || value.lang === 'es') &&
+        isString(value.voice)
+      );
     case 'seek':
       return (
         hasVariant(value, 'seek') && isString(value.sentenceId) && isNumber(value.charOffset)

@@ -398,6 +398,8 @@ async function handleControl(request: ControlRequest): Promise<ControlResponse> 
       channel: CONTROL_CHANNEL,
       action: request.action,
       ...(request.variant === undefined ? {} : { variant: request.variant }),
+      ...(request.lang === undefined ? {} : { lang: request.lang }),
+      ...(request.voice === undefined ? {} : { voice: request.voice }),
       relayed: true,
     });
     if (isControlResponse(response)) return response;

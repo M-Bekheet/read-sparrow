@@ -60,11 +60,17 @@
             <div class="field-pair">
               <div class="field">
                 <label class="field-label" for="voice-en">English voice</label>
-                <select id="voice-en" data-lang="en"></select>
+                <div class="select-with-action">
+                  <select id="voice-en" data-lang="en"></select>
+                  <button type="button" class="button quiet" data-preview-lang="en" aria-label="Preview English voice">Preview</button>
+                </div>
               </div>
               <div class="field">
                 <label class="field-label" for="voice-es">Spanish voice</label>
-                <select id="voice-es" data-lang="es"></select>
+                <div class="select-with-action">
+                  <select id="voice-es" data-lang="es"></select>
+                  <button type="button" class="button quiet" data-preview-lang="es" aria-label="Preview Spanish voice">Preview</button>
+                </div>
               </div>
             </div>
             <p class="hint" id="voices">Loading voices…</p>
@@ -170,6 +176,7 @@
               <div><dt>Start or pause reading</dt><dd id="shortcut-toggle">Not set</dd></div>
               <div><dt>Play or pause</dt><dd>Space or K</dd></div>
               <div><dt>Previous or next paragraph</dt><dd>← or →</dd></div>
+              <div><dt>Previous or next sentence</dt><dd>Shift+← or Shift+→</dd></div>
               <div><dt>Stop</dt><dd>Esc</dd></div>
               <div><dt>Start at a spot</dt><dd>Right-click it and choose Read from here (select text first to start exactly there)</dd></div>
               <div><dt>Jump to a word</dt><dd>Double-click it while reading</dd></div>

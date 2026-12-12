@@ -6,7 +6,9 @@ import {
   blockStartIndex,
   estimateCharRange,
   nextBlockStart,
+  nextSentenceTarget,
   previousBlockTarget,
+  previousSentenceTarget,
   rebaseWords,
   seekWindow,
   wordIndexAtTime,
@@ -125,6 +127,57 @@ describe('paragraph navigation (NV-1, NV-2, NV-4)', () => {
   it('restarts the first block at the top of the page', () => {
     expect(previousBlockTarget(sentences, 0, 0)).toBe(0);
     expect(previousBlockTarget([], 0, 0)).toBe(0);
+  });
+});
+
+describe('sentence navigation', () => {
+  const sentences: SessionSentence[] = [
+    sentence('s0', 'b0', 'First.'),
+    sentence('s1', 'b0', 'Second.'),
+    sentence('s2', 'b1', 'Third.'),
+    sentence('s3', 'b1', 'Fourth.'),
+    sentence('s4', 'b2', 'Fifth.'),
+  ];
+
+  it('nextSentenceTarget moves one sentence, across blocks, and is null on the last', () => {
+    expect(nextSentenceTarget(sentences, 0)).toBe(1);
+    expect(nextSentenceTarget(sentences, 1)).toBe(2);
+    expect(nextSentenceTarget(sentences, 3)).toBe(4);
+    expect(nextSentenceTarget(sentences, 4)).toBeNull();
+    expect(nextSentenceTarget([], 0)).toBeNull();
+  });
+
+  it('nextSentenceTarget steps over skipped sentences', () => {
+    expect(nextSentenceTarget(sentences, 0, new Set([1, 2]))).toBe(3);
+    expect(nextSentenceTarget(sentences, 2, new Set([3, 4]))).toBeNull();
+  });
+
+  it('previousSentenceTarget restarts the current sentence after more than two seconds', () => {
+    expect(previousSentenceTarget(sentences, 3, 2.1)).toBe(3);
+    expect(previousSentenceTarget(sentences, 0, 9)).toBe(0);
+  });
+
+  it('previousSentenceTarget goes to the previous sentence within two seconds (inclusive)', () => {
+    expect(previousSentenceTarget(sentences, 3, 0)).toBe(2);
+    expect(previousSentenceTarget(sentences, 3, 2)).toBe(2);
+    expect(previousSentenceTarget(sentences, 2, 1)).toBe(1);
+  });
+
+  it('previousSentenceTarget skips skipped sentences and is clamped at 0', () => {
+    expect(previousSentenceTarget(sentences, 3, 0, new Set([2, 1]))).toBe(0);
+    // Nothing earlier is playable: restart the current one rather than land on a skipped sentence.
+    expect(previousSentenceTarget(sentences, 2, 0, new Set([0, 1]))).toBe(2);
+    expect(previousSentenceTarget(sentences, 0, 0)).toBe(0);
+    expect(previousSentenceTarget([], 0, 0)).toBe(0);
+    expect(previousSentenceTarget(sentences, -3, 0)).toBe(0);
+  });
+
+  it('previousSentenceTarget clamps an index past the end', () => {
+    expect(previousSentenceTarget(sentences, 99, 0)).toBe(3);
+  });
+
+  it('treats a non-finite elapsed time as "just started"', () => {
+    expect(previousSentenceTarget(sentences, 3, Number.NaN)).toBe(2);
   });
 });
 

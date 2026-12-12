@@ -55,7 +55,9 @@ import {
   blockGap,
   clamp,
   nextBlockStart,
+  nextSentenceTarget,
   previousBlockTarget,
+  previousSentenceTarget,
   rebaseWords,
   seekWindow,
   wordIndexAtTime,
@@ -138,6 +140,8 @@ const RESYNC_COMMANDS: ReadonlySet<ContentCommand['type']> = new Set<ContentComm
   'seek',
   'nextBlock',
   'prevBlock',
+  'nextSentence',
+  'prevSentence',
 ]);
 
 const ONCE_NOTICES: ReadonlySet<NoticeKind> = new Set<NoticeKind>([
@@ -222,6 +226,8 @@ export class PlaybackController {
   private pausedTimer: ReturnType<typeof setTimeout> | null = null;
 
   private jobSeq = 0;
+  /** Bumped by every preview request and stop; a sample with a stale token is never played. */
+  private previewToken = 0;
   private sessionToken = 0;
   private workerRecoveryUsed = false;
   private readonly noticesSent = new Set<NoticeKind>();
@@ -325,6 +331,13 @@ export class PlaybackController {
       this.beginSession(command);
       return;
     }
+    if (command.type === 'previewVoice') {
+      // A sample, not a reading command: it needs no session and never changes the generation.
+      void this.previewVoice(command.lang, command.voice).catch((error: unknown) => {
+        this.emitNotice('downloadConsent', error instanceof Error ? error.message : String(error));
+      });
+      return;
+    }
     const scope = this.scope;
     if (scope === null) {
       if (RESYNC_COMMANDS.has(command.type)) this.requestResync(command);
@@ -357,6 +370,12 @@ export class PlaybackController {
         break;
       case 'prevBlock':
         this.navigate(-1);
+        break;
+      case 'nextSentence':
+        this.navigateSentence(1);
+        break;
+      case 'prevSentence':
+        this.navigateSentence(-1);
         break;
       case 'setVoice':
         this.setVoice(command.voice);
@@ -568,6 +587,7 @@ export class PlaybackController {
     this.abortDownload();
     this.sessionToken += 1;
     const scope = this.scope;
+    this.stopPreview();
     this.audio.stopAllSources();
     this.clearQueue();
     this.audio.stopPositionClock();
@@ -635,6 +655,32 @@ export class PlaybackController {
    */
   benchmark(variant: ModelVariant = this.modelVariant): Promise<BenchmarkResult['benchmark']> {
     return this.control.benchmark(variant);
+  }
+
+  /**
+   * Plays the sample sentence in `voice`. Resolves once the audio started (or rejects); a download
+   * is never started for it. An active reading is paused first so two voices never overlap; a
+   * paused or idle session stays as it is. Does not touch the reading queue or generation.
+   */
+  async previewVoice(lang: Lang, voice: string, variant: ModelVariant = this.modelVariant): Promise<void> {
+    if (this.disposed) return;
+    this.audio.stopPreview();
+    this.previewToken += 1;
+    const token = this.previewToken;
+    if (this.machine.state === 'playing') this.pause();
+    try {
+      const sample = await this.control.preview(lang, normalizeVoiceForLang(voice, lang, variant), variant);
+      if (this.disposed || token !== this.previewToken) return;
+      this.audio.playPreview(sample.audio, sample.sampleRate);
+    } finally {
+      this.syncLifecycleTimers();
+    }
+  }
+
+  /** Stops a voice sample, and drops one that is still being synthesized. */
+  stopPreview(): void {
+    this.previewToken += 1;
+    this.audio.stopPreview();
   }
 
   /** Options page: release the model + voices and reset download state. */
@@ -1144,6 +1190,7 @@ export class PlaybackController {
   // --- playback commands ---------------------------------------------------------------------
 
   private play(): void {
+    this.stopPreview();
     switch (this.machine.state) {
       case 'paused':
         this.resume();
@@ -1175,6 +1222,7 @@ export class PlaybackController {
 
   private resume(): void {
     if (this.machine.state !== 'paused') return;
+    this.stopPreview();
     // A speed change while paused leaves the sentences in `buffered` (nothing is scheduled).
     if (!this.audio.hasAudioFor(this.index)) this.pump();
     const ready = this.audio.hasAudioFor(this.index);
@@ -1220,6 +1268,30 @@ export class PlaybackController {
       return;
     }
     const target = previousBlockTarget(this.sentences, this.index, this.audio.secondsIntoPlayhead(this.index));
+    this.restartAt(target, 0, playing, true);
+  }
+
+  /** Shift+←/→: one sentence at a time; keeps a paused session paused (NV-3). */
+  private navigateSentence(direction: 1 | -1): void {
+    if (this.sentences.length === 0) return;
+    if (this.machine.state === 'finished' || this.machine.state === 'error') return;
+    const playing = this.machine.autoplay;
+    if (direction === 1) {
+      const target = nextSentenceTarget(this.sentences, this.index, this.skipped);
+      // Next on the last sentence ends the session like PB-8.
+      if (target === null) {
+        this.finish();
+        return;
+      }
+      this.restartAt(target, 0, playing, true);
+      return;
+    }
+    const target = previousSentenceTarget(
+      this.sentences,
+      this.index,
+      this.audio.secondsIntoPlayhead(this.index),
+      this.skipped,
+    );
     this.restartAt(target, 0, playing, true);
   }
 
@@ -1511,6 +1583,7 @@ export class PlaybackController {
     if (this.disposed) return;
     this.disposed = true;
     this.sessionToken += 1;
+    this.stopPreview();
     this.audio.stopAllSources();
     this.clearQueue();
     this.audio.stopPositionClock();
