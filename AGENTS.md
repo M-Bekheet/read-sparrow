@@ -46,18 +46,29 @@ the chrome-API glue.
 
 ## Model / engine decisions
 
-- Model: **Kitten TTS 2 nano** (`KittenML/kitten-tts-2-nano`, Apache-2.0), pinned revision
-  `0843ae614780b04e4260c91b601e374c4b81250d`, the only model. One ONNX file per language
-  (`kitten_tts_2_nano_{en,es}.onnx`, int8, 17.4 MB each) and one voice archive per language
-  (`voices_{en,es}.npz`: uncompressed zip of `<f4` 510×256 arrays, parsed by `src/engine/npz.ts`).
-  The four files (42.0 MB) are one pack with one consent; both language sessions are created at load.
-  Sources (`MODEL_SOURCES`): Hugging Face at the pinned revision, then this repo's committed copy in
-  `kitten-2-nano-0843ae6/` on the orphan `models` branch (not on `main`) via raw.githubusercontent.com (no LFS; never GitHub
-  Release URLs, which send no CORS header). One attempt tries each source at most once, in order;
-  delivery failures keep staged bytes, size/SHA-256 failures discard them. One pack download runs
-  per worker (`pack-download.ts`); other callers join it. The AMO source zip excludes any
-  `models/` path (`SOURCE_ZIP_EXCLUDED_DIRS`), so model data can't land on `main`.
-  The int4 files do not load in ORT (duplicate node names); don't switch to them.
+- Models: two selectable Apache-2.0 packs (`ModelVariant = 'nano' | 'mini'`, default nano; metadata in
+  `MODEL_PACKS` / `MODEL_CHOICES`). Each is one pack with one consent.
+  - **Kitten TTS 2 Nano** (`KittenML/kitten-tts-2-nano`, pinned revision
+    `0843ae614780b04e4260c91b601e374c4b81250d`, `0843ae6`): one int8 ONNX file per language
+    (`kitten_tts_2_nano_{en,es}.onnx`, 17.4 MB each) and one voice archive per language
+    (`voices_{en,es}.npz`: uncompressed zip of `<f4` 510×256 arrays, parsed by `src/engine/npz.ts`);
+    four files, ~42 MB, 14 voices (10 EN / 4 ES). Language sessions are created lazily, on the first
+    synthesis in that language.
+  - **Kitten TTS 2 Mini** (`KittenML/kitten-tts-2-mini`, revision
+    `8e89ae2a718ee4bb893c67d67657e520e6112faf`, `8e89ae2`): ONE int8 ONNX file
+    (`kitten_tts_2_mini.onnx`, 83 MB) shared by both languages (one session), plus lazily loaded
+    per-language `voices_{en,es}.npz`; ~95 MB, 24 voices (11 EN / 13 ES).
+  - `recommendModel` (`src/shared/system-check.ts`) suggests one from the machine's specs (threads and
+    memory), never from a benchmark; the user always chooses (`modelVariant`).
+  - Sources (`MODEL_SOURCES`): Hugging Face at the pinned revision, then this repo's committed copy in
+    `kitten-2-nano-0843ae6/` or `kitten-2-mini-8e89ae2/` on the orphan `models` branch (never on `main`) via
+    raw.githubusercontent.com (no LFS; never GitHub Release URLs, which send no CORS header). One
+    attempt tries each source at most once, in order; delivery failures keep staged bytes,
+    size/SHA-256 failures discard them. One pack download runs per worker (`pack-download.ts`); other
+    callers join it. Staging keys are `<variant>/<file>`, so the packs' partial downloads can't
+    collide. The AMO source zip excludes any `models/` path (`SOURCE_ZIP_EXCLUDED_DIRS`), so model
+    data can't land on `main`.
+  - The int4 files do not load in ORT (duplicate node names); don't switch to them.
 - Run with `onnxruntime-web` directly (`import * as ort from 'onnxruntime-web/wasm'`, CPU-only build,
   no transformers.js, no WebGPU). Types come from `src/onnxruntime-web-wasm.d.ts` (ambient); never
   add a tsconfig `paths` entry for it: esbuild honours `paths` and would bundle onnxruntime-common
@@ -69,15 +80,20 @@ the chrome-API glue.
   start except on the first chunk and `(dur[last]-1)` frames from the end, clip, 5 ms fades, 0.15 s
   between chunks.
 - Speed: the model's own `speed` input wrecks intelligibility (Whisper WER, English: 15% at 2×, 33%
-  at 3×; Spanish 16% already at 1.5×). Synthesize at 1× and time-stretch with WSOLA
-  (`src/engine/stretch.ts`, 15 ms frames, pitch kept): English WER 1.6% at 2×, 3.7% at 3×; Spanish
+  at 3×; Spanish 16% already at 1.5×). The worker always synthesizes at 1×; the offscreen controller
+  caches the 1× PCM of the active sentence and the look-ahead window and time-stretches it with WSOLA
+  (`src/engine/stretch.ts`, 15 ms frames, pitch kept) when scheduling and on every speed change, so
+  a speed change is instant and never re-synthesizes. Quality: English WER 1.6% at 2×, 3.7% at 3×; Spanish
   2.6% at 2× but ~36% at 3× (inherent in compressing Spanish that much). Word timings are divided by
   the speed. The same 0.5–3× range applies in both browsers.
 - Device: WASM only, both browsers. Kitten on one thread is faster than real time (RTF ≈ 0.25 on an
-  M-series Mac in Firefox; 0.12 with 4 threads in Chrome), so there is no WebGPU path, no variant
-  choice and no speed cap.
+  M-series Mac in Firefox; 0.12 with 4 threads in Chrome), so there is no WebGPU path and no speed
+  cap. Mini is ~5× the nano model size, hence the spec-based recommendation.
+- Voice previews: `previewVoice` / `stopPreview` (controller → `AudioScheduler`) play a short sample
+  of a voice from Settings and the player's voice menu; starting playback stops it. Sentence skipping: `Shift+←/→` (`src/content/ui/keyboard.ts`) → `previousSentence` /
+  `nextSentence`; plain `←/→` stay paragraph jumps.
 - Consent: no model file is downloaded without the user's click. A worker `load` carries
-  `downloadVariant: 'int8'` only after the user agreed; otherwise an uncached pack fails with
+  `downloadVariant: 'nano' | 'mini'` (the chosen pack) only after the user agreed; otherwise an uncached pack fails with
   `download-required` and the controller asks with the real size. Downloads are abortable
   (`abortLoad`) and resume from the IndexedDB-staged chunks (`model-downloads`).
 - Cross-origin isolation: the manifest sets COOP `same-origin` + COEP `require-corp` so the offscreen
@@ -143,6 +159,13 @@ the chrome-API glue.
   The `.textLayer` CSS is copied verbatim from `pdf_viewer.css` into `pdfjs/text_layer.css` by the
   build. Zoom is one variable (`--total-scale-factor` on `#document`); canvases are drawn near the
   viewport and blanked far from it (`CanvasScheduler`).
+- Progressive PDF reading (PDFs of more than 12 pages, `PROGRESSIVE_THRESHOLD` in
+  `src/pdf/progressive.ts`): the reader builds the first 8 pages, starts the content script, then
+  builds the rest in batches of 4 and hands each batch to the live session (`SegmentMap.append` in
+  the content script, `appendSentences` to the controller, continuing sentence ids). Pages are only
+  ever added after the last built page and never touched once in `#document`, so the live-Range
+  invariant above holds; running heads are found on the initial batch and applied (`relayout`) to
+  each later page before it is appended. Shorter PDFs build every page before reading starts.
 - PDF reading order (`layout.ts`, pure, tested on synthetic runs and on the LaTeX fixture
   `e2e/fixtures/paper.pdf` through pdf.js in `tests/pdf-fixture-layout.test.ts`): text is fetched
   with `includeMarkedContent` (Artifact-tagged text is not read) and the operator list gives figure
@@ -166,8 +189,9 @@ the chrome-API glue.
 ## Languages and voices
 
 Language support is data in `src/shared/languages.ts` (locale, splitter locale, phonemizer, curated
-voices, default voice). Only `en` and `es`. Kitten's voices: 10 US English (default `eleanor`) and
-4 Spanish (default `sofia`), all curated. There are no British English voices.
+voices, default voice). Only `en` and `es`. Nano: 10 US English (default `eleanor`) and 4 Spanish
+(default `sofia`). Mini: 11 English and 13 Spanish (4 native + 9 cross-lingual: English voices
+speaking Spanish through `voices_es.npz`), so a voice id can exist in both languages. All curated. There are no British English voices.
 
 ## Storage
 
@@ -175,10 +199,10 @@ voices, default voice). Only `en` and `es`. Kitten's voices: 10 US English (defa
   highlightColor: '#rrggbb' (default marker yellow `#eab308`) }`. The highlighter derives fills and a >= 3:1 underline from the color
   per page background (`chooseHighlightPalette`).
 - IndexedDB `read-sparrow-pdf`: transient PDF handoffs (Chrome), deleted when taken.
-- `chrome.storage.local`: `{ modelDownloaded, playerPosition, playerMinimized, bubblePosition, idleUnloadMin: 1|5|15|30|0 }`
+- `chrome.storage.local`: `{ modelDownloaded, modelVariant: 'nano'|'mini', playerPosition, playerMinimized, bubblePosition, idleUnloadMin: 1|5|15|30|0 }`
   (normalized in `src/shared/settings.ts`).
 - Model binaries: Cache API store `read-sparrow-models-v2`, keyed by pinned-revision URL. Only files
-  whose size and SHA-256 equal the constants in `MODEL_FILES` (`src/engine/download.ts`) are ever
+  whose size and SHA-256 equal the pinned constants of the selected pack (`MODEL_PACKS` in `src/engine/download.ts`) are ever
   published there (fail closed; no hash comes from the network).
 
 ## Brand assets

@@ -4,6 +4,27 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- A second voice model, **Kitten TTS 2 Mini** (`KittenML/kitten-tts-2-mini`, ~95 MB, 24 voices:
+  11 English, 13 Spanish), next to Nano (~42 MB, 14 voices). Settings recommends one from your
+  computer's threads and memory; you choose, and the download still needs your click.
+- Voice previews in Settings and in the player's voice menu.
+- `Shift+←/→` skips to the previous or next sentence.
+- Progressive reading of PDFs of more than 12 pages: reading starts after the first 8 pages; the
+  rest are prepared in the background and appended.
+
+### Changed
+
+- Speed changes are instant: speech is always synthesized at 1×, the 1× audio of the current and
+  upcoming sentences is cached, and WSOLA time-stretching is re-applied on a speed change.
+- Each language's model session loads on first use instead of both at startup.
+- ONNX Runtime Web 1.31.1.
+- The backup copy of the model files lives on the orphan `models` branch (`kitten-2-nano-0843ae6/`,
+  `kitten-2-mini-8e89ae2/`), not on `main`.
+
 ## [1.0.0] - 2026-11-29
 
 First public release, for Chrome (126+) and Firefox (140+ on desktop).

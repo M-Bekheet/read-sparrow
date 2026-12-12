@@ -16,8 +16,8 @@ button during onboarding.
 
 **Are you using remote code?** No. All JavaScript and WebAssembly are bundled in the package. The
 extension downloads model weights and voice vectors (data, not code) after the user clicks
-Download, from huggingface.co (primary, pinned revision; Hugging Face redirects each file to its
-CDN under hf.co, e.g. us.aws.cdn.hf.co) or raw.githubusercontent.com (backup: the same files in the
+Download, from huggingface.co (primary, pinned revision of KittenML/kitten-tts-2-nano, 42 MB, or the optional KittenML/kitten-tts-2-mini, 95 MB; Hugging Face redirects each file to its
+CDN under hf.co, e.g. us.aws.cdn.hf.co) or raw.githubusercontent.com (backup: the same files on the `models` branch of the
 project's repository). Each file must match the size and SHA-256 pinned in the
 code. They are read by the bundled ONNX Runtime.
 
@@ -46,7 +46,7 @@ project site, generated from PRIVACY.md by `npm run docs`).
   ```text
   Reads web pages and PDFs aloud with a text-to-speech model that runs locally. All code and WebAssembly are in the package.
 
-  Network: only after the user clicks Download, it fetches the voice model (42 MB of data, not code) from huggingface.co, or the same files from raw.githubusercontent.com as a fallback. Each file must match a SHA-256 hash in src/engine/download.ts. The PDF reader asks for access to one site only when the user opens a PDF from it. No data is collected.
+  Network: only after the user clicks Download, it fetches the voice model the user chose (Nano 42 MB or Mini 95 MB, data not code) from huggingface.co, or the same files from raw.githubusercontent.com as a fallback. Each file must match a SHA-256 hash in src/engine/download.ts. The PDF reader asks for access to one site only when the user opens a PDF from it. No data is collected.
 
   Validator warnings (innerHTML, import): all 5 are in unmodified libraries (Readability, pdf.js, ONNX Runtime). They only touch a detached copy of the page or files inside the add-on.
 

@@ -4,24 +4,26 @@
 
 Listen to any article or PDF in a natural voice, read on your own computer. Read Sparrow is a
 free, open-source extension for Chrome and Firefox. Speech is generated locally by a neural
-text-to-speech model ([Kitten TTS 2 nano](https://huggingface.co/KittenML/kitten-tts-2-nano)), in
+text-to-speech model ([Kitten TTS 2](https://huggingface.co/KittenML), Nano or Mini, your choice), in
 English and Spanish. The text of the pages and documents you listen to never leaves your device.
 
 ![Read Sparrow reading an article: the current sentence is highlighted and the player sits at the top of the page](store/assets/screenshot-1-article.png)
 
 ## Features
 
-- **14 natural voices: 10 US English, 4 Spanish.** After the one-time 42 MB voice download,
-  reading works without a network connection.
+- **Two voice models, your choice.** **Nano** (~42 MB, fast, 14 voices: 10 US English, 4 Spanish) or
+  **Mini** (~95 MB, higher quality, 24 voices: 11 English, 13 Spanish). Settings recommends one from
+  your computer's threads and memory. After the one-time download, reading works without a network
+  connection. Voice previews in Settings and in the player let you hear a voice before you pick it.
 - **Follows along.** Highlights the current sentence and word in the color you pick, scrolls with
   the reading, and stops scrolling when you scroll yourself until you press **Follow reading**. Double-click any word to jump there.
 - **Reads the article, not the menus.** Finds the main content of the page; select text first to
   start there, or right-click and choose **Read from here**.
 - **A small floating player.** Play/pause, previous/next paragraph, voice, speed (0.5× to 3×, the
   voice keeps its pitch), and
-  keyboard control (Space, ←/→, Esc). Your keyboard's media keys work while reading. Drag it
+  keyboard control (Space, ←/→ for paragraphs, Shift+←/→ for sentences, Esc). Your keyboard's media keys work while reading. Drag it
   anywhere; it follows your light or dark theme.
-- **You choose the download.** Nothing is downloaded until you agree. The 42 MB voice runs on the
+- **You choose the download.** Nothing is downloaded until you agree. The voice runs on the
   CPU; no GPU needed. Cancel or delete it in Settings.
 - **PDFs too.** Click the icon on a PDF and it opens in Read Sparrow's PDF reader, which shows the
   pages exactly as they look and highlights the words on the page as they are read. Local PDF files
@@ -85,11 +87,11 @@ password-protected PDFs, and PDFs whose text is stored as outlines or images. PD
 other than English and Spanish are shown but not read. Columns are read one after the other;
 running heads, page numbers, figure labels and table cells are skipped; captions are read after the
 sentence they interrupt and footnotes at the end of their page. Unusual layouts (magazines, forms,
-slides) can still come out in an odd order. Very large PDFs take a moment to prepare (the text of
-every page is extracted before reading starts; about 1.5 seconds for 300 pages).
+slides) can still come out in an odd order. PDFs of more than 12 pages start reading after the first 8 pages are
+prepared; the rest are prepared in the background and added to the reading as it goes.
 
 **Does it send anything anywhere?** No. After you agree, it downloads the voice once from
-huggingface.co, or from this repository's copy (raw.githubusercontent.com) if that fails; in the PDF
+huggingface.co, or from this repository's copy on its `models` branch (raw.githubusercontent.com) if that fails; in the PDF
 reader it fetches the PDF you are looking at from its own site. Nothing else. Your settings sync
 through your browser account if browser sync is on.
 
@@ -178,10 +180,11 @@ scripts/          build, per-browser manifest, package, probes, Firefox e2e, lic
 - The **engine worker** runs Kitten with ONNX Runtime Web on WebAssembly (multi-threaded in Chrome
   thanks to cross-origin isolation; single-threaded in Firefox, which does not isolate extension
   pages). It turns text into phonemes (eSpeak NG for English, a rule-based converter for Spanish),
-  synthesizes at 1×, time-stretches to the chosen speed, and derives word timings from the model's
+  synthesizes at 1× (the player caches that audio, so changing speed is instant), time-stretches to the chosen speed, and derives word timings from the model's
   per-phoneme durations.
 - Model files come from a pinned Hugging Face revision, with this repository's copy
-  (`models/kitten-2-nano-0843ae6/`, served by raw.githubusercontent.com) as the automatic backup.
+  (`kitten-2-nano-0843ae6/` or `kitten-2-mini-8e89ae2/` on the orphan `models` branch, served by
+  raw.githubusercontent.com; never on `main`) as the automatic backup. Language sessions load lazily.
   They download in 8 MB resumable chunks, must match the size and SHA-256 pinned in
   `src/engine/download.ts`, and are then kept in the Cache API.
 - Permissions: `activeTab`, `contextMenus` (`menus` in Firefox), `scripting`, `storage`,
@@ -204,7 +207,7 @@ Plans for later versions are in [ROADMAP.md](ROADMAP.md).
 
 GPL-3.0-or-later ([LICENSE](LICENSE)). The extension bundles eSpeak NG (GPL) through the
 `phonemizer` package for English pronunciation, which is why the whole extension is GPL. The
-Kitten TTS 2 nano model and voices are Apache-2.0; pdf.js is Apache-2.0. Full notices are in
+Kitten TTS 2 (Nano and Mini) models and voices are Apache-2.0; pdf.js is Apache-2.0. Full notices are in
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ## Support

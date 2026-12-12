@@ -160,7 +160,7 @@ test('the model comes from the GitHub copy when Hugging Face is unreachable; Try
     expect(enRequests).toEqual([{ path: `${PREFIX}kitten_tts_2_nano_en.onnx`, range: null }]);
 
     await page.locator('[data-role="download-primary"]').click();
-    await expect(status).toContainText('The voice model is installed', { timeout: 120_000 });
+    await expect(status).toContainText('Kitten TTS 2 Nano is installed', { timeout: 120_000 });
     // The retry continued the English model from the saved bytes instead of starting over.
     const resumed = seen.filter((entry) => entry.path.endsWith('kitten_tts_2_nano_en.onnx')).at(-1);
     expect(resumed?.range).toMatch(/^bytes=\d+-$/);

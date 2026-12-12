@@ -40,18 +40,18 @@ these preferences across your signed-in browsers; the extension developer never 
 position, how many listening sessions finished, for a one-time rating prompt) stays
 on this computer.
 
-**The voice model.** The model and its voices (42 MB, English and Spanish) are downloaded once and
+**The voice model.** The model you choose and its voices (Nano, 42 MB; or Mini, 95 MB; both cover English and Spanish) are downloaded once and
 kept in your browser's storage on this computer. You can delete them at any time in the extension's
 settings.
 
 ## Network requests
 
-The voice model files (the model and all its voices) are downloaded after you click Download, from
+The voice model files (the model you chose and all its voices) are downloaded after you click Download, from
 one of two hosts:
 
-1. `huggingface.co` (and the content delivery network it redirects to, a host under `hf.co`): the model's official
-   location, at a fixed version. This is the first choice.
-2. `raw.githubusercontent.com`: an identical copy of the same files in the extension's own GitHub
+1. `huggingface.co` (and the content delivery network it redirects to, a host under `hf.co`): the models'
+   official locations (`KittenML/kitten-tts-2-nano`, or `KittenML/kitten-tts-2-mini` if you pick Mini), at a fixed version. This is the first choice.
+2. `raw.githubusercontent.com`: an identical copy of the same files on the `models` branch of the extension's own GitHub
    repository. It is contacted only if the download from Hugging Face fails (for example, if
    Hugging Face is unreachable from your network).
 

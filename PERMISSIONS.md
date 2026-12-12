@@ -56,7 +56,7 @@ user's Chrome profile if Chrome sync is on) and local state (player position, wh
 is downloaded). No page content is stored.
 
 ### `unlimitedStorage`
-The voice model pack (English and Spanish) is 42 MB and is kept in the browser's Cache Storage so reading works offline, with resumable download chunks staged in
+The voice model pack (English and Spanish) is 42 MB for Nano or 95 MB for the optional Mini, and is kept in the browser's Cache Storage so reading works offline, with resumable download chunks staged in
 IndexedDB. Without this permission the default storage quota can refuse or evict the model,
 forcing large re-downloads.
 
@@ -131,26 +131,27 @@ decoders (`pdfjs/wasm/`: JPEG 2000, JBIG2, color management) and color profile a
 package, addressed by extension URL; fonts embedded in a PDF are read from the PDF itself; XFA and
 PDF scripting are off. The build fails if a bundle references a code CDN.
 
-The only downloads are **data**, all at once after the user clicks Download, from one of two hosts:
+The only downloads are **data**, all at once for the model the user chose, after the user clicks Download, from one of two hosts:
 
 1. **`https://huggingface.co`** (primary): the pinned revision
-   `0843ae614780b04e4260c91b601e374c4b81250d` of `KittenML/kitten-tts-2-nano`. Hugging Face answers
+   `0843ae614780b04e4260c91b601e374c4b81250d` of `KittenML/kitten-tts-2-nano` (Nano, 42 MB), or
+   `8e89ae2a718ee4bb893c67d67657e520e6112faf` of `KittenML/kitten-tts-2-mini` (Mini, 95 MB). Hugging Face answers
    each file request with a redirect to its own CDN, a host under `hf.co` (for example
    `us.aws.cdn.hf.co`; the exact host depends on the region), which serves the bytes.
 2. **`https://raw.githubusercontent.com`** (backup, only when the primary fails): the identical
-   files committed to this repository, under `kitten-2-nano-0843ae6/` on its `models` branch. The downloader moves
+   files committed to this repository, under `kitten-2-nano-0843ae6/` or `kitten-2-mini-8e89ae2/` on its `models` branch. The downloader moves
    on to it after a network error, an HTTP error, 30 s without data, or a file that fails the
    check below, and continues from the bytes already downloaded where it can.
 
 Both are plain CORS requests from the extension's own pages (both hosts send
 `Access-Control-Allow-Origin: *`); neither needs a host permission. The files:
 
-- two ONNX model files, English and Spanish (computation graphs with weights, executed by the
-  bundled ONNX Runtime),
+- ONNX model files (Nano: one for English, one for Spanish; Mini: one for both; computation graphs
+  with weights, executed by the bundled ONNX Runtime),
 - two voice archives (`voices_en.npz`, `voices_es.npz`: arrays of floats, one per voice).
 
-**Verified by SHA-256:** the exact size and SHA-256 of each of the four files are constants in the
-extension (`MODEL_FILES` in `src/engine/download.ts`). A file is stored only when the downloaded
+**Verified by SHA-256:** the exact size and SHA-256 of each file of each pack are constants in the
+extension (`MODEL_PACKS` in `src/engine/download.ts`). A file is stored only when the downloaded
 bytes have that size and that SHA-256, from either host; on any mismatch the bytes are deleted and
 the file is never used. The check is repeated every time the model is loaded from the browser's
 storage. No hash or size is taken from the network.

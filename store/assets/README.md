@@ -36,7 +36,7 @@ The captions are the ones in `store/listing.md`.
   uses it to find where to click and to check the result: the speed chip reads 2.0x, the voice
   menu is open and the speed menu is closed.
 - **No prompts.** The voice files are downloaded once, from the Settings page, into a seed
-  profile. They are served from `models/` by a local stand-in for raw.githubusercontent.com, the
+  profile. They are served from the `models` branch (read with `git show`) by a local stand-in for raw.githubusercontent.com, the
   extension's backup source; no host name resolves except that one and the local page server.
   Each shot then runs in a fresh copy of that profile. So the download prompt, the System check
   and the rating prompt never appear.
@@ -85,5 +85,5 @@ browser toolbar, and the player, the highlights and the PDF reader look the same
 
 ## Requirements
 
-`npm run build:real` (the npm script runs it), `models/` (committed) and `openssl` for the local
+`npm run build:real` (the npm script runs it), the local `models` branch and `openssl` for the local
 HTTPS stand-in.

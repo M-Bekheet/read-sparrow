@@ -461,13 +461,25 @@ test('options models panel: download with progress, delete, system check benchma
     const row = page.locator('.variant-row').first();
     await expect(row).toContainText('Installed', { timeout: 20_000 });
 
-    await page.locator('[data-variant-action="delete-int8"]').click();
-    await page.locator('[data-variant-action="delete-int8"]').click(); // two-step confirmation
+    await page.locator('[data-variant-action="delete-nano"]').click();
+    await page.locator('[data-variant-action="delete-nano"]').click(); // two-step confirmation
     await expect(row).toContainText('Not downloaded', { timeout: 20_000 });
 
-    await page.locator('[data-variant-action="download-int8"]').click();
+    await page.locator('[data-variant-action="download-nano"]').click();
     await expect(page.locator('.download-status')).toContainText('Downloading', { timeout: 10_000 });
     await expect(row).toContainText('Installed', { timeout: 20_000 });
+
+    // Second option (Kitten TTS 2 Mini) is also offered and can be downloaded and deleted independently.
+    const miniRow = page.locator('.variant-row').nth(1);
+    await expect(miniRow).toContainText('Kitten TTS 2 Mini');
+    await page.locator('[data-variant-action="download-mini"]').click();
+    await expect(miniRow).toContainText('Installed', { timeout: 20_000 });
+    await page.locator('[data-variant-action="delete-mini"]').click();
+    await page.locator('[data-variant-action="delete-mini"]').click();
+    await expect(miniRow).toContainText('Not downloaded', { timeout: 20_000 });
+    await expect(row).toContainText('Installed');
+    // Switch back to Nano for the speed test.
+    await page.locator('input[name="model-variant"][value="nano"]').check();
 
     await page.locator('[data-page-link="system"]').click();
     await expect(page.locator('#system-heading')).toBeFocused();
