@@ -17,7 +17,7 @@
  */
 
 import type { EngineError, SynthesisResult, WordTiming } from '../engine/types';
-import { MODEL_VARIANT, type ModelVariant } from '../engine/download';
+import { DEFAULT_MODEL_VARIANT, type ModelVariant } from '../engine/download';
 import type { ModelStatusEvent } from '../engine/protocol';
 import type { BenchmarkResult, ModelDownloadEvent, ModelInventory, SystemInfo } from '../shared/control';
 import { applySpeed } from '../engine/stretch';
@@ -183,10 +183,15 @@ export class PlaybackController {
   /** Bumped whenever the worker is replaced; stale model-status waits are ignored. */
   private engineEpoch = 0;
 
+  /** The voices in use: `storedVoices` mapped to the model that is loaded. */
   private voices: Record<Lang, string> = {
     en: defaultVoiceFor('en'),
     es: defaultVoiceFor('es'),
   };
+  /** The user's voice per language as stored (not model specific), kept so switching models keeps it. */
+  private storedVoices: Record<Lang, string> = { ...this.voices };
+  /** The model reading uses (`local.modelVariant`; changed by a consent that names another one). */
+  private modelVariant: ModelVariant = DEFAULT_MODEL_VARIANT;
   private speed = DEFAULT_SPEED;
   private langOverride: LangOverride = 'auto';
 
@@ -367,7 +372,8 @@ export class PlaybackController {
         break;
       case 'consentDownload':
         if (this.machine.state !== 'downloadConsent') return;
-        this.consentedVariant = this.pendingVariant;
+        this.consentedVariant = command.variant ?? this.pendingVariant;
+        if (command.variant !== undefined) this.useModelVariant(command.variant);
         this.downloadRate.reset();
         // Best effort, like the Settings download: ask the browser not to evict the model.
         void this.persistStorage().catch(() => false);
@@ -430,14 +436,15 @@ export class PlaybackController {
       loaded = { sync: cloneDefaultSync(), local: { ...DEFAULT_LOCAL_SETTINGS } };
     }
     if (this.disposed || token !== this.sessionToken || this.scope === null) return;
-    this.applySettings(loaded.sync);
     this.local = loaded.local;
+    this.modelVariant = loaded.local.modelVariant;
+    this.applySettings(loaded.sync);
     this.ensureEngine();
 
     const epoch = this.engineEpoch;
     let status: ModelStatusEvent;
     try {
-      status = await this.queryModelStatus();
+      status = await this.queryModelStatus(this.modelVariant);
     } catch {
       // A recovery (worker restart) replaces the worker while this wait is open;
       // the recovery path already owns the next load.
@@ -459,9 +466,26 @@ export class PlaybackController {
   }
 
   private applySettings(sync: SyncSettings): void {
-    this.voices = { en: resolveVoice(sync, 'en'), es: resolveVoice(sync, 'es') };
+    this.storedVoices = { ...sync.voiceByLang };
+    this.voices = this.voicesForVariant();
     this.speed = clampSpeed(sync.speed);
     this.langOverride = sync.langOverride;
+  }
+
+  private voicesForVariant(): Record<Lang, string> {
+    const sync = { voiceByLang: this.storedVoices } as SyncSettings;
+    return {
+      en: resolveVoice(sync, 'en', this.modelVariant),
+      es: resolveVoice(sync, 'es', this.modelVariant),
+    };
+  }
+
+  /** The user chose another model in the consent prompt: use it from now on and remember it. */
+  private useModelVariant(variant: ModelVariant): void {
+    this.modelVariant = variant;
+    this.voices = this.voicesForVariant();
+    this.local = { ...this.local, modelVariant: variant };
+    void Promise.resolve(this.settings.save({ modelVariant: variant })).catch(() => {});
   }
 
   private startEngineLoad(): void {
@@ -476,6 +500,7 @@ export class PlaybackController {
       generationId: scope.generationId,
       opts: {
         wasmPaths: this.wasmPaths(),
+        variant: this.modelVariant,
         lang: first === undefined ? 'en' : this.langFor(first),
         ...(this.consentedVariant === null ? {} : { downloadVariant: this.consentedVariant }),
       },
@@ -567,13 +592,13 @@ export class PlaybackController {
 
   // --- model status / options -----------------------------------------------------------------
 
-  queryModelStatus(): Promise<ModelStatusEvent> {
-    return this.control.queryModelStatus();
+  queryModelStatus(variant: ModelVariant = this.modelVariant): Promise<ModelStatusEvent> {
+    return this.control.queryModelStatus(variant);
   }
 
   /** Options page: model download status (UI-5). */
-  modelStatus(): Promise<{ variant: ModelVariant; cached: boolean; bytes: number }> {
-    return this.control.modelStatus();
+  modelStatus(variant: ModelVariant = this.modelVariant): Promise<{ variant: ModelVariant; cached: boolean; bytes: number }> {
+    return this.control.modelStatus(variant);
   }
 
   // --- download manager (options page / onboarding) ----------------------------------------------
@@ -608,8 +633,8 @@ export class PlaybackController {
    * The ~5 s benchmark. Refused while reading (it would compete for the engine) and never
    * downloads: an uncached model answers "download it first".
    */
-  benchmark(): Promise<BenchmarkResult['benchmark']> {
-    return this.control.benchmark();
+  benchmark(variant: ModelVariant = this.modelVariant): Promise<BenchmarkResult['benchmark']> {
+    return this.control.benchmark(variant);
   }
 
   /** Options page: release the model + voices and reset download state. */
@@ -786,7 +811,7 @@ export class PlaybackController {
         // real size instead of downloading behind the user's back.
         this.clearLoadTimer();
         this.engineReady = false;
-        this.pendingVariant = MODEL_VARIANT;
+        this.pendingVariant = this.modelVariant;
         if (error.neededBytes !== undefined) this.downloadBytes = error.neededBytes;
         this.transition({ type: 'needDownload', sizeBytes: this.downloadBytes ?? 0 });
         return;
@@ -1208,7 +1233,9 @@ export class PlaybackController {
     const sentence = this.sentences[this.index];
     if (sentence === undefined) return;
     const lang = this.langFor(sentence);
-    this.voices = { ...this.voices, [lang]: normalizeVoiceForLang(voice, lang) };
+    const chosen = normalizeVoiceForLang(voice, lang, this.modelVariant);
+    this.voices = { ...this.voices, [lang]: chosen };
+    this.storedVoices = { ...this.storedVoices, [lang]: chosen };
     // VC-3: the new voice starts at the current sentence. After the end it only applies to the
     // next play, which must not be turned into a paused session.
     if (this.isLivePlaybackState()) this.restartAt(this.index, 0, this.machine.autoplay, false);

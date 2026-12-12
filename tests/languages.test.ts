@@ -111,3 +111,66 @@ describe('language data', () => {
     expect(isLang(undefined)).toBe(false);
   });
 });
+
+describe('per-model voice catalogs', () => {
+  const ids = (voices: { id: string }[]): string[] => voices.map((voice) => voice.id);
+
+  it('nano keeps 10 English and 4 Spanish voices, the same as before', () => {
+    expect(selectableVoices('en', 'nano')).toHaveLength(10);
+    expect(selectableVoices('es', 'nano')).toHaveLength(4);
+    expect(ids(curatedVoices('en'))).toEqual(ids(curatedVoices('en', 'nano')));
+    expect(defaultVoiceFor('en', 'nano')).toBe('eleanor');
+    expect(defaultVoiceFor('es', 'nano')).toBe('sofia');
+    expect(moreVoices('es', 'nano')).toEqual([]);
+  });
+
+  it("mini has 11 English voices (nano's ten plus Diana), default eleanor", () => {
+    expect(ids(curatedVoices('en', 'mini'))).toEqual([
+      'eleanor', 'martha', 'serena', 'iris', 'grace', 'edith', 'diana', 'otis', 'vincent', 'max', 'danny',
+    ]);
+    expect(moreVoices('en', 'mini')).toEqual([]);
+    expect(defaultVoiceFor('en', 'mini')).toBe('eleanor');
+    expect(getVoice('diana', 'mini', 'en')).toMatchObject({ label: 'Diana', description: 'Stern military officer', gender: 'female', accent: 'US' });
+  });
+
+  it('mini Spanish: four curated voices and nine cross-lingual ones under "More voices"', () => {
+    expect(ids(curatedVoices('es', 'mini'))).toEqual(['lucia', 'carmen', 'javier', 'diego']);
+    expect(ids(moreVoices('es', 'mini'))).toEqual([
+      'eleanor', 'martha', 'serena', 'iris', 'grace', 'edith', 'diana', 'otis', 'vincent',
+    ]);
+    expect(selectableVoices('es', 'mini')).toHaveLength(13);
+    expect(defaultVoiceFor('es', 'mini')).toBe('lucia');
+    for (const voice of moreVoices('es', 'mini')) {
+      expect(voice).toMatchObject({ lang: 'es', accent: 'ES', curated: false, hidden: false });
+    }
+    expect(getVoice('javier', 'mini', 'es')).toMatchObject({ gender: 'male', description: 'Male voice', accent: 'ES' });
+  });
+
+  it("maps a stored voice of one model to the other model's default", () => {
+    expect(normalizeVoiceForLang('sofia', 'es', 'mini')).toBe('lucia');
+    expect(normalizeVoiceForLang('lucia', 'es', 'nano')).toBe('sofia');
+    expect(normalizeVoiceForLang('diana', 'en', 'nano')).toBe('eleanor');
+    expect(normalizeVoiceForLang('diana', 'en', 'mini')).toBe('diana');
+    expect(normalizeVoiceForLang('diana', 'es', 'mini')).toBe('diana');
+    expect(normalizeVoiceForLang('max', 'es', 'mini')).toBe('lucia');
+    expect(normalizeVoiceForLang('eleanor', 'es', 'nano')).toBe('sofia');
+  });
+
+  it('getVoice disambiguates by language and searches English first without one', () => {
+    expect(getVoice('eleanor', 'mini', 'en')?.lang).toBe('en');
+    expect(getVoice('eleanor', 'mini', 'es')?.lang).toBe('es');
+    expect(getVoice('eleanor', 'mini')?.lang).toBe('en');
+    expect(getVoice('lucia', 'mini')?.lang).toBe('es');
+    expect(getVoice('lucia', 'mini', 'en')).toBeUndefined();
+    expect(getVoice('lucia')).toBeUndefined();
+    expect(getVoice('sofia')?.lang).toBe('es');
+    expect(getVoice('sofia', 'mini')).toBeUndefined();
+  });
+
+  it('voiceSupportsLang depends on the model', () => {
+    expect(voiceSupportsLang('eleanor', 'es', 'mini')).toBe(true);
+    expect(voiceSupportsLang('eleanor', 'es', 'nano')).toBe(false);
+    expect(voiceSupportsLang('lucia', 'es', 'mini')).toBe(true);
+    expect(voiceSupportsLang('lucia', 'es')).toBe(false);
+  });
+});

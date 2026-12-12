@@ -22,6 +22,8 @@ export type ReadyEvent = EngineReadyEvent;
 
 export interface ModelStatusRequest extends Scope {
   type: 'modelStatus';
+  /** The pack to report on (default `nano`). */
+  variant?: ModelVariant;
 }
 
 export interface ModelStatusEvent extends Scope {
@@ -50,7 +52,7 @@ export interface InventoryRequest extends Scope {
 export interface InventoryEvent extends Scope {
   type: 'inventory';
   /** The model pack (both languages' models and voices): its size, and what is on disk. */
-  variants: { variant: ModelVariant; bytes: number; cached: boolean; onDisk: number }[];
+  variants: { variant: ModelVariant; revision: string; bytes: number; cached: boolean; onDisk: number }[];
 }
 
 /** Download the pack without loading it (onboarding / options). Progress uses `progress` events. */
@@ -85,16 +87,21 @@ export interface SystemInfoEvent extends Scope {
   cores: number;
   /** ORT WASM threads the engine would use. */
   threads: number;
+  /** `navigator.deviceMemory` in GB, or null when the browser does not expose it. */
+  memoryGb: number | null;
 }
 
 /** Loads the model if needed (never downloads) and synthesizes for ~5 s. */
 export interface BenchmarkRequest extends Scope {
   type: 'benchmark';
   wasmPaths?: string;
+  /** The model to measure (default `nano`). */
+  variant?: ModelVariant;
 }
 
 export interface BenchmarkEvent extends Scope {
   type: 'benchmark';
+  variant: ModelVariant;
   device: 'wasm' | 'none';
   loadMs: number;
   /** First synthesis (includes warm-up), excluded from the rate. */
@@ -111,7 +118,8 @@ export function isSystemInfoEvent(value: unknown): value is SystemInfoEvent {
     value.type === 'systemInfo' &&
     hasScope(value) &&
     typeof value.isolated === 'boolean' &&
-    typeof value.threads === 'number'
+    typeof value.threads === 'number' &&
+    (value.memoryGb === null || typeof value.memoryGb === 'number')
   );
 }
 
@@ -151,7 +159,7 @@ export type WorkerEvent =
   | BenchmarkEvent;
 
 function isVariantValue(value: unknown): value is ModelVariant {
-  return value === 'int8';
+  return value === 'nano' || value === 'mini';
 }
 
 export function isInventoryEvent(value: unknown): value is InventoryEvent {
@@ -202,6 +210,7 @@ export function isWorkerRequest(value: unknown): value is WorkerRequest {
   if (typeof value.sessionId !== 'string' || typeof value.generationId !== 'number') return false;
   switch (value.type) {
     case 'modelStatus':
+      return value.variant === undefined || isVariantValue(value.variant);
     case 'clearModel':
     case 'abortLoad':
     case 'inventory':
@@ -213,7 +222,10 @@ export function isWorkerRequest(value: unknown): value is WorkerRequest {
     case 'systemInfo':
       return true;
     case 'benchmark':
-      return value.wasmPaths === undefined || typeof value.wasmPaths === 'string';
+      return (
+        (value.wasmPaths === undefined || typeof value.wasmPaths === 'string') &&
+        (value.variant === undefined || isVariantValue(value.variant))
+      );
     default:
       return false;
   }

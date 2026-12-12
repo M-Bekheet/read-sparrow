@@ -20,6 +20,7 @@ import type {
   SynthesisResult,
   SynthesizeRequest,
 } from '../engine/types';
+import type { ModelVariant } from '../engine/download';
 import type { Scope } from './ids';
 import type { Lang } from './languages';
 import type { LangOverride } from './settings';
@@ -173,6 +174,8 @@ export interface SkipSentenceMessage extends Scope {
 /** The user accepted the one-time model download in the player (first-run consent). */
 export interface ConsentDownloadMessage extends Scope {
   type: 'consentDownload';
+  /** The model the user chose in the consent banner; omitted = the one the controller proposed. */
+  variant?: ModelVariant;
 }
 
 /** The user declined the one-time model download; the controller leaves the consent state. */
@@ -291,7 +294,9 @@ export interface WorkerLoadOptions {
    * Set when the user agreed to download the model pack. Without it, a load that finds the pack
    * missing fails with `download-required` instead of downloading without consent.
    */
-  downloadVariant?: 'int8';
+  downloadVariant?: ModelVariant;
+  /** The model to load (default `nano`). */
+  variant?: ModelVariant;
   /** Language to load up front; the other one loads on first use. */
   lang?: Lang;
 }
@@ -365,6 +370,10 @@ export type {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function isModelVariant(value: unknown): value is ModelVariant {
+  return value === 'nano' || value === 'mini';
 }
 
 function isString(value: unknown): value is string {
@@ -450,6 +459,7 @@ export function isContentCommand(value: unknown): value is ContentCommand {
     case 'skipSentence':
       return hasVariant(value, 'skipSentence') && isString(value.sentenceId);
     case 'consentDownload':
+      return hasVariant(value, 'consentDownload') && (value.variant === undefined || isModelVariant(value.variant));
     case 'declineDownload':
     case 'cancelDownload':
       return hasVariant(value, value.type);
@@ -519,7 +529,8 @@ export function isEngineWorkerRequest(value: unknown): value is EngineWorkerRequ
       return (
         isRecord(value.opts) &&
         (value.opts.wasmPaths === undefined || isString(value.opts.wasmPaths)) &&
-        (value.opts.downloadVariant === undefined || value.opts.downloadVariant === 'int8') &&
+        (value.opts.downloadVariant === undefined || isModelVariant(value.opts.downloadVariant)) &&
+        (value.opts.variant === undefined || isModelVariant(value.opts.variant)) &&
         (value.opts.lang === undefined || value.opts.lang === 'en' || value.opts.lang === 'es')
       );
     case 'synthesize':

@@ -7,7 +7,17 @@ import {
   GITHUB_MODEL_BASE,
   MODEL_FILES,
   MODEL_SOURCES,
+  MODEL_VARIANTS,
+  cachedBytes,
+  clearModel,
   createMemoryCache,
+  deleteModelVariant,
+  modelRevision,
+  modelSources,
+  normalizeModelVariant,
+  onnxFile,
+  voicesFile,
+  type ModelVariant,
   createMemoryStore,
   downloadFile,
   downloadModel,
@@ -111,7 +121,7 @@ function serve(bytes: Uint8Array, requests: Request[], options: ServeOptions = {
 }
 
 function specFor(bytes: Uint8Array, path = 'kitten_tts_2_nano_en.onnx'): ModelFileSpec {
-  return { path, url: modelFileUrl(path), bytes: bytes.length, sha256: sha256Hex(bytes) };
+  return { path, stagingKey: `nano/${path}`, url: modelFileUrl(path), bytes: bytes.length, sha256: sha256Hex(bytes) };
 }
 
 async function readCached(cache: ReturnType<typeof createMemoryCache>, url: string): Promise<Uint8Array> {
@@ -132,16 +142,16 @@ describe('downloadFile', () => {
       downloadFile(spec, { fetch: serve(bytes, requests, { failAfter: 15 }), cache, store, chunkSize: 10 }),
     ).rejects.toMatchObject({ code: 'network' });
     // Chunk 0 is complete; the 5 bytes of chunk 1 are kept as a tail to resume into.
-    expect(await store.listChunkIndexes(spec.path)).toEqual([0, 1]);
-    expect((await store.getChunk(spec.path, 1))?.size).toBe(5);
+    expect(await store.listChunkIndexes(spec.stagingKey)).toEqual([0, 1]);
+    expect((await store.getChunk(spec.stagingKey, 1))?.size).toBe(5);
     expect(await cache.match(spec.url)).toBeUndefined();
 
     await expect(downloadFile(spec, { fetch: serve(bytes, requests), cache, store, chunkSize: 10 })).resolves.toBe(25);
     expect(await readCached(cache, spec.url)).toEqual(bytes);
     expect(requests.map((request) => request.range)).toEqual([null, 'bytes=15-']);
     // Staging data is cleaned up after publishing.
-    expect(await store.listChunkIndexes(spec.path)).toEqual([]);
-    expect(await store.getMeta(spec.path)).toBeUndefined();
+    expect(await store.listChunkIndexes(spec.stagingKey)).toEqual([]);
+    expect(await store.getMeta(spec.stagingKey)).toBeUndefined();
   });
 
   it('keeps what arrived when the caller cancels, then resumes', async () => {
@@ -164,7 +174,7 @@ describe('downloadFile', () => {
     abort.abort();
     // A cancel is not a download failure: the caller gets its own abort back.
     await expect(first).rejects.not.toBeInstanceOf(DownloadError);
-    expect(await store.listChunkIndexes(spec.path)).toEqual([0, 1]);
+    expect(await store.listChunkIndexes(spec.stagingKey)).toEqual([0, 1]);
 
     const requests: Request[] = [];
     await expect(downloadFile(spec, { fetch: serve(bytes, requests), cache, store, chunkSize: 10 })).resolves.toBe(25);
@@ -184,8 +194,8 @@ describe('downloadFile', () => {
     await expect(
       downloadFile(spec, { fetch: serve(bytes, requests, { ignoreRange: true, failAfter: 8 }), cache, store, chunkSize: 10 }),
     ).rejects.toMatchObject({ code: 'network' });
-    expect((await store.getChunk(spec.path, 0))?.size).toBe(10);
-    expect((await store.getChunk(spec.path, 1))?.size).toBe(2);
+    expect((await store.getChunk(spec.stagingKey, 0))?.size).toBe(10);
+    expect((await store.getChunk(spec.stagingKey, 1))?.size).toBe(2);
 
     await expect(downloadFile(spec, { fetch: serve(bytes, requests, { ignoreRange: true }), cache, store, chunkSize: 10 })).resolves.toBe(30);
     expect(requests.map((request) => request.range)).toEqual([null, 'bytes=12-', 'bytes=12-']);
@@ -202,8 +212,8 @@ describe('downloadFile', () => {
     ).rejects.toMatchObject({ code: 'integrity' });
     expect(await cache.match(spec.url)).toBeUndefined();
     // Rejected bytes are dropped so nothing can ever resume from them.
-    expect(await store.listChunkIndexes(spec.path)).toEqual([]);
-    expect(await store.getMeta(spec.path)).toBeUndefined();
+    expect(await store.listChunkIndexes(spec.stagingKey)).toEqual([]);
+    expect(await store.getMeta(spec.stagingKey)).toBeUndefined();
   });
 
   it('stops reading a body longer than the pinned size and discards it', async () => {
@@ -219,7 +229,7 @@ describe('downloadFile', () => {
     ).rejects.toMatchObject({ code: 'size' });
     expect(cancelled.value).toBe(true);
     expect(await cache.match(spec.url)).toBeUndefined();
-    expect(await store.listChunkIndexes(spec.path)).toEqual([]);
+    expect(await store.listChunkIndexes(spec.stagingKey)).toEqual([]);
   });
 
   it('treats a body that ends early as an interrupted download, never as a complete file', async () => {
@@ -231,7 +241,7 @@ describe('downloadFile', () => {
       downloadFile(spec, { fetch: serve(bytes.slice(0, 13), []), cache, store, chunkSize: 8 }),
     ).rejects.toMatchObject({ code: 'network' });
     expect(await cache.match(spec.url)).toBeUndefined();
-    expect(await store.listChunkIndexes(spec.path)).toEqual([0, 1]);
+    expect(await store.listChunkIndexes(spec.stagingKey)).toEqual([0, 1]);
   });
 
   it('never makes a metadata request: one GET per file, to the file itself', async () => {
@@ -247,8 +257,8 @@ describe('downloadFile', () => {
     const cache = createMemoryCache();
     const store = createMemoryStore();
     const spec = specFor(bytes);
-    await store.putMeta({ path: spec.path, bytes: 30, sha256: 'a'.repeat(64), chunkSize: 10 });
-    await store.putChunk(spec.path, 0, new Blob([new Uint8Array(10)]));
+    await store.putMeta({ path: spec.stagingKey, bytes: 30, sha256: 'a'.repeat(64), chunkSize: 10 });
+    await store.putChunk(spec.stagingKey, 0, new Blob([new Uint8Array(10)]));
     const requests: Request[] = [];
     await expect(downloadFile(spec, { fetch: serve(bytes, requests), cache, store, chunkSize: 10 })).resolves.toBe(30);
     expect(requests.map((request) => request.range)).toEqual([null]);
@@ -268,7 +278,7 @@ describe('downloadFile', () => {
     const wrongLength: FetchLike = async () =>
       new Response(bytes.slice(5), { status: 206, headers: { 'content-length': '25' } });
     await expect(downloadFile(spec, { fetch: wrongLength, cache, store, chunkSize: 10 })).rejects.toMatchObject({ code: 'http' });
-    expect(await store.listChunkIndexes(spec.path)).toEqual([0]);
+    expect(await store.listChunkIndexes(spec.stagingKey)).toEqual([0]);
   });
 
   it('times out a host that sends nothing, as a source failure rather than a cancel', async () => {
@@ -297,7 +307,7 @@ describe('downloadFile', () => {
       code: 'quota',
       neededBytes: 30,
     });
-    expect(await store.listChunkIndexes(spec.path)).toEqual([0, 1, 2]);
+    expect(await store.listChunkIndexes(spec.stagingKey)).toEqual([0, 1, 2]);
     cache.put = put;
     const requests: Request[] = [];
     await expect(downloadFile(spec, { fetch: serve(bytes, requests), cache, store, chunkSize: 10 })).resolves.toBe(30);
@@ -397,7 +407,7 @@ describe('downloadModel: fallback between sources', () => {
     const cache = createMemoryCache();
     const requests: Request[] = [];
     const progress: DownloadProgress[] = [];
-    await downloadModel('int8', {
+    await downloadModel('nano', {
       files: pack.files,
       sources: SOURCES,
       fetch: hosts(pack, () => ({ status: 503 }), () => ({}), requests),
@@ -417,7 +427,7 @@ describe('downloadModel: fallback between sources', () => {
     const cache = createMemoryCache();
     const requests: Request[] = [];
     const loaded: number[] = [];
-    await downloadModel('int8', {
+    await downloadModel('nano', {
       files: pack.files,
       sources: SOURCES,
       chunkSize: 8,
@@ -440,7 +450,7 @@ describe('downloadModel: fallback between sources', () => {
     const cache = createMemoryCache();
     const requests: Request[] = [];
     const progress: DownloadProgress[] = [];
-    await downloadModel('int8', {
+    await downloadModel('nano', {
       files: pack.files,
       sources: SOURCES,
       chunkSize: 8,
@@ -468,7 +478,7 @@ describe('downloadModel: fallback between sources', () => {
     const store = createMemoryStore();
     const requests: Request[] = [];
     await expect(
-      downloadModel('int8', {
+      downloadModel('nano', {
         files: pack.files,
         sources: SOURCES,
         chunkSize: 8,
@@ -481,19 +491,19 @@ describe('downloadModel: fallback between sources', () => {
 
     // Try again: a new attempt starts at the primary and continues from the 9 staged bytes.
     requests.length = 0;
-    await downloadModel('int8', { files: pack.files, sources: SOURCES, chunkSize: 8, fetch: hosts(pack, () => ({}), () => ({}), requests), cache, store });
+    await downloadModel('nano', { files: pack.files, sources: SOURCES, chunkSize: 8, fetch: hosts(pack, () => ({}), () => ({}), requests), cache, store });
     expect(requests).toEqual([
       { url: `${PRIMARY}/a.onnx`, range: 'bytes=9-' },
       { url: `${PRIMARY}/b.npz`, range: null },
     ]);
-    expect(await isModelCached('int8', cache)).toBe(false); // the synthetic pack is not the real one
+    expect(await isModelCached('nano', cache)).toBe(false); // the synthetic pack is not the real one
     for (const file of pack.files) expect(await readCached(cache, file.url)).toEqual(pack.content.get(file.path));
   });
 
   it('switches after a stalled primary', async () => {
     const pack = smallPack();
     const requests: Request[] = [];
-    await downloadModel('int8', {
+    await downloadModel('nano', {
       files: pack.files,
       sources: SOURCES,
       stallTimeoutMs: 20,
@@ -510,7 +520,7 @@ describe('downloadModel: fallback between sources', () => {
     const cache = createMemoryCache();
     const requests: Request[] = [];
     const abort = new AbortController();
-    const attempt = downloadModel('int8', {
+    const attempt = downloadModel('nano', {
       files: pack.files,
       sources: SOURCES,
       chunkSize: 8,
@@ -523,7 +533,7 @@ describe('downloadModel: fallback between sources', () => {
     abort.abort();
     await expect(attempt).rejects.not.toBeInstanceOf(DownloadError);
     expect(requests.map((request) => request.url)).toEqual([`${PRIMARY}/a.onnx`]);
-    await downloadModel('int8', { files: pack.files, sources: SOURCES, chunkSize: 8, fetch: hosts(pack, () => ({}), () => ({}), requests), cache, store });
+    await downloadModel('nano', { files: pack.files, sources: SOURCES, chunkSize: 8, fetch: hosts(pack, () => ({}), () => ({}), requests), cache, store });
     for (const file of pack.files) expect(await readCached(cache, file.url)).toEqual(pack.content.get(file.path));
   });
 
@@ -535,7 +545,7 @@ describe('downloadModel: fallback between sources', () => {
     };
     const requests: Request[] = [];
     await expect(
-      downloadModel('int8', { files: pack.files, sources: SOURCES, fetch: hosts(pack, () => ({}), () => ({}), requests), cache, store: createMemoryStore() }),
+      downloadModel('nano', { files: pack.files, sources: SOURCES, fetch: hosts(pack, () => ({}), () => ({}), requests), cache, store: createMemoryStore() }),
     ).rejects.toMatchObject({ code: 'quota' });
     expect(requests.map((request) => request.url)).toEqual([`${PRIMARY}/a.onnx`]);
   });
@@ -547,7 +557,7 @@ describe('downloadModel: fallback between sources', () => {
     await cache.put(first?.url ?? '', new Response(pack.content.get('a.onnx')?.slice(), { headers: { 'content-length': '30' } }));
     const requests: Request[] = [];
     const progress: number[] = [];
-    await downloadModel('int8', {
+    await downloadModel('nano', {
       files: pack.files,
       sources: SOURCES,
       fetch: hosts(pack, () => ({}), () => ({}), requests),
@@ -591,8 +601,13 @@ function gitRef(): string | undefined {
 const MODELS_REF = gitRef();
 const itWithBackup = it.skipIf(MODELS_REF === undefined);
 
-function backupBytes(file: string): Buffer {
-  return execFileSync('git', ['show', `${MODELS_REF}:kitten-2-nano-0843ae6/${file}`], { maxBuffer: 64 * 1024 * 1024 });
+const BACKUP_DIRS: Record<ModelVariant, string> = {
+  nano: 'kitten-2-nano-0843ae6',
+  mini: 'kitten-2-mini-8e89ae2',
+};
+
+function backupBytes(file: string, variant: ModelVariant = 'nano'): Buffer {
+  return execFileSync('git', ['show', `${MODELS_REF}:${BACKUP_DIRS[variant]}/${file}`], { maxBuffer: 128 * 1024 * 1024 });
 }
 
 describe('model metadata', () => {
@@ -606,13 +621,67 @@ describe('model metadata', () => {
     expect(modelBytes()).toBe(17364795 * 2 + 5224846 + 2089950);
   });
 
-  itWithBackup('the files committed as the backup copy are exactly the pinned files', () => {
-    // A typo in a pinned hash would make every install fail; this catches it before release.
-    for (const file of MODEL_FILES) {
-      const bytes = backupBytes(file.path);
-      expect(bytes.length).toBe(file.bytes);
-      expect(createHash('sha256').update(bytes).digest('hex')).toBe(file.sha256);
+  for (const variant of MODEL_VARIANTS) {
+    itWithBackup(`the ${variant} files committed as the backup copy are exactly the pinned files`, () => {
+      // A typo in a pinned hash would make every install fail; this catches it before release.
+      for (const file of modelFiles(variant)) {
+        const bytes = backupBytes(file.path, variant);
+        expect(bytes.length, file.path).toBe(file.bytes);
+        expect(createHash('sha256').update(bytes).digest('hex'), file.path).toBe(file.sha256);
+      }
+    });
+  }
+
+  it('keeps the nano constants for older callers', () => {
+    expect(MODEL_FILES.map((file) => file.path)).toEqual(modelFiles('nano').map((file) => file.path));
+  });
+
+  it('pins the size and SHA-256 of every mini file', () => {
+    expect(modelFiles('mini').map((file) => [file.path, file.bytes, file.sha256])).toEqual([
+      ['kitten_tts_2_mini.onnx', 82711386, 'fa821c1cdd8f7fbfdbd5d1cae0a767673871d62696b85af7db059a9bd26b42d2'],
+      ['voices_en.npz', 5747328, '5c18573d075f53f6f218c2056dfc84ad10e976e81e23d55e5a7a6adc6e9135a4'],
+      ['voices_es.npz', 6792300, '3de943ddab5eeced04a42c732d39152802df01fd94f194181a7bc5bd60d52c3b'],
+    ]);
+    expect(modelBytes('mini')).toBe(82711386 + 5747328 + 6792300);
+    expect(modelRevision('mini')).toBe('8e89ae2a718ee4bb893c67d67657e520e6112faf');
+    expect(modelRevision('nano')).toBe('0843ae614780b04e4260c91b601e374c4b81250d');
+  });
+
+  it('mini uses one ONNX file for both languages, nano one per language', () => {
+    expect(onnxFile('en', 'mini').path).toBe('kitten_tts_2_mini.onnx');
+    expect(onnxFile('es', 'mini').path).toBe('kitten_tts_2_mini.onnx');
+    expect(onnxFile('en').path).toBe('kitten_tts_2_nano_en.onnx');
+    expect(onnxFile('es').path).toBe('kitten_tts_2_nano_es.onnx');
+    expect(voicesFile('es', 'mini').bytes).toBe(6792300);
+    expect(voicesFile('es').bytes).toBe(2089950);
+  });
+
+  it('downloads mini from its own Hugging Face repo, then its folder on the models branch', () => {
+    expect(modelSources('mini').map((source) => source.fileUrl('voices_es.npz'))).toEqual([
+      'https://huggingface.co/KittenML/kitten-tts-2-mini/resolve/8e89ae2a718ee4bb893c67d67657e520e6112faf/voices_es.npz',
+      'https://raw.githubusercontent.com/M-Bekheet/read-sparrow/models/kitten-2-mini-8e89ae2/voices_es.npz',
+    ]);
+  });
+
+  it('normalizes the model variant, mapping the legacy int8 to nano', () => {
+    expect(normalizeModelVariant('mini')).toBe('mini');
+    expect(normalizeModelVariant('nano')).toBe('nano');
+    expect(normalizeModelVariant('int8')).toBe('nano');
+    expect(normalizeModelVariant(undefined)).toBe('nano');
+    expect(normalizeModelVariant(7)).toBe('nano');
+  });
+
+  it('gives the same-named voice files of the two packs different Cache keys and staging keys', () => {
+    for (const lang of ['en', 'es'] as const) {
+      const nano = voicesFile(lang, 'nano');
+      const mini = voicesFile(lang, 'mini');
+      expect(nano.path).toBe(mini.path);
+      expect(nano.url).not.toBe(mini.url);
+      expect(nano.stagingKey).toBe(`nano/voices_${lang}.npz`);
+      expect(mini.stagingKey).toBe(`mini/voices_${lang}.npz`);
     }
+    const keys = MODEL_VARIANTS.flatMap((variant) => modelFiles(variant).map((file) => file.stagingKey));
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
   it('downloads from Hugging Face at the pinned revision first, then from this repository on the models branch', () => {
@@ -623,30 +692,37 @@ describe('model metadata', () => {
     expect(GITHUB_MODEL_BASE).toBe(`${REPO_URL.replace('https://github.com/', 'https://raw.githubusercontent.com/')}/models/kitten-2-nano-0843ae6`);
   });
 
-  itWithBackup('installs the real pack from the backup when Hugging Face is down', async () => {
-    const cache = createMemoryCache();
-    const requests: Request[] = [];
-    const fetchImpl: FetchLike = async (input, init) => {
-      if (input.startsWith('https://huggingface.co/')) return serve(new Uint8Array(0), requests, { status: 503 })(input, init);
-      const path = input.slice(input.lastIndexOf('/') + 1);
-      return serve(new Uint8Array(backupBytes(path)), requests)(input, init);
-    };
-    await downloadModel('int8', { fetch: fetchImpl, cache, store: createMemoryStore() });
-    expect(await isModelCached('int8', cache)).toBe(true);
-    expect(await missingBytes('int8', cache)).toBe(0);
-    for (const file of modelFiles()) expect((await readCachedBytes(file, cache)).byteLength).toBe(file.bytes);
-    expect(requests.filter((request) => request.url.startsWith('https://huggingface.co/'))).toHaveLength(1);
-  }, 30_000);
+  for (const variant of MODEL_VARIANTS) {
+    itWithBackup(`installs the real ${variant} pack from the backup when Hugging Face is down`, async () => {
+      const cache = createMemoryCache();
+      const requests: Request[] = [];
+      const fetchImpl: FetchLike = async (input, init) => {
+        if (input.startsWith('https://huggingface.co/')) return serve(new Uint8Array(0), requests, { status: 503 })(input, init);
+        expect(input.startsWith(`https://raw.githubusercontent.com/M-Bekheet/read-sparrow/models/${BACKUP_DIRS[variant]}/`)).toBe(true);
+        const path = input.slice(input.lastIndexOf('/') + 1);
+        return serve(new Uint8Array(backupBytes(path, variant)), requests)(input, init);
+      };
+      await downloadModel(variant, { fetch: fetchImpl, cache, store: createMemoryStore() });
+      expect(await isModelCached(variant, cache)).toBe(true);
+      expect(await missingBytes(variant, cache)).toBe(0);
+      expect(await cachedBytes(variant, cache)).toBe(modelBytes(variant));
+      for (const file of modelFiles(variant)) expect((await readCachedBytes(file, cache)).byteLength).toBe(file.bytes);
+      expect(requests.filter((request) => request.url.startsWith('https://huggingface.co/'))).toHaveLength(1);
+      // The other pack is untouched.
+      const other: ModelVariant = variant === 'nano' ? 'mini' : 'nano';
+      expect(await isModelCached(other, cache)).toBe(false);
+    }, 60_000);
+  }
 
   it('counts a cache entry only with the pinned length, and reports what is missing', async () => {
     const cache = createMemoryCache();
-    expect(await isModelCached('int8', cache)).toBe(false);
-    expect(await missingBytes('int8', cache)).toBe(modelBytes());
+    expect(await isModelCached('nano', cache)).toBe(false);
+    expect(await missingBytes('nano', cache)).toBe(modelBytes());
     const [first] = modelFiles();
     await cache.put(first?.url ?? '', new Response('x', { headers: { 'content-length': '1' } }));
-    expect(await missingBytes('int8', cache)).toBe(modelBytes());
+    expect(await missingBytes('nano', cache)).toBe(modelBytes());
     await cache.put(first?.url ?? '', new Response('x', { headers: { 'content-length': String(first?.bytes) } }));
-    expect(await missingBytes('int8', cache)).toBe(modelBytes() - (first?.bytes ?? 0));
+    expect(await missingBytes('nano', cache)).toBe(modelBytes() - (first?.bytes ?? 0));
   });
 
   it('checks the SHA-256 of a cached file on every load and deletes one that no longer matches', async () => {
@@ -689,19 +765,95 @@ describe('downloadModel: storage budget', () => {
     if (first === undefined) throw new Error('pack');
     // 20 of a.onnx's 30 bytes arrive, then the connection drops on both hosts.
     await expect(
-      downloadModel('int8', { files: [first], sources: SOURCES, fetch: hosts(pack, () => ({ failAfter: 20 }), () => ({ refuse: true }), []), cache, store, chunkSize: 10 }),
+      downloadModel('nano', { files: [first], sources: SOURCES, fetch: hosts(pack, () => ({ failAfter: 20 }), () => ({ refuse: true }), []), cache, store, chunkSize: 10 }),
     ).rejects.toMatchObject({ code: 'unavailable' });
     // Room for exactly what is left: a.onnx's last 10 bytes, all of b.npz, plus the largest file's
     // cached copy. Counting the staged 20 bytes again would refuse this.
     const left = pack.files.reduce((sum, file) => sum + file.bytes, 0) - 20 + Math.max(...pack.files.map((file) => file.bytes));
     vi.stubGlobal('navigator', { storage: { estimate: async () => ({ quota: 1_000 + left, usage: 1_000 }) } });
     await expect(
-      downloadModel('int8', { files: pack.files, sources: SOURCES, fetch: hosts(pack, () => ({}), () => ({}), []), cache, store, chunkSize: 10 }),
+      downloadModel('nano', { files: pack.files, sources: SOURCES, fetch: hosts(pack, () => ({}), () => ({}), []), cache, store, chunkSize: 10 }),
     ).resolves.toBeUndefined();
     vi.stubGlobal('navigator', { storage: { estimate: async () => ({ quota: 1_000 + left - 1, usage: 1_000 }) } });
     await cache.delete(first.url);
     await expect(
-      downloadModel('int8', { files: pack.files, sources: SOURCES, fetch: hosts(pack, () => ({}), () => ({}), []), cache, store: createMemoryStore(), chunkSize: 10 }),
+      downloadModel('nano', { files: pack.files, sources: SOURCES, fetch: hosts(pack, () => ({}), () => ({}), []), cache, store: createMemoryStore(), chunkSize: 10 }),
     ).rejects.toMatchObject({ code: 'quota' });
+  });
+});
+
+describe('per-variant staging and deletion', () => {
+  async function stage(store: ReturnType<typeof createMemoryStore>, variant: ModelVariant): Promise<void> {
+    for (const file of modelFiles(variant)) {
+      await store.putMeta({ path: file.stagingKey, bytes: file.bytes, sha256: file.sha256, chunkSize: 10 });
+      await store.putChunk(file.stagingKey, 0, new Blob([new Uint8Array(10)]));
+    }
+  }
+
+  async function fill(cache: ReturnType<typeof createMemoryCache>, variant: ModelVariant): Promise<void> {
+    for (const file of modelFiles(variant)) {
+      await cache.put(file.url, new Response('x', { headers: { 'content-length': String(file.bytes) } }));
+    }
+  }
+
+  it('partial downloads of nano and mini voices_en.npz never collide', async () => {
+    const store = createMemoryStore();
+    await stage(store, 'nano');
+    await stage(store, 'mini');
+    expect(await store.listChunkIndexes('nano/voices_en.npz')).toEqual([0]);
+    expect(await store.listChunkIndexes('mini/voices_en.npz')).toEqual([0]);
+    expect((await store.getMeta('nano/voices_en.npz'))?.bytes).toBe(5224846);
+    expect((await store.getMeta('mini/voices_en.npz'))?.bytes).toBe(5747328);
+  });
+
+  it('a download of mini ignores chunks staged for the nano file of the same name', async () => {
+    const mini = voicesFile('en', 'mini');
+    const bytes = makeBytes(30);
+    const spec: ModelFileSpec = { ...mini, bytes: bytes.length, sha256: sha256Hex(bytes) };
+    const store = createMemoryStore();
+    const nano = voicesFile('en', 'nano');
+    await store.putMeta({ path: nano.stagingKey, bytes: nano.bytes, sha256: nano.sha256, chunkSize: 10 });
+    await store.putChunk(nano.stagingKey, 0, new Blob([new Uint8Array(10)]));
+    const requests: Request[] = [];
+    await downloadFile(spec, { fetch: serve(bytes, requests), cache: createMemoryCache(), store, chunkSize: 10 });
+    expect(requests.map((request) => request.range)).toEqual([null]);
+    // The nano staging is still there.
+    expect(await store.listChunkIndexes(nano.stagingKey)).toEqual([0]);
+  });
+
+  it('deleteModelVariant removes one pack from the cache and staging and leaves the other intact', async () => {
+    const cache = createMemoryCache();
+    const store = createMemoryStore();
+    await fill(cache, 'nano');
+    await fill(cache, 'mini');
+    await stage(store, 'nano');
+    await stage(store, 'mini');
+
+    await deleteModelVariant('mini', cache, store);
+    expect(await isModelCached('mini', cache)).toBe(false);
+    expect(await isModelCached('nano', cache)).toBe(true);
+    for (const file of modelFiles('mini')) {
+      expect(await store.listChunkIndexes(file.stagingKey)).toEqual([]);
+      expect(await store.getMeta(file.stagingKey)).toBeUndefined();
+    }
+    for (const file of modelFiles('nano')) {
+      expect(await store.listChunkIndexes(file.stagingKey)).toEqual([0]);
+      expect(await store.getMeta(file.stagingKey)).toBeDefined();
+    }
+
+    await deleteModelVariant('nano', cache, store);
+    expect(await isModelCached('nano', cache)).toBe(false);
+  });
+
+  it('clearModel removes every pack', async () => {
+    const cache = createMemoryCache();
+    const store = createMemoryStore();
+    await fill(cache, 'nano');
+    await fill(cache, 'mini');
+    await stage(store, 'mini');
+    await clearModel({ cache, store });
+    expect(await isModelCached('nano', cache)).toBe(false);
+    expect(await isModelCached('mini', cache)).toBe(false);
+    expect(await store.listChunkIndexes('mini/voices_en.npz')).toEqual([]);
   });
 });

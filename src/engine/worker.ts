@@ -26,17 +26,21 @@ import {
   type WorkerRequest,
 } from './protocol';
 import {
+  DEFAULT_MODEL_VARIANT,
   DownloadError,
-  MODEL_VARIANT,
+  MODEL_VARIANTS,
   cachedBytes,
   clearModel,
+  deleteModelVariant,
   downloadModel,
   isModelCached,
   missingBytes,
   modelBytes,
+  modelRevision,
   onnxFile,
+  type ModelVariant,
 } from './download';
-import { createPackDownloads } from './pack-download';
+import { createPackDownloads, type PackDownloads } from './pack-download';
 import { KittenEngine, wasmThreads } from './kitten';
 import type { EngineError, EngineProgress, TtsEngine } from './types';
 import type {
@@ -55,6 +59,8 @@ const workerScope = self as unknown as DedicatedWorkerGlobalScope;
 
 let engine: TtsEngine | null = null;
 let loadedKey: string | null = null;
+/** The model the current engine was loaded with. */
+let loadedVariant: ModelVariant = DEFAULT_MODEL_VARIANT;
 /** Bumped by every `load` so a superseded load cannot overwrite newer engine state. */
 let loadToken = 0;
 let latestScope: Scope | null = null;
@@ -64,9 +70,11 @@ const cancelledJobs = new Set<string>();
 let draining = false;
 /**
  * Fake build only: models the one-time download so first-run consent, the options status and
- * "clear downloaded model" can be exercised end to end without network access.
+ * "clear downloaded model" can be exercised end to end without network access. The nano pack is
+ * present from the start (existing e2e tests rely on it); mini can be downloaded and deleted
+ * independently.
  */
-let fakeModelPresent = true;
+const fakeCachedVariants = new Set<ModelVariant>([DEFAULT_MODEL_VARIANT]);
 /** Aborts the download of the load in progress (`abortLoad`). */
 let loadAbort: AbortController | null = null;
 
@@ -79,9 +87,10 @@ async function fakeDownload(
   request: EngineLoadRequest,
   signal: AbortSignal,
 ): Promise<void> {
-  if (fakeModelPresent) return;
-  const total = modelBytes();
-  if (request.opts.downloadVariant !== MODEL_VARIANT) {
+  const variant = request.opts.variant ?? DEFAULT_MODEL_VARIANT;
+  if (fakeCachedVariants.has(variant)) return;
+  const total = modelBytes(variant);
+  if (request.opts.downloadVariant !== variant) {
     throw Object.assign(new Error('The voice model is not downloaded yet'), {
       code: 'download-required',
       neededBytes: total,
@@ -93,11 +102,11 @@ async function fakeDownload(
     postProgress(scope, {
       loaded: Math.round((total * step) / FAKE_DOWNLOAD_STEPS),
       total,
-      file: onnxFile('en').path,
+      file: onnxFile('en', variant).path,
       phase: 'download',
     });
   }
-  fakeModelPresent = true;
+  fakeCachedVariants.add(variant);
 }
 
 function post(event: WorkerEvent): void {
@@ -140,17 +149,33 @@ function progressPoster(scope: Scope): (progress: EngineProgress) => void {
   };
 }
 
-/** The worker's one pack download, shared by session loads and options/onboarding downloads. */
-const packDownloads = createPackDownloads((signal, onProgress) =>
-  downloadModel(MODEL_VARIANT, { signal, onProgress }),
-);
+/**
+ * One pack download per model, shared by session loads and options/onboarding downloads. Nano and
+ * mini stage under different keys (`<variant>/<file>`), so they never write the same entries.
+ */
+const packDownloads: Record<ModelVariant, PackDownloads> = {
+  nano: createPackDownloads((signal, onProgress) => downloadModel('nano', { signal, onProgress })),
+  mini: createPackDownloads((signal, onProgress) => downloadModel('mini', { signal, onProgress })),
+};
+
+/** Runs `task` with no pack download in flight, for any model (the delete of everything). */
+function exclusiveAll<T>(task: () => Promise<T>): Promise<T> {
+  return MODEL_VARIANTS.reduceRight<() => Promise<T>>(
+    (inner, variant) => () => packDownloads[variant].exclusive(inner),
+    task,
+  )();
+}
 
 function createEngine(): TtsEngine {
-  return __FAKE_ENGINE__ ? new FakeEngine() : new KittenEngine({ downloadPack: packDownloads.run });
+  return __FAKE_ENGINE__
+    ? new FakeEngine()
+    : new KittenEngine({
+        downloadPack: (variant, signal, onProgress) => packDownloads[variant].run(signal, onProgress),
+      });
 }
 
 function loadKey(options: EngineLoadRequest['opts']): string {
-  return [__FAKE_ENGINE__ ? 'fake' : 'kitten', options.wasmPaths ?? ''].join('|');
+  return [__FAKE_ENGINE__ ? 'fake' : 'kitten', options.variant ?? DEFAULT_MODEL_VARIANT, options.wasmPaths ?? ''].join('|');
 }
 
 /** A message is stale when its session ended or a newer generation superseded it. */
@@ -188,6 +213,7 @@ async function handleLoad(request: EngineLoadRequest): Promise<void> {
  */
 async function loadEngine(request: EngineLoadRequest): Promise<TtsEngine | null> {
   const key = loadKey(request.opts);
+  const variant = request.opts.variant ?? DEFAULT_MODEL_VARIANT;
   if (engine !== null && loadedKey === key) return engine;
 
   // A new load supersedes everything queued or in flight, and frees the previous model.
@@ -212,6 +238,7 @@ async function loadEngine(request: EngineLoadRequest): Promise<TtsEngine | null>
   try {
     if (__FAKE_ENGINE__) await fakeDownload(scope, request, abort.signal);
     await nextEngine.load({
+      variant,
       ...(request.opts.wasmPaths === undefined ? {} : { wasmPaths: request.opts.wasmPaths }),
       ...(request.opts.downloadVariant === undefined
         ? {}
@@ -223,7 +250,8 @@ async function loadEngine(request: EngineLoadRequest): Promise<TtsEngine | null>
     if (loadAbort === abort) loadAbort = null;
     if (token !== loadToken) return null;
     loadedKey = key;
-    if (__FAKE_ENGINE__) fakeModelPresent = true;
+    loadedVariant = variant;
+    if (__FAKE_ENGINE__) fakeCachedVariants.add(variant);
     return nextEngine;
   } catch (error) {
     if (loadAbort === abort) loadAbort = null;
@@ -240,7 +268,16 @@ function handleSystemInfo(request: Extract<WorkerRequest, { type: 'systemInfo' }
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
   const isolated = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
   const cores = navigator.hardwareConcurrency ?? 1;
-  const event: SystemInfoEvent = { type: 'systemInfo', ...scope, isolated, cores, threads: wasmThreads(isolated, cores) };
+  const memory = (navigator as { deviceMemory?: unknown }).deviceMemory;
+  const memoryGb = typeof memory === 'number' && Number.isFinite(memory) && memory > 0 ? memory : null;
+  const event: SystemInfoEvent = {
+    type: 'systemInfo',
+    ...scope,
+    isolated,
+    cores,
+    threads: wasmThreads(isolated, cores),
+    memoryGb,
+  };
   post(event);
 }
 
@@ -251,15 +288,16 @@ const BENCHMARK_TEXT = [
 ];
 const BENCHMARK_BUDGET_MS = 5_000;
 
-/** Loads the model (never downloading) and synthesizes for about five seconds. */
+/** Loads the requested model (never downloading) and synthesizes for about five seconds. */
 async function handleBenchmark(request: Extract<WorkerRequest, { type: 'benchmark' }>): Promise<void> {
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
+  const variant = request.variant ?? DEFAULT_MODEL_VARIANT;
   try {
     const loadStarted = performance.now();
     const loaded = await loadEngine({
       type: 'load',
       ...scope,
-      opts: request.wasmPaths === undefined ? {} : { wasmPaths: request.wasmPaths },
+      opts: { variant, ...(request.wasmPaths === undefined ? {} : { wasmPaths: request.wasmPaths }) },
     });
     if (loaded === null) throw new Error('The benchmark was interrupted');
     const loadMs = performance.now() - loadStarted;
@@ -284,6 +322,7 @@ async function handleBenchmark(request: Extract<WorkerRequest, { type: 'benchmar
     const event: BenchmarkEvent = {
       type: 'benchmark',
       ...scope,
+      variant,
       device: loaded.kind === 'fake' ? 'none' : (loaded.device ?? 'none'),
       loadMs: Math.round(loadMs),
       firstMs: Math.round(firstMs),
@@ -360,14 +399,15 @@ async function handleModelStatus(request: Extract<WorkerRequest, { type: 'modelS
   observe(request);
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
   try {
-    const cached = __FAKE_ENGINE__ ? fakeModelPresent : await isModelCached();
+    const variant = request.variant ?? DEFAULT_MODEL_VARIANT;
+    const cached = __FAKE_ENGINE__ ? fakeCachedVariants.has(variant) : await isModelCached(variant);
     const event: ModelStatusEvent = {
       type: 'modelStatus',
       ...scope,
-      variant: MODEL_VARIANT,
+      variant,
       cached,
       // What a download would fetch now (consent states this size), not the whole pack.
-      bytes: __FAKE_ENGINE__ ? (fakeModelPresent ? 0 : modelBytes()) : await missingBytes(),
+      bytes: __FAKE_ENGINE__ ? (cached ? 0 : modelBytes(variant)) : await missingBytes(variant),
     };
     post(event);
   } catch (error) {
@@ -378,13 +418,13 @@ async function handleModelStatus(request: Extract<WorkerRequest, { type: 'modelS
 async function handleInventory(request: Extract<WorkerRequest, { type: 'inventory' }>): Promise<void> {
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
   try {
-    const cached = __FAKE_ENGINE__ ? fakeModelPresent : await isModelCached();
-    const onDisk = __FAKE_ENGINE__ ? (fakeModelPresent ? modelBytes() : 0) : await cachedBytes();
-    const event: InventoryEvent = {
-      type: 'inventory',
-      ...scope,
-      variants: [{ variant: MODEL_VARIANT, bytes: modelBytes(), cached, onDisk }],
-    };
+    const variants: InventoryEvent['variants'] = [];
+    for (const variant of MODEL_VARIANTS) {
+      const cached = __FAKE_ENGINE__ ? fakeCachedVariants.has(variant) : await isModelCached(variant);
+      const onDisk = __FAKE_ENGINE__ ? (cached ? modelBytes(variant) : 0) : await cachedBytes(variant);
+      variants.push({ variant, revision: modelRevision(variant), bytes: modelBytes(variant), cached, onDisk });
+    }
+    const event: InventoryEvent = { type: 'inventory', ...scope, variants };
     post(event);
   } catch (error) {
     postError(scope, toEngineError(error));
@@ -393,7 +433,7 @@ async function handleInventory(request: Extract<WorkerRequest, { type: 'inventor
 
 let downloadAbort: AbortController | null = null;
 
-/** Downloads the pack without loading it; progress goes out as `progress` events on its scope. */
+/** Downloads a pack without loading it; progress goes out as `progress` events on its scope. */
 async function handleDownload(request: Extract<WorkerRequest, { type: 'download' }>): Promise<void> {
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
   downloadAbort?.abort();
@@ -401,16 +441,16 @@ async function handleDownload(request: Extract<WorkerRequest, { type: 'download'
   downloadAbort = abort;
   try {
     if (__FAKE_ENGINE__) {
-      const total = modelBytes();
+      const total = modelBytes(request.variant);
       for (let step = 1; step <= FAKE_DOWNLOAD_STEPS; step += 1) {
         await new Promise((resolve) => setTimeout(resolve, FAKE_DOWNLOAD_STEP_MS));
         if (abort.signal.aborted) throw new DOMException('Aborted', 'AbortError');
         postProgress(scope, { loaded: Math.round((total * step) / FAKE_DOWNLOAD_STEPS), total, phase: 'download' });
       }
-      fakeModelPresent = true;
+      fakeCachedVariants.add(request.variant);
     } else {
       const report = progressPoster(scope);
-      await packDownloads.run(abort.signal, (progress) =>
+      await packDownloads[request.variant].run(abort.signal, (progress) =>
         report({
           loaded: progress.loaded,
           total: progress.total,
@@ -445,25 +485,34 @@ function handleAbortDownload(): void {
   downloadAbort = null;
 }
 
-/** Releases the loaded engine and deletes the pack (cached and staged files). */
-async function removeModel(): Promise<void> {
+/**
+ * Releases the loaded engine and deletes a pack (cached and staged files), or every pack when
+ * `variant` is omitted. The other pack's files, staged chunks and loaded engine stay untouched.
+ */
+async function removeModel(variant?: ModelVariant): Promise<void> {
   // The loaded engine holds sessions created from the files being deleted; the next play reloads.
-  dropAllJobs();
-  await engine?.dispose?.();
-  engine = null;
-  loadedKey = null;
-  if (__FAKE_ENGINE__) fakeModelPresent = false;
-  else {
+  if (variant === undefined || (engine !== null && loadedVariant === variant)) {
+    dropAllJobs();
+    await engine?.dispose?.();
+    engine = null;
+    loadedKey = null;
+  }
+  if (__FAKE_ENGINE__) {
+    if (variant === undefined) fakeCachedVariants.clear();
+    else fakeCachedVariants.delete(variant);
+  } else if (variant === undefined) {
     // No download may write staged chunks or cache entries while (or after) they are deleted: the
     // one in flight is stopped first, and one requested meanwhile starts after the delete.
-    await packDownloads.exclusive(() => clearModel());
+    await exclusiveAll(() => clearModel());
+  } else {
+    await packDownloads[variant].exclusive(() => deleteModelVariant(variant));
   }
 }
 
 async function handleDeleteVariant(request: Extract<WorkerRequest, { type: 'deleteVariant' }>): Promise<void> {
   const scope: Scope = { sessionId: request.sessionId, generationId: request.generationId };
   try {
-    await removeModel();
+    await removeModel(request.variant);
     const event: VariantDeletedEvent = { type: 'variantDeleted', ...scope, variant: request.variant };
     post(event);
   } catch (error) {

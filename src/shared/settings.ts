@@ -7,6 +7,7 @@
  */
 
 import { DEFAULT_HIGHLIGHT_COLOR, normalizeHighlightColor } from './highlight-colors';
+import { DEFAULT_MODEL_VARIANT, MODEL_VARIANTS, normalizeModelVariant, type ModelVariant } from '../engine/download';
 import { isLang, normalizeVoiceForLang, type Lang } from './languages';
 
 export type LangOverride = 'auto' | Lang;
@@ -50,6 +51,8 @@ export interface SyncSettings {
 export interface LocalSettings {
   /** The voice model pack is downloaded (a hint for onboarding; the cache is the source of truth). */
   modelDownloaded: boolean;
+  /** The voice model reading uses: `nano` (default, small) or `mini` (higher quality, larger). */
+  modelVariant: ModelVariant;
   playerPosition: PlayerPosition | null;
   /** The player is shown as the compact floating bubble instead of the top bar. */
   playerMinimized: boolean;
@@ -76,6 +79,7 @@ export const DEFAULT_SYNC_SETTINGS: SyncSettings = {
 
 export const DEFAULT_LOCAL_SETTINGS: LocalSettings = {
   modelDownloaded: false,
+  modelVariant: DEFAULT_MODEL_VARIANT,
   playerPosition: null,
   playerMinimized: false,
   bubblePosition: null,
@@ -113,6 +117,14 @@ function isPlayerPosition(value: unknown): value is PlayerPosition {
   );
 }
 
+function normalizeStoredVoice(id: unknown, lang: Lang): string {
+  for (const variant of MODEL_VARIANTS) {
+    const voice = normalizeVoiceForLang(id, lang, variant);
+    if (voice === id) return voice;
+  }
+  return normalizeVoiceForLang(id, lang, DEFAULT_MODEL_VARIANT);
+}
+
 /** Merges unknown stored data with the defaults and repairs invalid fields. */
 export function normalizeSyncSettings(raw: unknown): SyncSettings {
   const source = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
@@ -120,9 +132,11 @@ export function normalizeSyncSettings(raw: unknown): SyncSettings {
     ? (source.voiceByLang as Record<string, unknown>)
     : {};
   return {
+    // The stored voice is per language, not per model: keep it when any model offers it (a mini
+    // voice such as `lucia` must survive while nano is active); `resolveVoice` maps it per model.
     voiceByLang: {
-      en: normalizeVoiceForLang(voices.en, 'en'),
-      es: normalizeVoiceForLang(voices.es, 'es'),
+      en: normalizeStoredVoice(voices.en, 'en'),
+      es: normalizeStoredVoice(voices.es, 'es'),
     },
     speed: typeof source.speed === 'number' ? clampSpeed(source.speed) : DEFAULT_SPEED,
     langOverride: isLangOverride(source.langOverride) ? source.langOverride : 'auto',
@@ -140,6 +154,7 @@ export function normalizeLocalSettings(raw: unknown): LocalSettings {
       typeof source.modelDownloaded === 'boolean'
         ? source.modelDownloaded
         : DEFAULT_LOCAL_SETTINGS.modelDownloaded,
+    modelVariant: normalizeModelVariant(source.modelVariant),
     playerPosition: isPlayerPosition(source.playerPosition) ? source.playerPosition : null,
     playerMinimized: source.playerMinimized === true,
     bubblePosition: isPlayerPosition(source.bubblePosition) ? source.bubblePosition : null,
@@ -204,6 +219,6 @@ export function resolveLang(override: LangOverride, detected: Lang): Lang {
 }
 
 /** Resolves the voice for a language from the settings, falling back to the default voice. */
-export function resolveVoice(settings: SyncSettings, lang: Lang): string {
-  return normalizeVoiceForLang(settings.voiceByLang[lang], lang);
+export function resolveVoice(settings: SyncSettings, lang: Lang, variant: ModelVariant = DEFAULT_MODEL_VARIANT): string {
+  return normalizeVoiceForLang(settings.voiceByLang[lang], lang, variant);
 }

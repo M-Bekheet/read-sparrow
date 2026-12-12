@@ -3,6 +3,7 @@
  * wording for every hardware situation is unit-tested.
  */
 
+import type { ModelVariant } from '../engine/download';
 import type { SystemInfo } from './control';
 
 /** "Generates 1 minute of speech in 17 s" (RTF = compute seconds per second of audio). */
@@ -40,4 +41,42 @@ export function verdictText(verdict: SpeedVerdict): string {
 
 export function engineLabel(system: Pick<SystemInfo, 'threads'>): string {
   return system.threads > 1 ? `CPU, ${system.threads} threads` : 'CPU, single thread';
+}
+
+export interface ModelRecommendation {
+  variant: ModelVariant;
+  /** One sentence naming the spec that decided it, shown next to the recommendation. */
+  reason: string;
+}
+
+/** Memory (GB) from which the larger model is recommended. */
+const MINI_MIN_MEMORY_GB = 8;
+/** WASM threads from which the larger model is recommended. */
+const MINI_MIN_THREADS = 4;
+
+/**
+ * Which model to suggest from the machine's specs, never from a benchmark. Mini is 83 MB of int8
+ * weights run through the same WASM engine, so it needs the multi-threaded build (cross-origin
+ * isolation, Chrome) with at least 4 threads, and enough RAM to hold it next to the page.
+ * `deviceMemory` is hidden by Firefox and capped at 8 by Chrome, so an unknown value does not rule
+ * mini out, but a known value below 8 GB does.
+ */
+export function recommendModel(system: SystemInfo): ModelRecommendation {
+  const { memoryGb } = system;
+  if (system.isolated && system.threads >= MINI_MIN_THREADS && (memoryGb === null || memoryGb >= MINI_MIN_MEMORY_GB)) {
+    return {
+      variant: 'mini',
+      reason:
+        memoryGb === null
+          ? `Recommended for your device (${system.threads} CPU threads available): higher voice quality while staying fast.`
+          : `Recommended for your device (${system.threads} CPU threads, ${memoryGb} GB memory): higher voice quality while staying fast.`,
+    };
+  }
+  if (!system.isolated) {
+    return { variant: 'nano', reason: 'Recommended for your device (single-threaded WebAssembly): stays fast without pauses.' };
+  }
+  if (system.threads < MINI_MIN_THREADS) {
+    return { variant: 'nano', reason: `Recommended for your device (${system.cores} CPU cores): stays fast without pauses.` };
+  }
+  return { variant: 'nano', reason: `Recommended for your device (${memoryGb} GB memory): uses less RAM.` };
 }

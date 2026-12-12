@@ -68,6 +68,8 @@ export interface ControlRequest {
 /** The model pack as the options page shows it. */
 export interface VariantInventory {
   variant: ModelVariant;
+  /** The pack's pinned revision (full hash). */
+  revision: string;
   /** Download size from the pinned revision. */
   bytes: number;
   cached: boolean;
@@ -77,7 +79,7 @@ export interface VariantInventory {
 
 export interface ModelInventory {
   variants: VariantInventory[];
-  /** Pinned model revision (short hash shown in the UI). */
+  /** The nano pack's pinned revision (kept for older callers; each variant carries its own). */
   revision: string;
   /** An options/onboarding download in progress, so a reopened page can show it. */
   activeDownload: { variant: ModelVariant; loaded: number; total: number } | null;
@@ -121,7 +123,7 @@ export function isModelDownloadEvent(value: unknown): value is ModelDownloadEven
 }
 
 function isVariant(value: unknown): value is ModelVariant {
-  return value === 'int8';
+  return value === 'nano' || value === 'mini';
 }
 
 export interface ModelStatusResult {
@@ -147,6 +149,8 @@ export interface SystemInfo {
   cores: number;
   /** ORT WASM threads the engine uses. */
   threads: number;
+  /** `navigator.deviceMemory` in GB (a coarse, capped value), or null where the browser hides it. */
+  memoryGb: number | null;
 }
 
 export interface SystemInfoResult {
@@ -157,6 +161,8 @@ export interface SystemInfoResult {
 export interface BenchmarkResult {
   ok: true;
   benchmark: {
+    /** The model the benchmark ran against. */
+    variant: ModelVariant;
     device: 'wasm' | 'none';
     loadMs: number;
     firstMs: number;

@@ -225,7 +225,7 @@ if (args.includes('--control')) {
 }
 if (args.includes('--download')) {
   await evaluate(control, () => { window.__dl = []; browser.runtime.onMessage.addListener((m) => { if (m?.channel === 'read-aloud:model-download') window.__dl.push(m); }); return true; });
-  log.push('[probe] download ' + await evaluate(control, (variant) => browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'downloadModel', variant }).then((r) => JSON.stringify(r)), option('variant', 'int8')));
+  log.push('[probe] download ' + await evaluate(control, (variant) => browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'downloadModel', variant }).then((r) => JSON.stringify(r)), option('variant', 'nano')));
   for (let i = 0; i < 400; i += 1) {
     await new Promise((r) => setTimeout(r, 2000));
     const status = await evaluate(control, async () => JSON.stringify(await browser.runtime.sendMessage({ channel: 'read-aloud:control', action: 'modelStatus' })));

@@ -71,7 +71,7 @@ async function handleControl(request: ControlRequest): Promise<ControlResponse> 
   try {
     switch (request.action) {
       case 'modelStatus': {
-        const status = await controller.modelStatus();
+        const status = await controller.modelStatus(request.variant);
         return { ok: true, ...status };
       }
       case 'clearModel':
@@ -89,7 +89,7 @@ async function handleControl(request: ControlRequest): Promise<ControlResponse> 
       case 'systemInfo':
         return { ok: true, system: await controller.systemInfo() };
       case 'benchmark':
-        return { ok: true, benchmark: await controller.benchmark() };
+        return { ok: true, benchmark: await controller.benchmark(request.variant) };
       case 'deleteVariant':
         if (request.variant === undefined) return { ok: false, error: 'No model variant given' };
         await controller.deleteVariant(request.variant);

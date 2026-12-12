@@ -24,6 +24,7 @@ describe('settings defaults', () => {
     });
     expect(DEFAULT_LOCAL_SETTINGS).toEqual({
       modelDownloaded: false,
+      modelVariant: 'nano',
       playerPosition: null,
       playerMinimized: false,
       bubblePosition: null,
@@ -90,6 +91,7 @@ describe('settings defaults', () => {
     // 1.0.x engine keys (backend, model variant, GPU failure) are dropped.
     expect(normalizeLocalSettings({ backend: 'wasm', modelVariant: 'fp32', gpuFailed: true, modelDownloaded: true })).toEqual({
       modelDownloaded: true,
+      modelVariant: 'nano',
       playerPosition: null,
       playerMinimized: false,
       bubblePosition: null,
@@ -100,6 +102,25 @@ describe('settings defaults', () => {
     expect(normalizeLocalSettings({ playerPosition: { x: 12, y: 8 } }).playerPosition).toEqual({ x: 12, y: 8 });
     expect(normalizeLocalSettings({ playerPosition: { x: 'left', y: 8 } }).playerPosition).toBeNull();
     expect(normalizeLocalSettings({ playerPosition: { x: Number.NaN, y: 0 } }).playerPosition).toBeNull();
+  });
+
+  it('normalizes the model variant: mini stays, legacy int8 and unknown values mean nano', () => {
+    expect(normalizeLocalSettings({}).modelVariant).toBe('nano');
+    expect(normalizeLocalSettings({ modelVariant: 'mini' }).modelVariant).toBe('mini');
+    expect(normalizeLocalSettings({ modelVariant: 'nano' }).modelVariant).toBe('nano');
+    expect(normalizeLocalSettings({ modelVariant: 'int8' }).modelVariant).toBe('nano');
+    expect(normalizeLocalSettings({ modelVariant: 42 }).modelVariant).toBe('nano');
+  });
+
+  it('keeps a stored voice that only the other model offers, and maps it per model in resolveVoice', () => {
+    const sync = normalizeSyncSettings({ voiceByLang: { en: 'diana', es: 'carmen' } });
+    expect(sync.voiceByLang).toEqual({ en: 'diana', es: 'carmen' });
+    expect(resolveVoice(sync, 'en', 'mini')).toBe('diana');
+    expect(resolveVoice(sync, 'es', 'mini')).toBe('carmen');
+    expect(resolveVoice(sync, 'en')).toBe('eleanor');
+    expect(resolveVoice(sync, 'es', 'nano')).toBe('sofia');
+    expect(resolveVoice(normalizeSyncSettings({}), 'es', 'mini')).toBe('lucia');
+    expect(normalizeSyncSettings({ voiceByLang: { en: 'nobody', es: 'sofia' } }).voiceByLang).toEqual({ en: 'eleanor', es: 'sofia' });
   });
 
   it('normalizes the minimized player state and the bubble position', () => {

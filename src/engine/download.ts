@@ -1,11 +1,12 @@
 /**
  * Resumable downloader for the voice model pack.
  *
- * The pack (Kitten TTS 2 nano: one ONNX model and one voice archive per language) is downloaded
- * once and kept in the Cache API. It is the only network access the extension makes on its own.
+ * A pack (Kitten TTS 2 nano: one ONNX model and one voice archive per language; mini: one ONNX
+ * model and one voice archive per language) is downloaded once and kept in the Cache API. It is
+ * the only network access the extension makes on its own.
  *
- * Integrity: every file's size and SHA-256 are pinned below (`MODEL_FILES`, taken from the pinned
- * revision and checked against the files themselves). A file is published to the Cache API only
+ * Integrity: every file's size and SHA-256 are pinned below (`MODEL_PACKS`, taken from the pinned
+ * revisions and checked against the files themselves). A file is published to the Cache API only
  * when the downloaded bytes have exactly the pinned size AND the pinned SHA-256; anything else is
  * discarded. Nothing about the expected content comes from the network, so a host (or anything in
  * between) can make a download fail, never make a wrong file load.
@@ -22,22 +23,32 @@
 import type { Lang } from '../shared/languages';
 import { Sha256 } from './sha256';
 
-export const KITTEN_REPO = 'KittenML/kitten-tts-2-nano';
-export const KITTEN_REVISION = '0843ae614780b04e4260c91b601e374c4b81250d';
 export const HF_BASE = 'https://huggingface.co';
-/** Cache API store of verified model files (only files matching `MODEL_FILES` are put here). */
+/** Cache API store of verified model files (only files matching a pack's pinned specs are put here). */
 export const MODEL_CACHE = 'read-sparrow-models-v2';
 export const DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024;
 
-/** The one model pack: int8 weights (the vendor's default; its int4 export does not load in ORT). */
-export type ModelVariant = 'int8';
-export const MODEL_VARIANT: ModelVariant = 'int8';
-export const MODEL_VARIANTS: readonly ModelVariant[] = [MODEL_VARIANT];
+/** The two model packs: Kitten TTS 2 nano (default, one 17 MB model per language) and mini (one 83 MB model). */
+export type ModelVariant = 'nano' | 'mini';
+export const MODEL_VARIANTS: readonly ModelVariant[] = ['nano', 'mini'];
+export const DEFAULT_MODEL_VARIANT: ModelVariant = 'nano';
+/** The default pack; kept for callers that predate the second model. */
+export const MODEL_VARIANT: ModelVariant = DEFAULT_MODEL_VARIANT;
+
+/** `'mini'` stays `'mini'`; `'nano'`, the legacy `'int8'` and anything unknown mean nano. */
+export function normalizeModelVariant(value: unknown): ModelVariant {
+  return value === 'mini' ? 'mini' : 'nano';
+}
 
 export interface ModelFileSpec {
-  /** File name in the pinned revision, e.g. `kitten_tts_2_nano_en.onnx`; also the staging key. */
+  /** File name in the pinned revision, e.g. `kitten_tts_2_nano_en.onnx`. */
   path: string;
-  /** Pinned-revision URL; also the Cache API key. */
+  /**
+   * Key of the file's staged chunks and meta in the download store: `<variant>/<path>`. Both packs
+   * have a `voices_en.npz`, so the bare file name would let their partial downloads collide.
+   */
+  stagingKey: string;
+  /** Pinned-revision URL; also the Cache API key (it contains the repo, so packs never share one). */
   url: string;
   /** Exact size in bytes. */
   bytes: number;
@@ -45,83 +56,140 @@ export interface ModelFileSpec {
   sha256: string;
 }
 
-/**
- * The pack, in download order: size and SHA-256 of each file at `KITTEN_REVISION` (the LFS object
- * ids of that revision, re-checked with `shasum -a 256` against the downloaded files).
- */
-export const MODEL_FILES: ReadonlyArray<{ path: string; bytes: number; sha256: string }> = [
-  {
-    path: 'kitten_tts_2_nano_en.onnx',
-    bytes: 17364795,
-    sha256: '3a63a18b3f5cb1dbd99d7f53cb60fdb995e23a21e98d21f9f32d378668dab98e',
-  },
-  {
-    path: 'voices_en.npz',
-    bytes: 5224846,
-    sha256: '8dd673489b0130f23dd32d8c8b7cd49cf454cad029eaa6f0cd8c0f386c374e3e',
-  },
-  {
-    path: 'kitten_tts_2_nano_es.onnx',
-    bytes: 17364795,
-    sha256: '7efddfea453df71990aa8f89ba2cebb9d2e5cdba87175055cbb6af5e1079e9fa',
-  },
-  {
-    path: 'voices_es.npz',
-    bytes: 2089950,
-    sha256: 'e88542f65387a9b00700ba0b65361ac6329cfc35a97386a6cd232267f8e50052',
-  },
-];
-
-export function modelFileUrl(path: string): string {
-  return `${HF_BASE}/${KITTEN_REPO}/resolve/${KITTEN_REVISION}/${path}`;
+interface PinnedFile {
+  path: string;
+  bytes: number;
+  sha256: string;
 }
 
-/**
- * Backup host: this project's own copy of the same four files, committed under
- * `kitten-2-nano-0843ae6/` on the orphan `models` branch (not on `main`, so the binaries stay out of
- * `main`'s history and checkouts). Addressed by branch, not by commit: the branch history may be
- * rewritten, and the pinned SHA-256 values (not the URL) are what make a file acceptable.
- * raw.githubusercontent.com sends `Access-Control-Allow-Origin: *` and honours Range requests
- * without a CORS preflight (checked in Chrome and Firefox); GitHub Release downloads send no CORS
- * header, so they cannot be used from an extension page without host permissions.
- */
-export const GITHUB_MODEL_BASE =
-  'https://raw.githubusercontent.com/M-Bekheet/read-sparrow/models/kitten-2-nano-0843ae6';
+interface ModelPack {
+  repo: string;
+  revision: string;
+  /** This project's copy of the same files on the orphan `models` branch (see `modelSources`). */
+  githubBase: string;
+  /** In download order: size and SHA-256 at `revision`, re-checked with `shasum -a 256`. */
+  files: readonly PinnedFile[];
+}
+
+const GITHUB_RAW_MODELS = 'https://raw.githubusercontent.com/M-Bekheet/read-sparrow/models';
+
+const MODEL_PACKS: Record<ModelVariant, ModelPack> = {
+  nano: {
+    repo: 'KittenML/kitten-tts-2-nano',
+    revision: '0843ae614780b04e4260c91b601e374c4b81250d',
+    githubBase: `${GITHUB_RAW_MODELS}/kitten-2-nano-0843ae6`,
+    files: [
+      {
+        path: 'kitten_tts_2_nano_en.onnx',
+        bytes: 17364795,
+        sha256: '3a63a18b3f5cb1dbd99d7f53cb60fdb995e23a21e98d21f9f32d378668dab98e',
+      },
+      {
+        path: 'voices_en.npz',
+        bytes: 5224846,
+        sha256: '8dd673489b0130f23dd32d8c8b7cd49cf454cad029eaa6f0cd8c0f386c374e3e',
+      },
+      {
+        path: 'kitten_tts_2_nano_es.onnx',
+        bytes: 17364795,
+        sha256: '7efddfea453df71990aa8f89ba2cebb9d2e5cdba87175055cbb6af5e1079e9fa',
+      },
+      {
+        path: 'voices_es.npz',
+        bytes: 2089950,
+        sha256: 'e88542f65387a9b00700ba0b65361ac6329cfc35a97386a6cd232267f8e50052',
+      },
+    ],
+  },
+  mini: {
+    repo: 'KittenML/kitten-tts-2-mini',
+    revision: '8e89ae2a718ee4bb893c67d67657e520e6112faf',
+    githubBase: `${GITHUB_RAW_MODELS}/kitten-2-mini-8e89ae2`,
+    files: [
+      {
+        path: 'kitten_tts_2_mini.onnx',
+        bytes: 82711386,
+        sha256: 'fa821c1cdd8f7fbfdbd5d1cae0a767673871d62696b85af7db059a9bd26b42d2',
+      },
+      {
+        path: 'voices_en.npz',
+        bytes: 5747328,
+        sha256: '5c18573d075f53f6f218c2056dfc84ad10e976e81e23d55e5a7a6adc6e9135a4',
+      },
+      {
+        path: 'voices_es.npz',
+        bytes: 6792300,
+        sha256: '3de943ddab5eeced04a42c732d39152802df01fd94f194181a7bc5bd60d52c3b',
+      },
+    ],
+  },
+};
+
+/** The nano pack's pinned identity (kept for callers that predate the second model). */
+export const KITTEN_REPO = MODEL_PACKS.nano.repo;
+export const KITTEN_REVISION = MODEL_PACKS.nano.revision;
+export const MODEL_FILES: ReadonlyArray<PinnedFile> = MODEL_PACKS.nano.files;
+export const GITHUB_MODEL_BASE = MODEL_PACKS.nano.githubBase;
+
+/** The pinned revision of a pack. */
+export function modelRevision(variant: ModelVariant = DEFAULT_MODEL_VARIANT): string {
+  return MODEL_PACKS[variant].revision;
+}
+
+export function modelFileUrl(path: string, variant: ModelVariant = DEFAULT_MODEL_VARIANT): string {
+  const pack = MODEL_PACKS[variant];
+  return `${HF_BASE}/${pack.repo}/resolve/${pack.revision}/${path}`;
+}
 
 export interface ModelSource {
   id: 'huggingface' | 'github';
   fileUrl(path: string): string;
 }
 
-/** Download order: Hugging Face at the pinned revision first, the project's copy as the backup. */
-export const MODEL_SOURCES: readonly ModelSource[] = [
-  { id: 'huggingface', fileUrl: modelFileUrl },
-  { id: 'github', fileUrl: (path) => `${GITHUB_MODEL_BASE}/${path}` },
-];
-
-function pinned(path: string): ModelFileSpec {
-  const file = MODEL_FILES.find((entry) => entry.path === path);
-  if (file === undefined) throw new Error(`Unknown model file ${path}`);
-  return { ...file, url: modelFileUrl(path) };
+/**
+ * Download order: Hugging Face at the pinned revision first, then this project's own copy of the
+ * same files, committed under `kitten-2-<variant>-<rev>/` on the orphan `models` branch (not on
+ * `main`, so the binaries stay out of `main`'s history and checkouts). The backup is addressed by
+ * branch, not by commit: the branch history may be rewritten, and the pinned SHA-256 values (not
+ * the URL) are what make a file acceptable. raw.githubusercontent.com sends
+ * `Access-Control-Allow-Origin: *` and honours Range requests without a CORS preflight (checked in
+ * Chrome and Firefox); GitHub Release downloads send no CORS header, so they cannot be used from an
+ * extension page without host permissions.
+ */
+export function modelSources(variant: ModelVariant = DEFAULT_MODEL_VARIANT): readonly ModelSource[] {
+  const base = MODEL_PACKS[variant].githubBase;
+  return [
+    { id: 'huggingface', fileUrl: (path) => modelFileUrl(path, variant) },
+    { id: 'github', fileUrl: (path) => `${base}/${path}` },
+  ];
 }
 
-/** The ONNX model of a language. */
-export function onnxFile(lang: Lang): ModelFileSpec {
-  return pinned(`kitten_tts_2_nano_${lang}.onnx`);
+/** The nano pack's sources. */
+export const MODEL_SOURCES: readonly ModelSource[] = modelSources('nano');
+
+function pinned(path: string, variant: ModelVariant): ModelFileSpec {
+  const file = MODEL_PACKS[variant].files.find((entry) => entry.path === path);
+  if (file === undefined) throw new Error(`Unknown ${variant} model file ${path}`);
+  return { ...file, stagingKey: `${variant}/${path}`, url: modelFileUrl(path, variant) };
+}
+
+/** The ONNX model of a language (nano: one per language; mini: the one model both languages share). */
+export function onnxFile(lang: Lang, variant: ModelVariant = DEFAULT_MODEL_VARIANT): ModelFileSpec {
+  return pinned(variant === 'mini' ? 'kitten_tts_2_mini.onnx' : `kitten_tts_2_nano_${lang}.onnx`, variant);
 }
 
 /** The voice archive of a language: one float32 [510, 256] style table per voice. */
-export function voicesFile(lang: Lang): ModelFileSpec {
-  return pinned(`voices_${lang}.npz`);
+export function voicesFile(lang: Lang, variant: ModelVariant = DEFAULT_MODEL_VARIANT): ModelFileSpec {
+  return pinned(`voices_${lang}.npz`, variant);
 }
 
 /** Every file of the pack, in download order. */
-export function modelFiles(_variant: ModelVariant = MODEL_VARIANT): ModelFileSpec[] {
-  return MODEL_FILES.map((file) => pinned(file.path));
+export function modelFiles(variant: ModelVariant = DEFAULT_MODEL_VARIANT): ModelFileSpec[] {
+  return MODEL_PACKS[variant].files.map((file) => pinned(file.path, variant));
 }
 
 /** Total bytes of the pack. */
-export function modelBytes(variant: ModelVariant = MODEL_VARIANT): number {
+export function modelBytes(variant: ModelVariant = DEFAULT_MODEL_VARIANT): number {
   return modelFiles(variant).reduce((sum, file) => sum + file.bytes, 0);
 }
 
@@ -376,7 +444,7 @@ export interface DownloadDeps {
 function sameIdentity(meta: PartialMeta | undefined, spec: ModelFileSpec, chunkSize: number): boolean {
   return (
     meta !== undefined &&
-    meta.path === spec.path &&
+    meta.path === spec.stagingKey &&
     meta.bytes === spec.bytes &&
     meta.sha256 === spec.sha256 &&
     meta.chunkSize === chunkSize
@@ -384,14 +452,14 @@ function sameIdentity(meta: PartialMeta | undefined, spec: ModelFileSpec, chunkS
 }
 
 /** Drops a file's staged chunks and meta. */
-async function discardStaged(store: DownloadStore, path: string): Promise<void> {
-  await store.deleteChunks(path);
-  await store.deleteMeta(path);
+async function discardStaged(store: DownloadStore, stagingKey: string): Promise<void> {
+  await store.deleteChunks(stagingKey);
+  await store.deleteMeta(stagingKey);
 }
 
 async function restartStaged(store: DownloadStore, spec: ModelFileSpec, chunkSize: number): Promise<void> {
-  await discardStaged(store, spec.path);
-  await store.putMeta({ path: spec.path, bytes: spec.bytes, sha256: spec.sha256, chunkSize });
+  await discardStaged(store, spec.stagingKey);
+  await store.putMeta({ path: spec.stagingKey, bytes: spec.bytes, sha256: spec.sha256, chunkSize });
 }
 
 interface Staged {
@@ -409,14 +477,14 @@ interface Staged {
  */
 async function prepareStaged(store: DownloadStore, spec: ModelFileSpec, chunkSize: number): Promise<Staged> {
   const empty: Staged = { full: 0, tail: null, received: 0 };
-  if (!sameIdentity(await store.getMeta(spec.path), spec, chunkSize)) {
+  if (!sameIdentity(await store.getMeta(spec.stagingKey), spec, chunkSize)) {
     await restartStaged(store, spec, chunkSize);
     return empty;
   }
-  const indexes = await store.listChunkIndexes(spec.path);
+  const indexes = await store.listChunkIndexes(spec.stagingKey);
   const blobs: Blob[] = [];
   for (const [expected, index] of indexes.entries()) {
-    const chunk = index === expected ? await store.getChunk(spec.path, index) : undefined;
+    const chunk = index === expected ? await store.getChunk(spec.stagingKey, index) : undefined;
     if (chunk === undefined) break;
     blobs.push(chunk);
   }
@@ -436,18 +504,18 @@ async function prepareStaged(store: DownloadStore, spec: ModelFileSpec, chunkSiz
 
 /** Bytes staged for `spec` that a resume would keep (0 when they belong to another identity). */
 async function stagedBytes(store: DownloadStore, spec: ModelFileSpec, chunkSize: number): Promise<number> {
-  if (!sameIdentity(await store.getMeta(spec.path), spec, chunkSize)) return 0;
+  if (!sameIdentity(await store.getMeta(spec.stagingKey), spec, chunkSize)) return 0;
   const chunks = await readStaged(store, spec);
   return Math.min(spec.bytes, chunks.reduce((sum, blob) => sum + blob.size, 0));
 }
 
 /** Reads the staged chunks in order. */
 async function readStaged(store: DownloadStore, spec: ModelFileSpec): Promise<Blob[]> {
-  const indexes = await store.listChunkIndexes(spec.path);
+  const indexes = await store.listChunkIndexes(spec.stagingKey);
   const chunks: Blob[] = [];
   for (const [expected, index] of indexes.entries()) {
     if (index !== expected) break;
-    const chunk = await store.getChunk(spec.path, index);
+    const chunk = await store.getChunk(spec.stagingKey, index);
     if (chunk === undefined) break;
     chunks.push(chunk);
   }
@@ -465,7 +533,7 @@ async function verifyAndPublish(spec: ModelFileSpec, store: DownloadStore, cache
   const hasher = new Sha256();
   for (const chunk of chunks) hasher.update(await chunk.arrayBuffer());
   if (blob.size !== spec.bytes || hasher.digestHex() !== spec.sha256) {
-    await discardStaged(store, spec.path);
+    await discardStaged(store, spec.stagingKey);
     throw blob.size !== spec.bytes
       ? new DownloadError('size', `Downloaded ${blob.size} bytes for ${spec.path}, expected ${spec.bytes}`)
       : new DownloadError('integrity', `SHA-256 mismatch for ${spec.path}`);
@@ -477,7 +545,7 @@ async function verifyAndPublish(spec: ModelFileSpec, store: DownloadStore, cache
     if (isQuotaError(error)) throw new DownloadError('quota', 'Not enough storage for the model download', spec.bytes);
     throw error;
   }
-  await discardStaged(store, spec.path);
+  await discardStaged(store, spec.stagingKey);
   return blob.size;
 }
 
@@ -606,7 +674,7 @@ export async function downloadFile(
         filled += take;
         offset += take;
         if (filled === buffer.length) {
-          await store.putChunk(spec.path, chunkIndex, new Blob([buffer]));
+          await store.putChunk(spec.stagingKey, chunkIndex, new Blob([buffer]));
           chunkIndex += 1;
           buffer = new Uint8Array(chunkSize);
           filled = 0;
@@ -617,16 +685,16 @@ export async function downloadFile(
     if (received !== spec.bytes) {
       throw new DownloadError('network', `Model download ended early (${received} of ${spec.bytes} bytes)`);
     }
-    if (filled > 0) await store.putChunk(spec.path, chunkIndex, new Blob([buffer.slice(0, filled)]));
+    if (filled > 0) await store.putChunk(spec.stagingKey, chunkIndex, new Blob([buffer.slice(0, filled)]));
   } catch (error) {
     await reader?.cancel().catch(() => {});
     const reason = failure(error, 'Model download interrupted');
     if (reason instanceof DownloadError && (reason.code === 'size' || reason.code === 'integrity')) {
-      await discardStaged(store, spec.path);
+      await discardStaged(store, spec.stagingKey);
     } else if (filled > 0) {
       // Keep the partial chunk too, so the next source (or attempt) continues at this exact byte.
       // It is resumed into, never treated as complete: `received` stays below the pinned size.
-      await store.putChunk(spec.path, chunkIndex, new Blob([buffer.slice(0, filled)])).catch(() => {});
+      await store.putChunk(spec.stagingKey, chunkIndex, new Blob([buffer.slice(0, filled)])).catch(() => {});
     }
     throw reason;
   } finally {
@@ -650,7 +718,7 @@ async function hasCachedFile(cache: CacheLike, file: ModelFileSpec): Promise<boo
 
 /** True when every file of the pack is in the Cache API. Never touches the network. */
 export async function isModelCached(
-  variant: ModelVariant = MODEL_VARIANT,
+  variant: ModelVariant = DEFAULT_MODEL_VARIANT,
   cache: CacheLike = createCacheApi(),
 ): Promise<boolean> {
   try {
@@ -665,7 +733,7 @@ export async function isModelCached(
 
 /** Bytes a download would fetch now: the pinned sizes of the files not in the Cache API. */
 export async function missingBytes(
-  variant: ModelVariant = MODEL_VARIANT,
+  variant: ModelVariant = DEFAULT_MODEL_VARIANT,
   cache: CacheLike = createCacheApi(),
 ): Promise<number> {
   let missing = 0;
@@ -710,7 +778,7 @@ export function packProgress(total: number, completed: number, fileLoaded: numbe
 }
 
 export interface PackDownloadDeps extends DownloadDeps {
-  /** Test seam (default `MODEL_SOURCES`). */
+  /** Test seam (default `modelSources(variant)`). */
   sources?: readonly ModelSource[];
   /** Test seam: a small synthetic pack instead of `modelFiles(variant)`. */
   files?: readonly ModelFileSpec[];
@@ -731,12 +799,12 @@ export interface PackDownloadDeps extends DownloadDeps {
  * count again, because those bytes were deleted.
  */
 export async function downloadModel(
-  variant: ModelVariant = MODEL_VARIANT,
+  variant: ModelVariant = DEFAULT_MODEL_VARIANT,
   deps: PackDownloadDeps = {},
 ): Promise<void> {
   const store = deps.store ?? createIndexedDbStore();
   const cache = deps.cache ?? createCacheApi();
-  const sources = deps.sources ?? MODEL_SOURCES;
+  const sources = deps.sources ?? modelSources(variant);
   const files = deps.files ?? modelFiles(variant);
   const total = files.reduce((sum, file) => sum + file.bytes, 0);
   const missing: ModelFileSpec[] = [];
@@ -825,21 +893,42 @@ export async function readCachedBytes(
 
 /** Bytes stored in the cache for the pack's files (0 for missing files). Never touches the network. */
 export async function cachedBytes(
-  variant: ModelVariant = MODEL_VARIANT,
+  variant: ModelVariant = DEFAULT_MODEL_VARIANT,
   cache: CacheLike = createCacheApi(),
 ): Promise<number> {
   return modelBytes(variant) - (await missingBytes(variant, cache));
 }
 
-/** Removes the pack's files (cached and staged). */
-export async function clearModel(deps: Pick<DownloadDeps, 'store' | 'cache'> = {}): Promise<void> {
-  const cache = deps.cache ?? createCacheApi();
-  const store = deps.store ?? createIndexedDbStore();
-  for (const file of modelFiles()) {
+/**
+ * Removes one pack's files, cached and staged, and nothing of the other pack: the Cache API keys
+ * and the staging keys both carry the pack's identity.
+ */
+export async function deleteModelVariant(
+  variant: ModelVariant,
+  cache: CacheLike = createCacheApi(),
+  store: DownloadStore = createIndexedDbStore(),
+): Promise<void> {
+  for (const file of modelFiles(variant)) {
     try {
       await cache.delete(file.url);
     } catch {
       // A missing entry is fine.
+    }
+    await discardStaged(store, file.stagingKey);
+  }
+}
+
+/** Removes every pack's files (cached and staged). */
+export async function clearModel(deps: Pick<DownloadDeps, 'store' | 'cache'> = {}): Promise<void> {
+  const cache = deps.cache ?? createCacheApi();
+  const store = deps.store ?? createIndexedDbStore();
+  for (const variant of MODEL_VARIANTS) {
+    for (const file of modelFiles(variant)) {
+      try {
+        await cache.delete(file.url);
+      } catch {
+        // A missing entry is fine.
+      }
     }
   }
   await store.clear();

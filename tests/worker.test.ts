@@ -138,7 +138,12 @@ describe('engine worker (fake engine)', () => {
     harness.send({ type: 'modelStatus', ...scope(1) });
     await flush();
     const status = harness.posted.find((entry) => entry.event.type === 'modelStatus');
-    expect(status?.event).toMatchObject({ cached: true, variant: 'int8', type: 'modelStatus' });
+    expect(status?.event).toMatchObject({ cached: true, variant: 'nano', type: 'modelStatus' });
+    harness.send({ type: 'modelStatus', ...scope(1), variant: 'mini' });
+    await flush();
+    const mini = harness.posted.map((entry) => entry.event).filter((event) => event.type === 'modelStatus').at(-1);
+    expect(mini).toMatchObject({ cached: false, variant: 'mini' });
+    expect((mini as { bytes: number }).bytes).toBeGreaterThan(90_000_000);
   });
 
   it('ignores malformed and unrelated messages', async () => {
@@ -155,21 +160,99 @@ describe('engine worker: system check and download manager (fake engine)', () =>
     harness.send({ type: 'systemInfo', ...scope(0) });
     await flush();
     const info = harness.posted.map((entry) => entry.event).find((event) => event.type === 'systemInfo') as
-      | { isolated: boolean; cores: number; threads: number }
+      | { isolated: boolean; cores: number; threads: number; memoryGb: number | null }
       | undefined;
     expect(typeof info?.isolated).toBe('boolean');
+    expect(info?.memoryGb).toBeNull();
     expect(info?.threads).toBeGreaterThanOrEqual(1);
+  });
+
+  it('reports navigator.deviceMemory when it is a positive finite number', async () => {
+    vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 });
+    harness.send({ type: 'systemInfo', ...scope(0) });
+    await flush();
+    const info = harness.posted.map((entry) => entry.event).find((event) => event.type === 'systemInfo') as { memoryGb: number | null };
+    expect(info.memoryGb).toBe(8);
+    for (const bad of [0, -2, Number.NaN, '8', undefined]) {
+      vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: bad });
+      harness.send({ type: 'systemInfo', ...scope(0) });
+      await flush();
+      const last = harness.posted.map((entry) => entry.event).filter((event) => event.type === 'systemInfo').at(-1) as { memoryGb: number | null };
+      expect(last.memoryGb).toBeNull();
+    }
+    vi.unstubAllGlobals();
   });
 
   it('runs a benchmark and reports a real-time factor', async () => {
     harness.send({ type: 'benchmark', ...scope(0) });
     await flush(200);
     const result = harness.posted.map((entry) => entry.event).find((event) => event.type === 'benchmark') as
-      | { rtf: number; audioSeconds: number; firstMs: number }
+      | { rtf: number; audioSeconds: number; firstMs: number; variant: string }
       | undefined;
     expect(result).toBeDefined();
+    expect(result?.variant).toBe('nano');
     expect(result?.audioSeconds).toBeGreaterThan(0);
     expect(result?.rtf).toBeGreaterThanOrEqual(0);
+  });
+
+  it('runs a benchmark against the requested model, never downloading it', async () => {
+    harness.send({ type: 'benchmark', ...scope(0), variant: 'mini' });
+    await flush(200);
+    expect(harness.posted.some((entry) => entry.event.type === 'benchmark')).toBe(false);
+    expect(harness.errors().at(-1)?.error).toMatchObject({ code: 'download-required' });
+
+    harness.send({ type: 'download', ...scope(0), variant: 'mini' });
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    await flush();
+    harness.send({ type: 'benchmark', ...scope(0), variant: 'mini' });
+    await flush(200);
+    const result = harness.posted.map((entry) => entry.event).find((event) => event.type === 'benchmark') as { variant: string } | undefined;
+    expect(result?.variant).toBe('mini');
+  });
+
+  it('reports both packs in the inventory, with their own revision and size', async () => {
+    harness.send({ type: 'inventory', ...scope(0) });
+    await flush();
+    const inventory = harness.posted.map((entry) => entry.event).filter((event) => event.type === 'inventory').at(-1) as {
+      variants: Array<{ variant: string; revision: string; bytes: number; cached: boolean; onDisk: number }>;
+    };
+    expect(inventory.variants.map((entry) => entry.variant)).toEqual(['nano', 'mini']);
+    const [nano, mini] = inventory.variants;
+    expect(nano).toMatchObject({ revision: '0843ae614780b04e4260c91b601e374c4b81250d', cached: true });
+    expect(nano?.onDisk).toBe(nano?.bytes);
+    expect(mini).toMatchObject({ revision: '8e89ae2a718ee4bb893c67d67657e520e6112faf', cached: false, onDisk: 0 });
+    expect(mini?.bytes).toBe(82711386 + 5747328 + 6792300);
+  });
+
+  it('downloads and deletes mini without touching nano', async () => {
+    harness.send({ type: 'download', ...scope(0), variant: 'mini' });
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    await flush();
+    expect(harness.posted.some((entry) => entry.event.type === 'downloaded' && entry.event.variant === 'mini')).toBe(true);
+    harness.send({ type: 'inventory', ...scope(0) });
+    await flush();
+    const afterDownload = harness.posted.map((entry) => entry.event).filter((event) => event.type === 'inventory').at(-1) as {
+      variants: Array<{ variant: string; cached: boolean }>;
+    };
+    expect(afterDownload.variants.map((entry) => entry.cached)).toEqual([true, true]);
+
+    harness.send({ type: 'deleteVariant', ...scope(0), variant: 'mini' });
+    await flush();
+    harness.send({ type: 'inventory', ...scope(0) });
+    await flush();
+    const afterDelete = harness.posted.map((entry) => entry.event).filter((event) => event.type === 'inventory').at(-1) as {
+      variants: Array<{ variant: string; cached: boolean }>;
+    };
+    expect(afterDelete.variants.map((entry) => entry.cached)).toEqual([true, false]);
+  });
+
+  it('asks for consent per model: loading uncached mini fails with download-required', async () => {
+    harness.send({ type: 'load', ...scope(1), opts: { variant: 'mini' } });
+    await flush();
+    expect(harness.errors()[0]?.error).toMatchObject({ code: 'download-required' });
+    harness.send({ type: 'load', ...scope(2), opts: { variant: 'mini', downloadVariant: 'nano' } });
+    await flush();
+    expect(harness.errors().at(-1)?.error).toMatchObject({ code: 'download-required' });
   });
 
   it('reports inventory, deletes and re-downloads the pack', async () => {
@@ -178,13 +261,13 @@ describe('engine worker: system check and download manager (fake engine)', () =>
     const first = harness.posted.map((entry) => entry.event).filter((event) => event.type === 'inventory').at(-1) as
       | { variants: Array<{ variant: string; cached: boolean }> }
       | undefined;
-    expect(first?.variants.find((entry) => entry.variant === 'int8')?.cached).toBe(true);
+    expect(first?.variants.find((entry) => entry.variant === 'nano')?.cached).toBe(true);
 
-    harness.send({ type: 'deleteVariant', ...scope(0), variant: 'int8' });
+    harness.send({ type: 'deleteVariant', ...scope(0), variant: 'nano' });
     await flush();
     expect(harness.posted.some((entry) => entry.event.type === 'variantDeleted')).toBe(true);
 
-    harness.send({ type: 'download', ...scope(0), variant: 'int8' });
+    harness.send({ type: 'download', ...scope(0), variant: 'nano' });
     await new Promise((resolve) => setTimeout(resolve, 1_300));
     await flush();
     expect(harness.posted.some((entry) => entry.event.type === 'downloaded')).toBe(true);

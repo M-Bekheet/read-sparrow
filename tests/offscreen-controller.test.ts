@@ -34,7 +34,8 @@ interface PostedRequest {
   generationId?: number;
   jobId?: string;
   request?: { text: string; lang: string; voice: string; speed: number };
-  opts?: { wasmPaths?: string; downloadVariant?: string };
+  variant?: string;
+  opts?: { wasmPaths?: string; downloadVariant?: string; variant?: string };
 }
 
 class FakeBuffer implements AudioBufferLike {
@@ -142,7 +143,7 @@ class FakeEnginePort implements EnginePort {
         type: 'modelStatus',
         sessionId: request.sessionId ?? '',
         generationId: request.generationId ?? 0,
-        variant: 'int8',
+        variant: request.variant ?? 'nano',
         cached: this.cached,
         bytes: this.bytes,
       });
@@ -269,6 +270,7 @@ let closed = 0;
 async function createHarness(
   options: {
     sync?: Partial<ControllerSettings['sync']>;
+    local?: Partial<LocalSettings>;
     cached?: boolean;
     sentences?: SessionSentence[];
     config?: Partial<typeof DEFAULT_CONTROLLER_CONFIG>;
@@ -295,7 +297,7 @@ async function createHarness(
   const settings: SettingsPort = {
     load: async () => ({
       sync: { ...settingsState.sync, voiceByLang: { ...settingsState.sync.voiceByLang } },
-      local: { ...DEFAULT_LOCAL_SETTINGS },
+      local: { ...DEFAULT_LOCAL_SETTINGS, ...options.local },
     }),
     save: async (patch) => {
       saved.push(patch);
@@ -488,7 +490,35 @@ describe('controller: model consent', () => {
     h.command({ type: 'consentDownload' });
     await h.flush();
     const load = h.engine().posted.find((message) => message.type === 'load');
-    expect(load?.opts?.downloadVariant).toBe('int8');
+    expect(load?.opts?.downloadVariant).toBe('nano');
+  });
+
+  it('uses the stored model for the status query, the load and the voice', async () => {
+    const h = await createHarness({ local: { modelVariant: 'mini' }, sync: { voiceByLang: { en: 'eleanor', es: 'sofia' } } });
+    await h.start();
+    const posted = h.engine().posted;
+    expect(posted.find((message) => message.type === 'modelStatus')?.variant).toBe('mini');
+    expect(posted.find((message) => message.type === 'load')?.opts?.variant).toBe('mini');
+    expect(h.lastState()).toBe('playing');
+  });
+
+  it('defaults to nano and sends the nano variant', async () => {
+    const h = await createHarness();
+    await h.start();
+    expect(h.engine().posted.find((message) => message.type === 'modelStatus')?.variant).toBe('nano');
+    expect(h.engine().posted.find((message) => message.type === 'load')?.opts?.variant).toBe('nano');
+  });
+
+  it('a consent that names mini downloads mini, loads it and remembers the choice', async () => {
+    const h = await createHarness({ cached: false });
+    await h.start();
+    expect(h.lastState()).toBe('downloadConsent');
+    h.command({ type: 'consentDownload', variant: 'mini' });
+    await h.flush();
+    const load = h.engine().posted.filter((message) => message.type === 'load').at(-1);
+    expect(load?.opts).toMatchObject({ variant: 'mini', downloadVariant: 'mini' });
+    expect(h.saved).toContainEqual({ modelVariant: 'mini' });
+    expect(h.lastState()).toBe('playing');
   });
 
   it('asks again when the load finds the model missing after a cached status (B2)', async () => {
@@ -504,7 +534,7 @@ describe('controller: model consent', () => {
 
     h.command({ type: 'consentDownload' });
     await h.flush();
-    expect(h.engine().posted.filter((message) => message.type === 'load').at(-1)?.opts?.downloadVariant).toBe('int8');
+    expect(h.engine().posted.filter((message) => message.type === 'load').at(-1)?.opts?.downloadVariant).toBe('nano');
     expect(h.lastState()).toBe('playing');
   });
 
@@ -553,7 +583,7 @@ describe('controller: model consent', () => {
     h.engine().holdLoad = false;
     h.command({ type: 'consentDownload' });
     await h.flush();
-    expect(h.engine().posted.filter((message) => message.type === 'load').at(-1)?.opts?.downloadVariant).toBe('int8');
+    expect(h.engine().posted.filter((message) => message.type === 'load').at(-1)?.opts?.downloadVariant).toBe('nano');
     expect(h.lastState()).toBe('playing');
   });
 
@@ -606,7 +636,7 @@ describe('controller: model consent', () => {
     await h.flush();
     const loads = h.engine().posted.filter((message) => message.type === 'load');
     expect(loads).toHaveLength(loadsBefore + 1);
-    expect(loads.at(-1)?.opts?.downloadVariant).toBe('int8');
+    expect(loads.at(-1)?.opts?.downloadVariant).toBe('nano');
     expect(h.lastState()).toBe('playing');
   });
 
@@ -649,11 +679,11 @@ describe('controller: download manager (options / onboarding)', () => {
       type: 'inventory',
       sessionId: request?.sessionId,
       generationId: 0,
-      variants: [{ variant: 'int8', bytes: 42, cached: true, onDisk: 42 }],
+      variants: [{ variant: 'nano', revision: '0843ae614780b04e4260c91b601e374c4b81250d', bytes: 42, cached: true, onDisk: 42 }],
     });
     await vi.advanceTimersByTimeAsync(0);
     const inventory = await pending;
-    expect(inventory.variants).toEqual([{ variant: 'int8', bytes: 42, cached: true, onDisk: 42 }]);
+    expect(inventory.variants).toEqual([{ variant: 'nano', revision: '0843ae614780b04e4260c91b601e374c4b81250d', bytes: 42, cached: true, onDisk: 42 }]);
     expect(inventory.revision).toMatch(/^[0-9a-f]{40}$/);
     expect(inventory.activeDownload).toBeNull();
   });
@@ -662,24 +692,24 @@ describe('controller: download manager (options / onboarding)', () => {
     const port = new FakeEnginePort();
     const broadcasts: Array<{ phase: string; loaded: number }> = [];
     const controller = makeController(port, broadcasts);
-    await controller.downloadModel('int8');
+    await controller.downloadModel('nano');
     const request = port.posted.find((message) => message.type === 'download') as { sessionId: string; variant?: string } | undefined;
-    expect(request?.variant).toBe('int8');
+    expect(request?.variant).toBe('nano');
     port.send({ type: 'progress', phase: 'download', sessionId: request?.sessionId, generationId: 0, loaded: 50, total: 100 });
     await vi.advanceTimersByTimeAsync(0);
     expect(broadcasts.at(-1)).toMatchObject({ phase: 'downloading', loaded: 50 });
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(controller.snapshot().state).toBe('idle');
-    port.send({ type: 'downloaded', sessionId: request?.sessionId, generationId: 0, variant: 'int8' });
+    port.send({ type: 'downloaded', sessionId: request?.sessionId, generationId: 0, variant: 'nano' });
     await vi.advanceTimersByTimeAsync(0);
-    expect(broadcasts.at(-1)).toMatchObject({ phase: 'done', variant: 'int8' });
+    expect(broadcasts.at(-1)).toMatchObject({ phase: 'done', variant: 'nano' });
   });
 
   it('cancels and reports offline failures in plain words', async () => {
     const port = new FakeEnginePort();
     const broadcasts: Array<{ phase: string; error?: { code: string; message: string } }> = [];
     const controller = makeController(port, broadcasts, false);
-    await controller.downloadModel('int8');
+    await controller.downloadModel('nano');
     controller.cancelModelDownload();
     expect(port.posted.some((message) => message.type === 'abortDownload')).toBe(true);
     const scope = (port.posted.find((message) => message.type === 'download') as { sessionId: string }).sessionId;
@@ -687,7 +717,7 @@ describe('controller: download manager (options / onboarding)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(broadcasts.at(-1)?.phase).toBe('cancelled');
 
-    await controller.downloadModel('int8');
+    await controller.downloadModel('nano');
     port.send({ type: 'error', sessionId: scope, generationId: 0, error: { code: 'download-failed', message: 'fetch failed' } });
     await vi.advanceTimersByTimeAsync(0);
     expect(broadcasts.at(-1)).toMatchObject({ phase: 'error', error: { code: 'offline' } });
@@ -703,8 +733,8 @@ describe('controller: download manager (options / onboarding)', () => {
       persistStorage: () => new Promise<boolean>((resolve) => (release = resolve)),
       now: () => 0,
     });
-    const first = controller.downloadModel('int8');
-    const second = controller.downloadModel('int8');
+    const first = controller.downloadModel('nano');
+    const second = controller.downloadModel('nano');
     release(true);
     await Promise.all([first, second]);
     expect(port.posted.filter((message) => message.type === 'download')).toHaveLength(1);
@@ -714,18 +744,18 @@ describe('controller: download manager (options / onboarding)', () => {
     const port = new FakeEnginePort();
     const broadcasts: Array<{ phase: string }> = [];
     const controller = makeController(port, broadcasts);
-    await controller.downloadModel('int8');
+    await controller.downloadModel('nano');
     port.triggerError(new Error('worker died'));
     expect(broadcasts.at(-1)).toMatchObject({ phase: 'error' });
     // Not stuck as "already downloading": Try again starts a new download.
-    await controller.downloadModel('int8');
+    await controller.downloadModel('nano');
     expect(port.posted.filter((message) => message.type === 'download')).toHaveLength(2);
   });
 
   it('cancels an options download before deleting the model', async () => {
     const port = new FakeEnginePort();
     const controller = makeController(port, []);
-    await controller.downloadModel('int8');
+    await controller.downloadModel('nano');
     void controller.clearModel().catch(() => {});
     await Promise.resolve();
     const types = port.posted.map((message) => message.type);
@@ -736,8 +766,8 @@ describe('controller: download manager (options / onboarding)', () => {
   it('treats a second request for the same download as a no-op', async () => {
     const port = new FakeEnginePort();
     const controller = makeController(port, []);
-    await controller.downloadModel('int8');
-    await expect(controller.downloadModel('int8')).resolves.toBeUndefined();
+    await controller.downloadModel('nano');
+    await expect(controller.downloadModel('nano')).resolves.toBeUndefined();
     expect(port.posted.filter((message) => message.type === 'download')).toHaveLength(1);
   });
 });

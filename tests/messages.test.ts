@@ -11,6 +11,8 @@ import {
   type OffscreenEvent,
 } from '../src/shared/messages';
 import { isContentEventEnvelope, isOffscreenCommandEnvelope } from '../src/shared/messaging';
+import { CONTROL_CHANNEL, isControlRequest } from '../src/shared/control';
+import { isSystemInfoEvent, isWorkerRequest } from '../src/engine/protocol';
 
 const scope = { sessionId: 'ra_test_1', generationId: 3 };
 
@@ -135,6 +137,11 @@ describe('engine worker guards', () => {
       isEngineWorkerRequest({ type: 'load', ...scope, opts: { wasmPaths: 'x/' } }),
     ).toBe(true);
     expect(isEngineWorkerRequest({ type: 'load', ...scope, opts: { downloadVariant: 'q8' } })).toBe(false);
+    // The legacy single-pack name is no longer a variant.
+    expect(isEngineWorkerRequest({ type: 'load', ...scope, opts: { downloadVariant: 'int8' } })).toBe(false);
+    expect(isEngineWorkerRequest({ type: 'load', ...scope, opts: { downloadVariant: 'nano', variant: 'nano' } })).toBe(true);
+    expect(isEngineWorkerRequest({ type: 'load', ...scope, opts: { downloadVariant: 'mini', variant: 'mini' } })).toBe(true);
+    expect(isEngineWorkerRequest({ type: 'load', ...scope, opts: { variant: 'maxi' } })).toBe(false);
     expect(
       isEngineWorkerRequest({
         type: 'synthesize',
@@ -202,5 +209,41 @@ describe('transport envelopes', () => {
     expect(isContentEventEnvelope({ channel: 'read-aloud:content', event: position })).toBe(true);
     expect(isContentEventEnvelope({ channel: 'read-aloud:content', event: { type: 'state' } })).toBe(false);
     expect(isContentEventEnvelope({ channel: 'read-aloud:offscreen', event: position })).toBe(false);
+  });
+});
+
+describe('model variant in messages and control', () => {
+  it('consentDownload may name the model the user chose', () => {
+    expect(isContentCommand({ type: 'consentDownload', ...scope })).toBe(true);
+    expect(isContentCommand({ type: 'consentDownload', ...scope, variant: 'nano' })).toBe(true);
+    expect(isContentCommand({ type: 'consentDownload', ...scope, variant: 'mini' })).toBe(true);
+    expect(isContentCommand({ type: 'consentDownload', ...scope, variant: 'int8' })).toBe(false);
+    expect(isContentCommand({ type: 'consentDownload', ...scope, variant: 'huge' })).toBe(false);
+  });
+
+  it('control requests accept nano and mini only', () => {
+    const base = { channel: CONTROL_CHANNEL, action: 'downloadModel' as const };
+    expect(isControlRequest({ ...base, variant: 'nano' })).toBe(true);
+    expect(isControlRequest({ ...base, variant: 'mini' })).toBe(true);
+    expect(isControlRequest({ ...base, variant: 'int8' })).toBe(false);
+    expect(isControlRequest({ ...base, action: 'benchmark', variant: 'mini' })).toBe(true);
+    expect(isControlRequest({ ...base, action: 'modelStatus' })).toBe(true);
+  });
+
+  it('worker requests carry an optional variant for status and benchmark', () => {
+    expect(isWorkerRequest({ type: 'modelStatus', ...scope })).toBe(true);
+    expect(isWorkerRequest({ type: 'modelStatus', ...scope, variant: 'mini' })).toBe(true);
+    expect(isWorkerRequest({ type: 'modelStatus', ...scope, variant: 'int8' })).toBe(false);
+    expect(isWorkerRequest({ type: 'benchmark', ...scope, variant: 'mini' })).toBe(true);
+    expect(isWorkerRequest({ type: 'benchmark', ...scope, variant: 'x' })).toBe(false);
+    expect(isWorkerRequest({ type: 'download', ...scope, variant: 'mini' })).toBe(true);
+    expect(isWorkerRequest({ type: 'deleteVariant', ...scope, variant: 'int8' })).toBe(false);
+  });
+
+  it('system info events carry the device memory (or null)', () => {
+    const event = { type: 'systemInfo', ...scope, isolated: true, cores: 8, threads: 4 };
+    expect(isSystemInfoEvent({ ...event, memoryGb: 8 })).toBe(true);
+    expect(isSystemInfoEvent({ ...event, memoryGb: null })).toBe(true);
+    expect(isSystemInfoEvent({ ...event, memoryGb: 'a lot' })).toBe(false);
   });
 });

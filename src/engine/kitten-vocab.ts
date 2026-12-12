@@ -1,6 +1,6 @@
 /**
- * Kitten TTS 2 nano phoneme vocabulary: `vocab.json` of KittenML/kitten-tts-2-nano at the pinned
- * revision (Apache-2.0), symbol → input id. Id 0 is the pad token (not listed upstream); id 10
+ * Kitten TTS 2 phoneme vocabulary: `vocab.json` of KittenML/kitten-tts-2-nano at the pinned
+ * revision (Apache-2.0), symbol → input id, plus `ʉ` (29), which only mini's `vocab.json` has. Id 0 is the pad token (not listed upstream); id 10
  * (`…`) doubles as the end token the vendor appends to every chunk.
  */
 export const KITTEN_VOCAB: ReadonlyArray<readonly [string, number]> = [
@@ -32,6 +32,7 @@ export const KITTEN_VOCAB: ReadonlyArray<readonly [string, number]> = [
   ["ˤ", 26],
   ["ʑ", 27],
   ["ʏ", 28],
+  ["ʉ", 29],
   ["O", 31],
   ["Q", 33],
   ["S", 35],

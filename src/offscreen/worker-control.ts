@@ -5,7 +5,7 @@
  * controller offers every worker message to `handleMessage` first.
  */
 
-import { KITTEN_REVISION, type ModelVariant } from '../engine/download';
+import { DEFAULT_MODEL_VARIANT, KITTEN_REVISION, type ModelVariant } from '../engine/download';
 import {
   isBenchmarkEvent,
   isDownloadedEvent,
@@ -73,6 +73,7 @@ export class WorkerControl {
     resolve: (raw: unknown) => void;
   }>();
   private pendingStatus: {
+    variant: ModelVariant;
     promise: Promise<ModelStatusEvent>;
     resolve: (event: ModelStatusEvent) => void;
     reject: (error: Error) => void;
@@ -113,7 +114,8 @@ export class WorkerControl {
     }
     if (this.handleControlDownloadMessage(raw)) return true;
     if (isModelStatusEvent(raw)) {
-      this.pendingStatus?.resolve(raw);
+      // An answer for another pack than the one asked about is not this wait's answer.
+      if (this.pendingStatus?.variant === raw.variant) this.pendingStatus.resolve(raw);
       return true;
     }
     if (isModelClearedEvent(raw)) {
@@ -125,8 +127,15 @@ export class WorkerControl {
 
   // --- model status / options -----------------------------------------------------------------
 
-  queryModelStatus(): Promise<ModelStatusEvent> {
-    if (this.pendingStatus !== null) return this.pendingStatus.promise;
+  queryModelStatus(variant: ModelVariant = DEFAULT_MODEL_VARIANT): Promise<ModelStatusEvent> {
+    if (this.pendingStatus !== null) {
+      if (this.pendingStatus.variant === variant) return this.pendingStatus.promise;
+      // One status wait at a time: ask about this pack once the other answer is in (or failed).
+      return this.pendingStatus.promise.then(
+        () => this.queryModelStatus(variant),
+        () => this.queryModelStatus(variant),
+      );
+    }
     const engine = this.o.host.acquireEngine();
     if (engine === null) return Promise.reject(new Error('no engine'));
     const scope = this.o.host.scope() ?? { sessionId: 'ra_control', generationId: 0 };
@@ -142,6 +151,7 @@ export class WorkerControl {
       rejectFn(new Error('model status timed out'));
     }, this.o.config.modelStatusTimeoutMs);
     this.pendingStatus = {
+      variant,
       promise,
       timer,
       resolve: (event) => {
@@ -157,6 +167,7 @@ export class WorkerControl {
     };
     engine.post({
       type: 'modelStatus',
+      variant,
       sessionId: scope.sessionId,
       generationId: scope.generationId,
     });
@@ -164,8 +175,8 @@ export class WorkerControl {
   }
 
   /** Options page: model download status (UI-5). */
-  async modelStatus(): Promise<{ variant: ModelVariant; cached: boolean; bytes: number }> {
-    const status = await this.queryModelStatus();
+  async modelStatus(variant: ModelVariant = DEFAULT_MODEL_VARIANT): Promise<{ variant: ModelVariant; cached: boolean; bytes: number }> {
+    const status = await this.queryModelStatus(variant);
     // No session was started just for an options-page query: let the idle timer close the document.
     this.o.host.syncLifecycleTimers();
     return { variant: status.variant, cached: status.cached, bytes: status.bytes };
@@ -272,14 +283,14 @@ export class WorkerControl {
       isSystemInfoEvent,
     );
     this.o.host.syncLifecycleTimers();
-    return { isolated: event.isolated, cores: event.cores, threads: event.threads };
+    return { isolated: event.isolated, cores: event.cores, threads: event.threads, memoryGb: event.memoryGb };
   }
 
   /**
    * The ~5 s benchmark. Refused while reading (it would compete for the engine) and never
    * downloads: an uncached model answers "download it first".
    */
-  async benchmark(): Promise<BenchmarkResult['benchmark']> {
+  async benchmark(variant: ModelVariant = DEFAULT_MODEL_VARIANT): Promise<BenchmarkResult['benchmark']> {
     const state = this.o.host.playbackState();
     if (this.o.host.scope() !== null && state !== 'finished' && state !== 'error') {
       throw new Error('Stop reading first, then run the benchmark.');
@@ -288,7 +299,7 @@ export class WorkerControl {
     let event: BenchmarkEvent;
     try {
       event = await this.requestWorker<BenchmarkEvent>(
-        { type: 'benchmark', ...CONTROL_SCOPE, wasmPaths: this.o.wasmPaths() },
+        { type: 'benchmark', ...CONTROL_SCOPE, variant, wasmPaths: this.o.wasmPaths() },
         isBenchmarkEvent,
         this.o.config.loadTimeoutMs,
       );
@@ -303,6 +314,7 @@ export class WorkerControl {
     }
     // The benchmark left a loaded engine in the worker; the next session reuses it.
     return {
+      variant: event.variant,
       device: event.device,
       loadMs: event.loadMs,
       firstMs: event.firstMs,

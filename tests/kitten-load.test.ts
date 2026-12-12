@@ -62,7 +62,7 @@ vi.mock('../src/engine/npz', async (importOriginal) => {
       if (!lazy.enabled) return actual.readNpz(buffer);
       const data = new Float32Array(510 * 256);
       return new Map(
-        ['eleanor', 'sofia'].map((name) => [name, { shape: [510, 256], data }]),
+        ['eleanor', 'sofia', 'lucia'].map((name) => [name, { shape: [510, 256], data }]),
       ) as ReturnType<typeof actual.readNpz>;
     },
   };
@@ -96,7 +96,7 @@ describe('KittenEngine.load: download failures', () => {
         throw new DownloadError('unavailable', 'voices_en.npz could not be downloaded from any source');
       },
     });
-    await expect(engine.load({ downloadVariant: 'int8' })).rejects.toMatchObject({ code: 'download-failed' });
+    await expect(engine.load({ downloadVariant: 'nano' })).rejects.toMatchObject({ code: 'download-failed' });
   });
 
   it('maps a full disk to storage-quota with the bytes needed', async () => {
@@ -106,19 +106,19 @@ describe('KittenEngine.load: download failures', () => {
         throw new DownloadError('quota', 'Not enough storage', 17_364_795);
       },
     });
-    await expect(engine.load({ downloadVariant: 'int8' })).rejects.toMatchObject({ code: 'storage-quota', neededBytes: 17_364_795 });
+    await expect(engine.load({ downloadVariant: 'nano' })).rejects.toMatchObject({ code: 'storage-quota', neededBytes: 17_364_795 });
   });
 
   it('reports a cancelled download as cancelled', async () => {
     const abort = new AbortController();
     const engine = new KittenEngine({
       cache: createMemoryCache(),
-      downloadPack: async (signal) => {
+      downloadPack: async (_variant, signal) => {
         abort.abort();
         throw signal?.reason ?? new DOMException('Aborted', 'AbortError');
       },
     });
-    await expect(engine.load({ downloadVariant: 'int8', signal: abort.signal })).rejects.toMatchObject({ code: 'cancelled' });
+    await expect(engine.load({ downloadVariant: 'nano', signal: abort.signal })).rejects.toMatchObject({ code: 'cancelled' });
   });
 
   it('a damaged cached file is deleted and the user is asked to download it again', async () => {
@@ -207,6 +207,87 @@ describe('KittenEngine: lazy language sessions', () => {
     } finally {
       lazy.enabled = false;
     }
+  });
+});
+
+describe('KittenEngine: mini shares one session', () => {
+  const setup = (): KittenEngine => {
+    lazy.enabled = true;
+    lazy.reads = [];
+    lazy.created = 0;
+    lazy.released = 0;
+    lazy.gate = null;
+    return new KittenEngine({ cache: createMemoryCache() });
+  };
+  const request = (lang: 'en' | 'es', voice: string) => ({ text: 'hola', lang, voice, speed: 1 });
+
+  it("creates the one session on load and loads each language's voices lazily", async () => {
+    const engine = setup();
+    try {
+      await engine.load({ variant: 'mini', lang: 'en' });
+      expect(lazy.created).toBe(1);
+      expect([...lazy.reads].sort()).toEqual(['kitten_tts_2_mini.onnx', 'voices_en.npz']);
+      lazy.reads = [];
+      await engine.synthesize(request('es', 'lucia'));
+      await engine.synthesize(request('en', 'eleanor'));
+      await engine.synthesize(request('es', 'lucia'));
+      expect(lazy.created).toBe(1);
+      expect(lazy.reads).toEqual(['voices_es.npz']);
+    } finally {
+      lazy.enabled = false;
+    }
+  });
+
+  it('releases the shared session exactly once on dispose()', async () => {
+    const engine = setup();
+    try {
+      await engine.load({ variant: 'mini', lang: 'en' });
+      await engine.synthesize(request('es', 'lucia'));
+      await engine.dispose();
+      expect(lazy.released).toBe(1);
+      await engine.dispose();
+      expect(lazy.released).toBe(1);
+    } finally {
+      lazy.enabled = false;
+    }
+  });
+
+  it('accepts the cross-lingual voices in Spanish and rejects nano-only voices', async () => {
+    const engine = setup();
+    try {
+      await engine.load({ variant: 'mini', lang: 'en' });
+      await expect(engine.synthesize(request('es', 'eleanor'))).resolves.toBeDefined();
+      await expect(engine.synthesize(request('es', 'sofia'))).rejects.toMatchObject({ code: 'voice-mismatch' });
+    } finally {
+      lazy.enabled = false;
+    }
+  });
+
+  it('switching between nano and mini disposes the old sessions', async () => {
+    const engine = setup();
+    try {
+      await engine.load({ variant: 'nano', lang: 'en' });
+      await engine.synthesize(request('es', 'sofia'));
+      expect(lazy.created).toBe(2);
+      await engine.load({ variant: 'mini', lang: 'en' });
+      expect(lazy.released).toBe(2);
+      expect(lazy.created).toBe(3);
+      await engine.synthesize(request('es', 'lucia'));
+      await expect(engine.synthesize(request('es', 'sofia'))).rejects.toMatchObject({ code: 'voice-mismatch' });
+      await engine.load({ variant: 'nano', lang: 'es' });
+      expect(lazy.released).toBe(3);
+      await expect(engine.synthesize(request('es', 'lucia'))).rejects.toMatchObject({ code: 'voice-mismatch' });
+    } finally {
+      lazy.enabled = false;
+    }
+  });
+
+  it('a download consent for one pack is not consent for the other', async () => {
+    const engine = new KittenEngine({ cache: createMemoryCache(), downloadPack: async () => {} });
+    await expect(engine.load({ variant: 'mini', downloadVariant: 'nano' })).rejects.toMatchObject({
+      code: 'download-required',
+      neededBytes: modelBytes('mini'),
+    });
   });
 });
 

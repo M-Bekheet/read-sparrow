@@ -6,6 +6,8 @@
  * Only English and Spanish are supported in v1. See docs/PRD.md "Languages and voices".
  */
 
+import type { ModelVariant } from '../engine/download';
+
 export const SUPPORTED_LANGS = ['en', 'es'] as const;
 
 export type Lang = (typeof SUPPORTED_LANGS)[number];
@@ -65,11 +67,8 @@ function voice(
   return { id, lang, label, description, gender, accent, curated, hidden: false };
 }
 
-/**
- * Kitten TTS 2 nano voices (KittenML/kitten-tts-2-nano `config.json`, pinned revision), in the
- * vendor's order. English voices are American English.
- */
-const EN_VOICES: readonly VoiceInfo[] = [
+/** Voices of the nano pack (KittenML/kitten-tts-2-nano `config.json`, pinned revision), in the vendor's order. */
+const NANO_EN_VOICES: readonly VoiceInfo[] = [
   voice('eleanor', 'en', 'Eleanor', 'Somber historian', 'female', 'US'),
   voice('martha', 'en', 'Martha', 'Weathered radio journalist', 'female', 'US'),
   voice('serena', 'en', 'Serena', 'Gentle yoga instructor', 'female', 'US'),
@@ -82,13 +81,58 @@ const EN_VOICES: readonly VoiceInfo[] = [
   voice('danny', 'en', 'Danny', 'Cheerful podcast host', 'male', 'US'),
 ];
 
-const ES_VOICES: readonly VoiceInfo[] = [
+const NANO_ES_VOICES: readonly VoiceInfo[] = [
   voice('sofia', 'es', 'Sofia', 'Female voice', 'female', 'ES'),
   voice('elena', 'es', 'Elena', 'Female voice', 'female', 'ES'),
   voice('pablo', 'es', 'Pablo', 'Male voice', 'male', 'ES'),
   voice('mateo', 'es', 'Mateo', 'Male voice', 'male', 'ES'),
 ];
 
+/** Mini adds Diana to the English voices. */
+const MINI_EN_VOICES: readonly VoiceInfo[] = [
+  ...NANO_EN_VOICES.slice(0, 6),
+  voice('diana', 'en', 'Diana', 'Stern military officer', 'female', 'US'),
+  ...NANO_EN_VOICES.slice(6),
+];
+
+/**
+ * Mini's `voices_es.npz` holds four Spanish voices plus nine of the English voices (cross-lingual:
+ * they speak Spanish with their own timbre). Only the Spanish four are curated.
+ */
+const MINI_ES_VOICES: readonly VoiceInfo[] = [
+  voice('lucia', 'es', 'Lucia', 'Female voice', 'female', 'ES'),
+  voice('carmen', 'es', 'Carmen', 'Female voice', 'female', 'ES'),
+  voice('javier', 'es', 'Javier', 'Male voice', 'male', 'ES'),
+  voice('diego', 'es', 'Diego', 'Male voice', 'male', 'ES'),
+  voice('eleanor', 'es', 'Eleanor', 'Somber historian', 'female', 'ES', false),
+  voice('martha', 'es', 'Martha', 'Weathered radio journalist', 'female', 'ES', false),
+  voice('serena', 'es', 'Serena', 'Gentle yoga instructor', 'female', 'ES', false),
+  voice('iris', 'es', 'Iris', 'Hushed museum guide', 'female', 'ES', false),
+  voice('grace', 'es', 'Grace', 'Soothing nurse', 'female', 'ES', false),
+  voice('edith', 'es', 'Edith', 'Elderly grandmother, soft', 'female', 'ES', false),
+  voice('diana', 'es', 'Diana', 'Stern military officer', 'female', 'ES', false),
+  voice('otis', 'es', 'Otis', 'Rumbling blues musician', 'male', 'ES', false),
+  voice('vincent', 'es', 'Vincent', 'Hushed museum guide', 'male', 'ES', false),
+];
+
+interface VoiceCatalog {
+  defaultVoice: string;
+  voices: readonly VoiceInfo[];
+}
+
+/** Every voice of every pack and language. A voice id can appear in both languages of the mini pack. */
+const VOICE_CATALOGS: Record<ModelVariant, Record<Lang, VoiceCatalog>> = {
+  nano: {
+    en: { defaultVoice: 'eleanor', voices: NANO_EN_VOICES },
+    es: { defaultVoice: 'sofia', voices: NANO_ES_VOICES },
+  },
+  mini: {
+    en: { defaultVoice: 'eleanor', voices: MINI_EN_VOICES },
+    es: { defaultVoice: 'lucia', voices: MINI_ES_VOICES },
+  },
+};
+
+/** Language data with the nano pack's voices (the default pack); see the `variant` parameters below. */
 export const LANGUAGES: Record<Lang, LanguageInfo> = {
   en: {
     lang: 'en',
@@ -97,9 +141,9 @@ export const LANGUAGES: Record<Lang, LanguageInfo> = {
     splitterLocale: 'en',
     phonemizerLocale: 'en-us',
     defaultVoice: 'eleanor',
-    curatedVoices: EN_VOICES.map((v) => v.id),
+    curatedVoices: NANO_EN_VOICES.map((v) => v.id),
     hiddenVoices: [],
-    voices: EN_VOICES,
+    voices: NANO_EN_VOICES,
   },
   es: {
     lang: 'es',
@@ -108,9 +152,9 @@ export const LANGUAGES: Record<Lang, LanguageInfo> = {
     splitterLocale: 'es',
     phonemizerLocale: 'es',
     defaultVoice: 'sofia',
-    curatedVoices: ES_VOICES.map((v) => v.id),
+    curatedVoices: NANO_ES_VOICES.map((v) => v.id),
     hiddenVoices: [],
-    voices: ES_VOICES,
+    voices: NANO_ES_VOICES,
   },
 };
 
@@ -122,44 +166,50 @@ export function getLanguage(lang: Lang): LanguageInfo {
   return LANGUAGES[lang];
 }
 
-/** Voices shown before "More voices", in curated order, never including hidden voices. */
-export function curatedVoices(lang: Lang): VoiceInfo[] {
-  const info = LANGUAGES[lang];
-  return info.curatedVoices
-    .map((id) => getVoice(id))
-    .filter((v): v is VoiceInfo => v !== undefined && v.lang === lang && !v.hidden);
+function catalog(lang: Lang, variant: ModelVariant): VoiceCatalog {
+  return VOICE_CATALOGS[variant][lang];
+}
+
+/** Voices shown before "More voices", in catalog order, never including hidden voices. */
+export function curatedVoices(lang: Lang, variant: ModelVariant = 'nano'): VoiceInfo[] {
+  return catalog(lang, variant).voices.filter((v) => v.curated && !v.hidden);
 }
 
 /** Non-curated, non-hidden voices of a language ("More voices"). */
-export function moreVoices(lang: Lang): VoiceInfo[] {
-  return LANGUAGES[lang].voices.filter((v) => !v.curated && !v.hidden);
+export function moreVoices(lang: Lang, variant: ModelVariant = 'nano'): VoiceInfo[] {
+  return catalog(lang, variant).voices.filter((v) => !v.curated && !v.hidden);
 }
 
 /** Every voice offered in the picker, curated first. */
-export function selectableVoices(lang: Lang): VoiceInfo[] {
-  return [...curatedVoices(lang), ...moreVoices(lang)];
+export function selectableVoices(lang: Lang, variant: ModelVariant = 'nano'): VoiceInfo[] {
+  return [...curatedVoices(lang, variant), ...moreVoices(lang, variant)];
 }
 
-export function getVoice(id: string): VoiceInfo | undefined {
-  for (const info of Object.values(LANGUAGES)) {
-    const found = info.voices.find((v) => v.id === id);
+/**
+ * Looks a voice up in a pack's catalog. With `lang` only that language is searched; without it
+ * English is searched first, then Spanish (a mini voice such as `eleanor` exists in both).
+ */
+export function getVoice(id: string, variant: ModelVariant = 'nano', lang?: Lang): VoiceInfo | undefined {
+  const langs: readonly Lang[] = lang === undefined ? SUPPORTED_LANGS : [lang];
+  for (const candidate of langs) {
+    const found = catalog(candidate, variant).voices.find((v) => v.id === id);
     if (found) return found;
   }
   return undefined;
 }
 
-export function defaultVoiceFor(lang: Lang): string {
-  return LANGUAGES[lang].defaultVoice;
+export function defaultVoiceFor(lang: Lang, variant: ModelVariant = 'nano'): string {
+  return catalog(lang, variant).defaultVoice;
 }
 
-export function voiceSupportsLang(id: string, lang: Lang): boolean {
-  const found = getVoice(id);
-  return found !== undefined && found.lang === lang && !found.hidden;
+export function voiceSupportsLang(id: string, lang: Lang, variant: ModelVariant = 'nano'): boolean {
+  const found = getVoice(id, variant, lang);
+  return found !== undefined && !found.hidden;
 }
 
-/** Falls back to the language default for unknown, hidden or wrong-language voices. */
-export function normalizeVoiceForLang(id: unknown, lang: Lang): string {
-  return typeof id === 'string' && voiceSupportsLang(id, lang) ? id : defaultVoiceFor(lang);
+/** Falls back to the pack's language default for unknown, hidden or wrong-language voices. */
+export function normalizeVoiceForLang(id: unknown, lang: Lang, variant: ModelVariant = 'nano'): string {
+  return typeof id === 'string' && voiceSupportsLang(id, lang, variant) ? id : defaultVoiceFor(lang, variant);
 }
 
 /**

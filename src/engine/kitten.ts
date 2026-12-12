@@ -1,6 +1,8 @@
 /**
- * Kitten TTS 2 nano engine (KittenML/kitten-tts-2-nano, Apache-2.0): one 17 MB int8 ONNX model and
- * one voice archive per language, run with ONNX Runtime's WASM backend on the CPU in both browsers.
+ * Kitten TTS 2 engine (KittenML/kitten-tts-2-nano and -mini, Apache-2.0), run with ONNX Runtime's
+ * WASM backend on the CPU in both browsers. Nano is one 17 MB int8 ONNX model and one voice archive
+ * per language; mini is ONE 83 MB int8 model shared by both languages (same input/output contract)
+ * plus one voice archive per language. One engine instance serves one model at a time.
  *
  * Synthesis follows the vendor implementation (kittenml 0.9.8, `kittentts2_tiny/model.py`):
  *   - input ids `[0] + phonemes + [10] + [0]`, at most 350 phonemes per model call;
@@ -23,8 +25,8 @@ import * as ort from 'onnxruntime-web/wasm';
 import { getVoice, type Lang } from '../shared/languages';
 import { clampSpeed } from '../shared/settings';
 import {
+  DEFAULT_MODEL_VARIANT,
   DownloadError,
-  MODEL_VARIANT,
   downloadModel,
   isModelCached,
   missingBytes,
@@ -33,6 +35,7 @@ import {
   voicesFile,
   type CacheLike,
   type DownloadProgress,
+  type ModelVariant,
 } from './download';
 import { phonemizeText } from './g2p';
 import { readNpz } from './npz';
@@ -194,12 +197,18 @@ export interface KittenEngineOptions {
    * Downloads the pack. The worker passes its single shared download (`pack-download.ts`), so a
    * reading session and the options page never download at the same time.
    */
-  downloadPack?: (signal: AbortSignal | undefined, onProgress: (progress: DownloadProgress) => void) => Promise<void>;
+  downloadPack?: (
+    variant: ModelVariant,
+    signal: AbortSignal | undefined,
+    onProgress: (progress: DownloadProgress) => void,
+  ) => Promise<void>;
 }
 
 interface LanguageModel {
   session: ort.InferenceSession;
   voices: Map<string, Float32Array>;
+  /** False for mini's shared session: it belongs to the engine, not to one language. */
+  ownsSession: boolean;
 }
 
 export class KittenEngine implements TtsEngine {
@@ -209,6 +218,12 @@ export class KittenEngine implements TtsEngine {
   private readonly cache: CacheLike | undefined;
   private readonly downloadPack: NonNullable<KittenEngineOptions['downloadPack']>;
   private readonly loadingLangs = new Map<Lang, Promise<LanguageModel>>();
+  private sharedLoading: Promise<ort.InferenceSession> | null = null;
+  private activeVariant: ModelVariant = DEFAULT_MODEL_VARIANT;
+  /** Mini only: the one session both languages run on, created by `load()`. */
+  private sharedSession: ort.InferenceSession | null = null;
+  /** Bumped by `dispose()`, so a session created meanwhile is released instead of adopted. */
+  private epoch = 0;
   private loaded = false;
   private cancelled = false;
   private onProgress: ((progress: EngineProgress) => void) | null = null;
@@ -217,8 +232,8 @@ export class KittenEngine implements TtsEngine {
     this.cache = options.cache;
     this.downloadPack =
       options.downloadPack ??
-      ((signal, onProgress) =>
-        downloadModel(MODEL_VARIANT, {
+      ((variant, signal, onProgress) =>
+        downloadModel(variant, {
           ...(this.cache === undefined ? {} : { cache: this.cache }),
           ...(signal === undefined ? {} : { signal }),
           onProgress,
@@ -230,6 +245,10 @@ export class KittenEngine implements TtsEngine {
   }
 
   async load(options: LoadOptions): Promise<void> {
+    const variant = options.variant ?? DEFAULT_MODEL_VARIANT;
+    // One model at a time: a different one replaces the loaded one (its sessions are released).
+    if (this.loaded && this.activeVariant !== variant) await this.dispose();
+    this.activeVariant = variant;
     this.onProgress = options.onProgress ?? null;
     this.cancelled = false;
     const wasm = ort.env.wasm;
@@ -241,13 +260,18 @@ export class KittenEngine implements TtsEngine {
     }
 
     try {
-      await this.ensureFiles(options);
+      await this.ensureFiles(options, variant);
+      if (variant === 'mini') {
+        this.report({ loaded: 0, total: 1, file: 'model', phase: 'load' });
+        await this.ensureSharedSession();
+      }
       // Only the language the session starts in; the other one is created on first use
-      // (`synthesize`), so a monolingual session never pays for its session or its RAM.
+      // (`synthesize`), so a monolingual session never pays for its session or its RAM
+      // (mini: its voices only, the session is shared).
       const initialLang = options.lang ?? 'en';
       this.report({ loaded: 0, total: 1, file: 'model', phase: 'load' });
       await this.ensureLanguage(initialLang);
-      this.report({ loaded: 1, total: 1, file: onnxFile(initialLang).path, phase: 'load' });
+      this.report({ loaded: 1, total: 1, file: onnxFile(initialLang, variant).path, phase: 'load' });
       this.loaded = true;
     } catch (error) {
       await this.dispose();
@@ -267,20 +291,20 @@ export class KittenEngine implements TtsEngine {
       case 'integrity':
         // A cached file vanished or no longer matches its pinned SHA-256 (it was deleted): the
         // user is asked to download what is missing again.
-        return engineError('download-required', error.message, await missingBytes(MODEL_VARIANT, this.cache));
+        return engineError('download-required', error.message, await missingBytes(this.activeVariant, this.cache));
       default:
         return engineError('download-failed', error.message);
     }
   }
 
   /** Downloads the pack when the user agreed to it; otherwise asks for consent. */
-  private async ensureFiles(options: LoadOptions): Promise<void> {
-    if (await isModelCached(MODEL_VARIANT, this.cache)) return;
-    if (options.downloadVariant !== MODEL_VARIANT) {
-      throw engineError('download-required', 'The voice model is not downloaded yet', await missingBytes(MODEL_VARIANT, this.cache));
+  private async ensureFiles(options: LoadOptions, variant: ModelVariant): Promise<void> {
+    if (await isModelCached(variant, this.cache)) return;
+    if (options.downloadVariant !== variant) {
+      throw engineError('download-required', 'The voice model is not downloaded yet', await missingBytes(variant, this.cache));
     }
     try {
-      await this.downloadPack(options.signal, (progress) =>
+      await this.downloadPack(variant, options.signal, (progress) =>
         this.report({
           loaded: progress.loaded,
           total: progress.total,
@@ -305,7 +329,7 @@ export class KittenEngine implements TtsEngine {
       .then(async (model) => {
         if (this.loadingLangs.get(lang) !== task) {
           // dispose() ran while this was loading: nobody owns the session any more.
-          await model.session.release().catch(() => {});
+          if (model.ownsSession) await model.session.release().catch(() => {});
           throw engineError('cancelled', 'Engine disposed while loading');
         }
         this.models.set(lang, model);
@@ -318,10 +342,32 @@ export class KittenEngine implements TtsEngine {
     return task;
   }
 
+  /** Mini: creates the one session (idempotent; concurrent callers share the work). */
+  private ensureSharedSession(): Promise<ort.InferenceSession> {
+    if (this.sharedSession !== null) return Promise.resolve(this.sharedSession);
+    this.sharedLoading ??= this.createSharedSession().finally(() => {
+      this.sharedLoading = null;
+    });
+    return this.sharedLoading;
+  }
+
+  private async createSharedSession(): Promise<ort.InferenceSession> {
+    const epoch = this.epoch;
+    const session = await createSession(await readCachedBytes(onnxFile('en', 'mini'), this.cache));
+    if (epoch !== this.epoch) {
+      await session.release().catch(() => {});
+      throw engineError('cancelled', 'Engine disposed while loading');
+    }
+    this.sharedSession = session;
+    return session;
+  }
+
   private async loadLanguage(lang: Lang): Promise<LanguageModel> {
+    const variant = this.activeVariant;
+    const shared = variant === 'mini';
     const [modelBytesBuffer, voicesBuffer] = await Promise.all([
-      readCachedBytes(onnxFile(lang), this.cache),
-      readCachedBytes(voicesFile(lang), this.cache),
+      shared ? Promise.resolve(null) : readCachedBytes(onnxFile(lang, variant), this.cache),
+      readCachedBytes(voicesFile(lang, variant), this.cache),
     ]);
     const voices = new Map<string, Float32Array>();
     for (const [name, array] of readNpz(voicesBuffer)) {
@@ -330,11 +376,8 @@ export class KittenEngine implements TtsEngine {
       }
       voices.set(name, array.data);
     }
-    const session = await ort.InferenceSession.create(new Uint8Array(modelBytesBuffer), {
-      executionProviders: ['wasm'],
-      graphOptimizationLevel: 'all',
-    });
-    return { session, voices };
+    if (modelBytesBuffer === null) return { session: await this.ensureSharedSession(), voices, ownsSession: false };
+    return { session: await createSession(modelBytesBuffer), voices, ownsSession: true };
   }
 
   private report(progress: EngineProgress): void {
@@ -357,7 +400,7 @@ export class KittenEngine implements TtsEngine {
       }
       if (!this.loaded) throw engineError('cancelled', 'Engine disposed while loading');
     }
-    assertVoiceForLang(request.voice, request.lang);
+    assertVoiceForLang(request.voice, request.lang, this.activeVariant);
     const voice = model.voices.get(request.voice);
     if (voice === undefined) throw engineError('voice-mismatch', `Voice "${request.voice}" is not in the model`);
     const speed = clampSpeed(request.speed);
@@ -407,9 +450,14 @@ export class KittenEngine implements TtsEngine {
 
   async dispose(): Promise<void> {
     this.loaded = false;
+    this.epoch += 1;
     this.loadingLangs.clear();
-    const sessions = [...this.models.values()].map((model) => model.session);
+    // Mini's languages share one session: release each distinct session once.
+    const sessions = new Set<ort.InferenceSession>([...this.models.values()].map((model) => model.session));
+    if (this.sharedSession !== null) sessions.add(this.sharedSession);
     this.models.clear();
+    this.sharedSession = null;
+    this.sharedLoading = null;
     for (const session of sessions) {
       try {
         await session.release();
@@ -425,8 +473,17 @@ export class KittenEngine implements TtsEngine {
  * voice reading English (and the reverse) is the main quality failure mode, so this is enforced in
  * the engine rather than only in the picker UI.
  */
-export function assertVoiceForLang(voiceId: string, lang: Lang): void {
-  const info = getVoice(voiceId);
-  if (info === undefined) throw engineError('voice-mismatch', `Unknown voice "${voiceId}"`);
-  if (info.lang !== lang) throw engineError('voice-mismatch', `Voice "${voiceId}" is ${info.lang}, not ${lang}`);
+export function assertVoiceForLang(voiceId: string, lang: Lang, variant: ModelVariant = DEFAULT_MODEL_VARIANT): void {
+  const info = getVoice(voiceId, variant, lang);
+  if (info !== undefined) return;
+  const other = getVoice(voiceId, variant);
+  if (other === undefined) throw engineError('voice-mismatch', `Unknown voice "${voiceId}"`);
+  throw engineError('voice-mismatch', `Voice "${voiceId}" is ${other.lang}, not ${lang}`);
+}
+
+function createSession(bytes: ArrayBuffer): Promise<ort.InferenceSession> {
+  return ort.InferenceSession.create(new Uint8Array(bytes), {
+    executionProviders: ['wasm'],
+    graphOptimizationLevel: 'all',
+  });
 }

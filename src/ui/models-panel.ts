@@ -304,7 +304,11 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
     const [local, response] = await Promise.all([getLocalSettings(), requestControl('modelInventory')]);
     known = true;
     if (isModelInventoryResult(response)) {
-      inventory = response.inventory;
+      // Until the model picker exists (Task 5b) the panel manages the default (nano) pack only.
+      inventory = {
+        ...response.inventory,
+        variants: response.inventory.variants.filter((entry) => entry.variant === MODEL_VARIANT),
+      };
       apply({ type: 'inventory', installed: installed(), active: inventory.activeDownload });
       const anyInstalled = inventory.variants.some((entry) => entry.cached);
       if (anyInstalled !== local.modelDownloaded) await setLocalSettings({ modelDownloaded: anyInstalled });
