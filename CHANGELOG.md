@@ -4,6 +4,18 @@ All notable changes are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-12
+
+### Changed
+
+- Raised the WebAssembly thread pool cap from 4 to 8 on 8+ core CPUs (`min(8, cores - 2)`), cutting
+  Kitten TTS 2 Mini generation time by ~33% (34.9 s → 23.3 s per minute of speech on a 10-core
+  Apple Silicon Mac) and Nano by ~21% (7.3 s → 5.8 s).
+- Tightened the spec-based recommendation for Kitten TTS 2 Mini to require at least 6 WASM threads
+  (8+ cores in Chrome) and 8 GB memory, keeping Nano as the recommendation on smaller laptops.
+- System check speed tests now report the highest smooth playback speed (accounting for 1×
+  synthesis + WSOLA time-stretching).
+
 ## [1.1.0] - 2026-12-12
 
 ### Added

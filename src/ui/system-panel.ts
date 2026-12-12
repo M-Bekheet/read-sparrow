@@ -5,7 +5,7 @@
 
 import { isBenchmarkResult, isSystemInfoResult, type SystemInfo } from '../shared/control';
 import { getLocalSettings } from '../shared/settings';
-import { MODEL_CHOICES, describeRtf, engineLabel, recommendModel, rtfVerdict, verdictText } from '../shared/system-check';
+import { MODEL_CHOICES, describeRtf, engineLabel, recommendModel, rtfVerdict, smoothSpeedText, verdictText } from '../shared/system-check';
 import { requestControl } from './control-client';
 import { el } from './dom';
 
@@ -64,7 +64,7 @@ export function mountSystemPanel(root: HTMLElement, options: SystemPanelOptions 
         ),
         el('p', {
           class: 'hint',
-          text: `${verdictText(verdict)}${device === 'none' ? ' (Measured with the test engine.)' : ''}`,
+          text: `${[verdictText(verdict), smoothSpeedText(rtf)].filter(Boolean).join(' ')}${device === 'none' ? ' (Measured with the test engine.)' : ''}`,
         }),
       );
       announce(`${tested}: ${describeRtf(rtf)}`);

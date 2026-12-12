@@ -17,6 +17,30 @@ Development machine: Apple M1 Pro (10 cores, 16 GB), November 2026.
 Speeds above 1× add a WSOLA time-stretch of about 24 ms per 4.5 s of audio. Synthesis cost does
 not depend on the speed because the model always runs at 1×.
 
+## Kitten TTS 2 Mini & thread scaling (Chromium WASM, ORT 1.31.1)
+
+10-core Apple Silicon Mac, Chromium Worker, `onnxruntime-web@1.31.1`, cross-origin isolated.
+
+| Model | Threads | RTF | Compute per minute of speech |
+| --- | --- | --- | --- |
+| Mini (82M, int8) | 1 | 1.832 | 109.9 s |
+| Mini | 2 | 0.986 | 59.2 s |
+| Mini | 4 | 0.581 | 34.9 s |
+| Mini | 6 | 0.448 | 26.9 s |
+| Mini | **8** | **0.389** | **23.3 s** |
+| Mini | 9 | 0.457 | 27.4 s (E-core regression) |
+| Nano (17M, int8) | 1 | 0.281 | 16.9 s |
+| Nano | 4 | 0.122 | 7.3 s |
+| Nano | 6 | 0.105 | 6.3 s |
+| Nano | **8** | **0.097** | **5.8 s** |
+
+The pool is capped at 8 threads and leaves 2 cores free on CPUs with 8+ cores (`wasmThreadCount`:
+`min(8, cores - 2)`; 10 cores gives 8, avoiding the 9-thread E-core cliff).
+
+Synthesis always runs at 1× and WSOLA compresses the result, so the compute needed per second
+played is `RTF × speed`. The System check reports the highest speed as `0.9 / RTF` in 0.1 steps:
+Mini at 8 threads is smooth up to 2.3×, Nano up to 3×.
+
 ## Intelligibility
 
 Word error rate of Whisper-small transcribing a 30-sentence corpus per language (numbers, dates,

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Read Sparrow: Offline Text to Speech",
   "short_name": "Read Sparrow",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Read web pages and PDFs aloud in a natural voice that runs on your computer. Highlights each word. English and Spanish. No account.",
   "minimum_chrome_version": "126",
   "background": {

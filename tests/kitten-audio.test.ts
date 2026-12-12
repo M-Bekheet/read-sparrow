@@ -69,9 +69,8 @@ describe('Kitten output processing', () => {
     expect(applySpeed(base, 1)).toBe(base);
   });
 
-  it('uses up to four WASM threads only when cross-origin isolated', () => {
-    expect(wasmThreads(false, 16)).toBe(1);
-    expect(wasmThreads(true, 16)).toBe(4);
-    expect(wasmThreads(true, 2)).toBe(1);
+  it('uses up to eight WASM threads only when cross-origin isolated', () => {
+    for (const cores of [1, 2, 4, 6, 8, 10, 16]) expect(wasmThreads(false, cores)).toBe(1);
+    expect([1, 2, 4, 6, 8, 10, 16].map((cores) => wasmThreads(true, cores))).toEqual([1, 1, 3, 4, 6, 8, 8]);
   });
 });

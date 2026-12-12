@@ -1,6 +1,6 @@
 {
   "name": "read-sparrow",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "license": "GPL-3.0-or-later",
   "description": "Read Sparrow — private, local neural text-to-speech for web pages and PDFs (English and Spanish)",

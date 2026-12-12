@@ -6,7 +6,7 @@ import type { ControlResponse, SystemInfo } from '../src/shared/control';
 const state = vi.hoisted(() => ({
   local: { modelVariant: 'nano', modelDownloaded: false } as { modelVariant: ModelVariant; modelDownloaded: boolean },
   cached: { nano: false, mini: false } as Record<ModelVariant, boolean>,
-  system: { isolated: true, cores: 8, threads: 4, memoryGb: 8 } as SystemInfo,
+  system: { isolated: true, cores: 8, threads: 6, memoryGb: 8 } as SystemInfo,
   writes: [] as Array<Record<string, unknown>>,
   requests: [] as string[],
 }));
@@ -55,7 +55,7 @@ describe('models panel', () => {
   beforeEach(() => {
     state.local = { modelVariant: 'nano', modelDownloaded: false };
     state.cached = { nano: false, mini: false };
-    state.system = { isolated: true, cores: 8, threads: 4, memoryGb: 8 };
+    state.system = { isolated: true, cores: 8, threads: 6, memoryGb: 8 };
     state.writes = [];
     state.requests = [];
     root = document.createElement('div');
@@ -69,7 +69,7 @@ describe('models panel', () => {
     await panel.refresh();
     expect(state.requests).toEqual(expect.arrayContaining(['modelInventory', 'systemInfo']));
     expect(root.querySelector('[data-role="recommendation"]')?.textContent).toBe(
-      'Recommended for your device (4 CPU threads, 8 GB memory): higher voice quality while staying fast.',
+      'Recommended for your device (6 CPU threads, 8 GB memory): higher voice quality while staying fast.',
     );
     expect(radios(root).map((radio) => [radio.value, radio.checked])).toEqual([['nano', true], ['mini', false]]);
     const rows = [...root.querySelectorAll('.variant-row')];

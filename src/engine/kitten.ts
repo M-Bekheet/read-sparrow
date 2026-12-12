@@ -24,6 +24,7 @@
 import * as ort from 'onnxruntime-web/wasm';
 import { getVoice, type Lang } from '../shared/languages';
 import { clampSpeed } from '../shared/settings';
+import { wasmThreadCount } from '../shared/system-check';
 import {
   DEFAULT_MODEL_VARIANT,
   DownloadError,
@@ -81,9 +82,9 @@ function isCrossOriginIsolated(): boolean {
   return typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
 }
 
-/** Threads ORT may use: one core is left for audio and the page, at most 4 (measured plateau). */
+/** Threads ORT may use; the rule lives in `wasmThreadCount` (shared with the System check). */
 export function wasmThreads(isolated: boolean, cores: number): number {
-  return isolated ? Math.max(1, Math.min(4, cores - 1)) : 1;
+  return wasmThreadCount(isolated, cores);
 }
 
 /** One model call's output after the vendor's post-processing. */

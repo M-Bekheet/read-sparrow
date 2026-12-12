@@ -16,8 +16,9 @@ export const LANG_OVERRIDES: readonly LangOverride[] = ['auto', 'en', 'es'];
 
 export const MIN_SPEED = 0.5;
 /**
- * Highest speed the slider offers. Synthesis time scales with the audio produced, so a faster
- * speed does not make the engine fall behind (measured: the real-time factor is unchanged).
+ * Highest speed the slider offers. Synthesis always runs at 1× and WSOLA compresses the audio, so
+ * the compute needed per second played is rtf × speed: a slow machine falls behind at high speeds
+ * (see `maxSmoothSpeed` in system-check.ts).
  */
 export const MAX_SPEED = 3;
 export const SPEED_STEP = 0.1;

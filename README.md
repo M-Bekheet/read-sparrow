@@ -44,13 +44,13 @@ English and Spanish. The text of the pages and documents you listen to never lea
 | | Chrome (and other Chromium browsers such as Brave: best effort) | Firefox |
 | --- | --- | --- |
 | Minimum version | 126 | 140 (desktop; Android is not supported) |
-| Voice engine (CPU, WebAssembly) | up to 4 threads | **one thread** (Firefox does not isolate extension pages) |
+| Voice engine (CPU, WebAssembly) | up to 8 threads | **one thread** (Firefox does not isolate extension pages) |
 | Web pages | yes | yes |
 | PDFs from websites | yes (very large PDFs: after allowing that site once) | yes, after allowing that site once |
 | Local PDF files | toolbar click (allow local files once; Chrome's "Allow access to file URLs" must be on), or the reader's file picker / drag and drop | reader file picker / drag and drop |
 
-Measured on an Apple M-series Mac (10 cores): Chrome (4 threads) RTF 0.12, Firefox (1 thread)
-RTF 0.25 (time to generate speech divided by its length: lower is faster; below 1.0 keeps up with
+Measured on an Apple M-series Mac (10 cores): Chrome (8 threads) Nano RTF 0.10, Mini RTF 0.39
+(~23 s of compute per minute of speech, smooth up to ~2.3× speed), Firefox (1 thread) Nano RTF 0.25 (time to generate speech divided by its length: lower is faster; below 1.0 keeps up with
 playback). See [PERF.md](PERF.md). Windows and Linux are expected to behave the same way per the
 table above but have not been tested on real machines yet.
 

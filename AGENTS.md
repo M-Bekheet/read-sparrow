@@ -98,7 +98,7 @@ the chrome-API glue.
   (`abortLoad`) and resume from the IndexedDB-staged chunks (`model-downloads`).
 - Cross-origin isolation: the manifest sets COOP `same-origin` + COEP `require-corp` so the offscreen
   document and the engine worker get `SharedArrayBuffer`; ORT's WASM pool uses
-  `min(4, hardwareConcurrency - 1)` threads when isolated, 1 otherwise.
+  up to 8 threads when isolated (`wasmThreadCount` in `src/shared/system-check.ts`: `min(8, cores - 2)` from 8 cores, else `min(4, cores - 1)`), 1 otherwise.
 - ONNX Runtime WASM files (`ort-wasm-simd-threaded.{mjs,wasm}`, non-JSEP, 14.8 MB) are copied from
   `onnxruntime-web/dist` into `dist/ort/`; esbuild resolves `onnxruntime-web/wasm` with the
   `onnxruntime-web-use-extern-wasm` condition and `ort.env.wasm.wasmPaths` points at the extension
