@@ -69,6 +69,17 @@ const EXTRA = [
     note: 'Apache License 2.0 (same text as the phonemizer entry above).',
   },
   {
+    name: 'Kitten TTS 2 mini model weights and voices (downloaded at runtime, not bundled)',
+    how:
+      'KittenML/kitten-tts-2-mini: kitten_tts_2_mini.onnx and voices_{en,es}.npz, ' +
+      'fetched at run time (huggingface.co at a pinned revision, or this repository\'s copy on the ' +
+      '`models` branch, kitten-2-mini-8e89ae2/) after the user agrees to the download.',
+    license: 'Apache-2.0',
+    url: 'https://huggingface.co/KittenML/kitten-tts-2-mini',
+    textFrom: 'node_modules/phonemizer/LICENSE',
+    note: 'Apache License 2.0 (same text as the phonemizer entry above).',
+  },
+  {
     name: 'pdf.js standard fonts: Foxit (pdfjs/standard_fonts/Foxit*.pfb)',
     how: 'Copied unmodified from pdfjs-dist; used by the PDF reader for PDFs that do not embed Times, Courier, Symbol or Dingbats.',
     license: 'BSD-3-Clause',

@@ -80,3 +80,40 @@ export function recommendModel(system: SystemInfo): ModelRecommendation {
   }
   return { variant: 'nano', reason: `Recommended for your device (${memoryGb} GB memory): uses less RAM.` };
 }
+
+/**
+ * Specs of this browser as the playback document will see them, for pages that cannot ask the
+ * engine (the in-page player's first-run prompt). A web page is never cross-origin isolated, but
+ * the extension's playback document is on Chrome and never on Firefox, so isolation follows the
+ * build target; threads use the engine's own rule (`wasmThreads` in src/engine/kitten.ts).
+ */
+export function estimateLocalSystemInfo(
+  env: { hardwareConcurrency?: number; deviceMemory?: unknown } = typeof navigator === 'undefined' ? {} : navigator,
+  browser: 'chrome' | 'firefox' = __BROWSER__,
+): SystemInfo {
+  const cores = typeof env.hardwareConcurrency === 'number' && env.hardwareConcurrency > 0 ? env.hardwareConcurrency : 1;
+  const isolated = browser === 'chrome';
+  const memory = env.deviceMemory;
+  return {
+    isolated,
+    cores,
+    threads: isolated ? Math.max(1, Math.min(4, cores - 1)) : 1,
+    memoryGb: typeof memory === 'number' && Number.isFinite(memory) && memory > 0 ? memory : null,
+  };
+}
+
+/** Names and one-line descriptions of the two models, shared by every place that offers the choice. */
+export const MODEL_CHOICES: Record<ModelVariant, { name: string; short: string; detail: string; consent: string }> = {
+  nano: {
+    name: 'Kitten TTS 2 Nano',
+    short: 'Nano',
+    detail: 'Fast & lightweight · ~42 MB · 14 voices (10 EN, 4 ES)',
+    consent: 'Nano (42 MB, fast)',
+  },
+  mini: {
+    name: 'Kitten TTS 2 Mini',
+    short: 'Mini',
+    detail: 'Higher voice quality · ~95 MB · 24 voices (11 EN, 13 ES)',
+    consent: 'Mini (95 MB, higher quality)',
+  },
+};

@@ -1,13 +1,20 @@
 /**
- * The "Voice model" panel, shared by the options page and onboarding: what is on disk, and the
- * download with progress, cancel, resume and retry. Rendering follows the pure download state
- * machine in src/shared/download-state.ts; the work happens in the engine worker.
+ * The "Voice model" panel, shared by the options page and onboarding: which model to use, what is
+ * on disk, and the download with progress, cancel, resume and retry. Rendering follows the pure
+ * download state machine in src/shared/download-state.ts; the work happens in the engine worker.
  *
- * There is one model pack (Kitten TTS 2 nano, English + Spanish), so there is nothing to choose.
+ * Two model packs can be chosen: Kitten TTS 2 Nano (small, fast) and Mini (larger, higher quality).
+ * The choice is `local.modelVariant`; a spec-based recommendation (`recommendModel`) is shown next
+ * to it, and onboarding pre-selects it while no model is installed.
  */
 
-import { MODEL_VARIANT, modelBytes, type ModelVariant } from '../engine/download';
-import { isModelInventoryResult, type ModelDownloadEvent, type ModelInventory } from '../shared/control';
+import { DEFAULT_MODEL_VARIANT, modelBytes, type ModelVariant } from '../engine/download';
+import {
+  isModelInventoryResult,
+  isSystemInfoResult,
+  type ModelDownloadEvent,
+  type ModelInventory,
+} from '../shared/control';
 import {
   INITIAL_DOWNLOAD_STATE,
   describeDownload,
@@ -17,13 +24,17 @@ import {
   type DownloadState,
 } from '../shared/download-state';
 import { getLocalSettings, setLocalSettings } from '../shared/settings';
+import { MODEL_CHOICES, recommendModel, type ModelRecommendation } from '../shared/system-check';
 import { availableBytes, onModelDownload, requestControl } from './control-client';
 import { el, megabytes } from './dom';
 
 export interface ModelsPanelOptions {
-  /** Onboarding shows only the download, not the inventory row. */
+  /** Onboarding shows only the choice and the download, not the per-model disk rows. */
   compact?: boolean;
-  onChange?: (installed: boolean) => void;
+  /** `installed`: the selected model is on disk; `anyInstalled`: at least one model is. */
+  onChange?: (installed: boolean, anyInstalled: boolean) => void;
+  /** The user picked another model (already saved as `local.modelVariant`). */
+  onVariantChange?: (variant: ModelVariant) => void;
   announce?: (text: string, kind?: 'info' | 'error') => void;
   /** Opens the prefilled bug report (the page knows how to collect its diagnostics). */
   onReport?: () => void;
@@ -36,16 +47,23 @@ export interface ModelsPanel {
   destroy(): void;
 }
 
+type InventoryEntry = ModelInventory['variants'][number];
+
 export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions = {}): ModelsPanel {
   let inventory: ModelInventory | null = null;
   /** False until the first inventory answer (or failure): the panel shows "Checking…" until then. */
   let known = false;
   let download: DownloadState = INITIAL_DOWNLOAD_STATE;
-  let lastInstalled: boolean | null = null;
+  let lastChange = '';
   let tableKey = '';
+  let selectedVariant: ModelVariant = DEFAULT_MODEL_VARIANT;
+  let recommendation: ModelRecommendation | null = null;
+  let initialized = false;
+  let confirmDelete: ModelVariant | null = null;
   const announce = options.announce ?? (() => {});
 
-  const table = el('div', { class: 'variant-list', role: 'list' });
+  const recommendationHint = el('p', { class: 'hint recommendation', 'data-role': 'recommendation', hidden: true });
+  const table = el('div', { class: 'variant-list', role: 'radiogroup', 'aria-label': 'Voice model' });
   const progress = el('div', { class: 'progress', hidden: true }, el('div', { class: 'progress-fill' }));
   progress.setAttribute('role', 'progressbar');
   progress.setAttribute('aria-label', 'Voice model download progress');
@@ -64,18 +82,17 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
     progress,
     el('div', { class: 'row-actions' }, primary, secondary, report),
   );
-  const voices = el('p', { class: 'hint', 'data-role': 'voices' });
   const revision = el('p', { class: 'hint', 'data-role': 'revision' });
 
-  root.append(downloadBox);
-  if (options.compact !== true) root.append(table, voices, revision);
+  root.append(recommendationHint, table, downloadBox);
+  if (options.compact !== true) root.append(revision);
 
   function apply(event: DownloadEvent): void {
     download = reduceDownload(download, event);
     render();
   }
 
-  function installed(variant: ModelVariant = MODEL_VARIANT): boolean {
+  function installed(variant: ModelVariant = selectedVariant): boolean {
     return inventory?.variants.find((entry) => entry.variant === variant)?.cached === true;
   }
 
@@ -88,7 +105,19 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
     return entry === undefined ? modelBytes(variant) : Math.max(0, entry.bytes - entry.onDisk);
   }
 
-  async function startDownload(variant: ModelVariant = MODEL_VARIANT): Promise<void> {
+  /** Makes `variant` the active model: selection, storage, then the page's listener. */
+  async function select(variant: ModelVariant): Promise<void> {
+    if (variant === selectedVariant) return;
+    selectedVariant = variant;
+    render();
+    await setLocalSettings({ modelVariant: variant });
+    options.onVariantChange?.(variant);
+  }
+
+  async function startDownload(variant: ModelVariant = selectedVariant): Promise<void> {
+    // Downloading a model means the user wants to read with it: it becomes the active one.
+    if (variant !== selectedVariant) await select(variant);
+    else await setLocalSettings({ modelVariant: variant });
     apply({ type: 'start', variant });
     if (download.kind !== 'checking') return;
     apply({ type: 'space', neededBytes: bytesOf(variant), availableBytes: await availableBytes() });
@@ -102,7 +131,7 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
   }
 
   async function act(action: DownloadAction): Promise<void> {
-    const variant = 'variant' in download ? download.variant : MODEL_VARIANT;
+    const variant = 'variant' in download ? download.variant : selectedVariant;
     switch (action) {
       case 'download':
       case 'resume':
@@ -175,28 +204,29 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
       primary.hidden = false;
       primary.disabled = true;
       primary.dataset['action'] = '';
-      setText(primary, actionLabel('download', MODEL_VARIANT));
+      setText(primary, actionLabel('download', selectedVariant));
       secondary.hidden = true;
       progress.hidden = true;
       return;
     }
     primary.disabled = false;
+    // The box follows a running (or interrupted) download of any model, else the selected one.
     const focus: DownloadState =
       download.kind === 'absent' || download.kind === 'installed'
-        ? installed()
+        ? installed(selectedVariant)
           ? { kind: 'installed' }
           : { kind: 'absent' }
         : download;
     const view = describeDownload(focus);
-    const focusVariant = 'variant' in focus ? focus.variant : MODEL_VARIANT;
+    const focusVariant = 'variant' in focus ? focus.variant : selectedVariant;
     const live = focus.kind === 'downloading' ? 'off' : 'polite';
     if (statusText.getAttribute('aria-live') !== live) statusText.setAttribute('aria-live', live);
     setText(
       statusText,
       focus.kind === 'installed'
-        ? 'The voice model is installed. Reading works offline.'
+        ? `${MODEL_CHOICES[focusVariant].name} is installed. Reading works offline.`
         : focus.kind === 'absent'
-          ? `The voice (${megabytes(bytesOf(MODEL_VARIANT))}, English and Spanish) is not downloaded yet. It's a one-time download; after that, reading works offline.`
+          ? `${MODEL_CHOICES[focusVariant].name} (${megabytes(bytesOf(focusVariant))}, English and Spanish) is not downloaded yet. It's a one-time download; after that, reading works offline.`
           : view.text,
     );
     downloadBox.dataset['tone'] = view.tone;
@@ -215,57 +245,90 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
     report.hidden = !view.report;
 
     renderTable();
-    const nowInstalled = installed();
-    if (nowInstalled !== lastInstalled) {
-      lastInstalled = nowInstalled;
-      options.onChange?.(nowInstalled);
+    const nowInstalled = installed(selectedVariant);
+    const anyInstalled = inventory?.variants.some((entry) => entry.cached) === true;
+    const changeKey = `${nowInstalled}|${anyInstalled}`;
+    if (changeKey !== lastChange) {
+      lastChange = changeKey;
+      options.onChange?.(nowInstalled, anyInstalled);
     }
   }
 
   function renderTable(): void {
-    if (options.compact === true || inventory === null) return;
+    setText(recommendationHint, recommendation?.reason ?? '');
+    recommendationHint.hidden = recommendation === null;
+    if (inventory === null) return;
     // Progress events re-render the panel; rebuilding the rows each time would recreate the
-    // buttons under the pointer (hover and focus flicker). Rebuild only when a row changes.
+    // buttons under the pointer (hover and focus flicker). Rebuild only when a row changes. The
+    // selection is not part of the key: it is synced onto the existing radios, which keeps keyboard
+    // focus on the radio the user is arrowing through.
     const busy = download.kind === 'downloading' || download.kind === 'checking';
-    const key = JSON.stringify([inventory.variants, inventory.revision, busy, confirmDelete]);
-    if (key === tableKey) return;
-    tableKey = key;
-    table.replaceChildren(
-      ...inventory.variants.map((entry) => {
-        const variant = entry.variant;
-        const cached = entry.cached;
-        const label = el('span', { class: 'variant-name', text: 'Voice model (English and Spanish)' });
-        const state = el('span', {
+    const key = JSON.stringify([inventory.variants, busy, confirmDelete, recommendation?.variant ?? null]);
+    if (key !== tableKey) {
+      tableKey = key;
+      table.replaceChildren(...inventory.variants.map((entry) => buildRow(entry, busy)));
+      revision.textContent = `${inventory.variants
+        .map((entry) => `${MODEL_CHOICES[entry.variant].name} (KittenML, Apache-2.0) revision ${entry.revision.slice(0, 7)}`)
+        .join('; ')}.`;
+    }
+    for (const row of table.querySelectorAll<HTMLElement>('.variant-row')) {
+      const picked = row.dataset['variant'] === selectedVariant;
+      row.dataset['selected'] = String(picked);
+      const radio = row.querySelector<HTMLInputElement>('input[name="model-variant"]');
+      if (radio !== null && radio.checked !== picked) radio.checked = picked;
+    }
+  }
+
+  function buildRow(entry: InventoryEntry, busy: boolean): HTMLElement {
+    const variant = entry.variant;
+    const choice = MODEL_CHOICES[variant];
+    const radio = el('input', { type: 'radio', name: 'model-variant', value: variant });
+    radio.addEventListener('change', () => {
+      if (radio.checked) void select(variant);
+    });
+    const title = el(
+      'span',
+      { class: 'variant-name' },
+      choice.name,
+      recommendation?.variant === variant && el('span', { class: 'badge', text: 'Recommended' }),
+    );
+    const text = el('span', { class: 'variant-text' }, title, el('span', { class: 'variant-detail', text: choice.detail }));
+    if (options.compact !== true) {
+      text.append(
+        el('span', {
           class: 'variant-state',
-          text: cached
+          text: entry.cached
             ? `Installed · ${megabytes(entry.onDisk)} on disk`
             : entry.onDisk > 0
               ? `Partly stored · ${megabytes(entry.onDisk)}`
               : `Not downloaded · ${megabytes(entry.bytes)}`,
-        });
-        const actions = el('span', { class: 'row-actions' });
-        if (cached) {
-          const redownload = el('button', { type: 'button', class: 'button quiet', text: 'Redownload', 'data-variant-action': `redownload-${variant}` });
-          redownload.disabled = busy;
-          redownload.addEventListener('click', () => void redownloadVariant(variant));
-          const remove = el('button', { type: 'button', class: 'button quiet danger', text: confirmDelete === variant ? 'Click again to delete' : 'Delete', 'data-variant-action': `delete-${variant}` });
-          remove.disabled = busy;
-          remove.addEventListener('click', () => void deleteVariant(variant, remove));
-          actions.append(redownload, remove);
-        } else {
-          const get = el('button', { type: 'button', class: 'button quiet', text: 'Download', 'data-variant-action': `download-${variant}` });
-          get.disabled = busy;
-          get.addEventListener('click', () => void startDownload(variant));
-          actions.append(get);
-        }
-        return el('div', { class: 'variant-row', role: 'listitem' }, el('span', { class: 'variant-text' }, label, state), actions);
-      }),
-    );
-    voices.textContent = '14 natural voices: 10 US English, 4 Spanish.';
-    revision.textContent = `Kitten TTS 2 nano (KittenML, Apache-2.0), revision ${inventory.revision.slice(0, 7)}.`;
-  }
+        }),
+      );
+    }
+    const row = el('div', { class: 'variant-row', 'data-variant': variant }, el('label', { class: 'variant-pick' }, radio, text));
+    if (options.compact === true) return row;
 
-  let confirmDelete: ModelVariant | null = null;
+    const actions = el('span', { class: 'row-actions' });
+    if (entry.cached) {
+      const redownload = el('button', { type: 'button', class: 'button quiet', text: 'Redownload', 'data-variant-action': `redownload-${variant}` });
+      redownload.setAttribute('aria-label', `Redownload ${choice.name}`);
+      redownload.disabled = busy;
+      redownload.addEventListener('click', () => void redownloadVariant(variant));
+      const remove = el('button', { type: 'button', class: 'button quiet danger', text: confirmDelete === variant ? 'Click again to delete' : 'Delete', 'data-variant-action': `delete-${variant}` });
+      remove.setAttribute('aria-label', `Delete ${choice.name}`);
+      remove.disabled = busy;
+      remove.addEventListener('click', () => void deleteVariant(variant, remove));
+      actions.append(redownload, remove);
+    } else {
+      const get = el('button', { type: 'button', class: 'button quiet', text: 'Download', 'data-variant-action': `download-${variant}` });
+      get.setAttribute('aria-label', `Download ${choice.name}`);
+      get.disabled = busy;
+      get.addEventListener('click', () => void startDownload(variant));
+      actions.append(get);
+    }
+    row.append(actions);
+    return row;
+  }
 
   async function deleteVariant(variant: ModelVariant, button: HTMLButtonElement): Promise<void> {
     // Two-step confirmation inside the page (no confirm() dialogs in extension UIs).
@@ -301,16 +364,25 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
   }
 
   async function refresh(): Promise<void> {
-    const [local, response] = await Promise.all([getLocalSettings(), requestControl('modelInventory')]);
+    const [local, response, systemResponse] = await Promise.all([
+      getLocalSettings(),
+      requestControl('modelInventory'),
+      requestControl('systemInfo'),
+    ]);
     known = true;
+    recommendation = isSystemInfoResult(systemResponse) ? recommendModel(systemResponse.system) : null;
+    const anyInstalled = isModelInventoryResult(response) && response.inventory.variants.some((entry) => entry.cached);
+    // Settings always shows the stored choice. Onboarding follows it too, except on a first run
+    // (nothing installed yet), where the recommendation for this device is pre-selected; it is
+    // saved when the user starts the download or picks a model.
+    if (options.compact !== true || !initialized) {
+      selectedVariant =
+        options.compact === true && !anyInstalled && recommendation !== null ? recommendation.variant : local.modelVariant;
+    }
+    initialized = true;
     if (isModelInventoryResult(response)) {
-      // Until the model picker exists (Task 5b) the panel manages the default (nano) pack only.
-      inventory = {
-        ...response.inventory,
-        variants: response.inventory.variants.filter((entry) => entry.variant === MODEL_VARIANT),
-      };
-      apply({ type: 'inventory', installed: installed(), active: inventory.activeDownload });
-      const anyInstalled = inventory.variants.some((entry) => entry.cached);
+      inventory = response.inventory;
+      apply({ type: 'inventory', installed: installed(selectedVariant), active: inventory.activeDownload });
       if (anyInstalled !== local.modelDownloaded) await setLocalSettings({ modelDownloaded: anyInstalled });
     } else if (!response.ok) {
       announce(response.error, 'error');
@@ -323,7 +395,7 @@ export function mountModelsPanel(root: HTMLElement, options: ModelsPanelOptions 
   return {
     refresh,
     startDownload: () => void startDownload(),
-    isInstalled: () => installed(),
+    isInstalled: () => installed(selectedVariant),
     destroy: off,
   };
 }

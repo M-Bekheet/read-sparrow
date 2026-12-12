@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SystemInfo } from '../src/shared/control';
-import { describeRtf, engineLabel, recommendModel, rtfVerdict, verdictText } from '../src/shared/system-check';
+import { describeRtf, engineLabel, estimateLocalSystemInfo, recommendModel, rtfVerdict, verdictText } from '../src/shared/system-check';
 
 describe('system check copy', () => {
   it('describes the real-time factor as a minute of speech', () => {
@@ -65,5 +65,27 @@ describe('recommendModel', () => {
     expect(recommendModel(system({ threads: 3 })).variant).toBe('nano');
     expect(recommendModel(system({ memoryGb: 7.5 })).variant).toBe('nano');
     expect(recommendModel(system({ threads: 4, memoryGb: 8 })).variant).toBe('mini');
+  });
+});
+
+describe('estimateLocalSystemInfo', () => {
+  it('follows the engine thread rule on Chrome and reports known memory', () => {
+    expect(estimateLocalSystemInfo({ hardwareConcurrency: 8, deviceMemory: 8 }, 'chrome')).toEqual({
+      isolated: true,
+      cores: 8,
+      threads: 4,
+      memoryGb: 8,
+    });
+    expect(estimateLocalSystemInfo({ hardwareConcurrency: 2 }, 'chrome')).toMatchObject({ threads: 1, memoryGb: null });
+  });
+
+  it('is single-threaded on Firefox, so it recommends nano', () => {
+    const system = estimateLocalSystemInfo({ hardwareConcurrency: 16, deviceMemory: 8 }, 'firefox');
+    expect(system).toMatchObject({ isolated: false, threads: 1 });
+    expect(recommendModel(system).variant).toBe('nano');
+  });
+
+  it('survives missing or junk values', () => {
+    expect(estimateLocalSystemInfo({ deviceMemory: 'x' }, 'chrome')).toEqual({ isolated: true, cores: 1, threads: 1, memoryGb: null });
   });
 });

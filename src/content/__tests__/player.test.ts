@@ -204,7 +204,7 @@ describe('Player', () => {
     click(page, shadow.querySelector('[data-action="selectText"]'));
     click(page, shadow.querySelector('[data-action="backToReading"]'));
     expect(actions).toEqual([
-      { type: 'consent' },
+      { type: 'consent', variant: 'nano' },
       { type: 'retry' },
       { type: 'readAgain' },
       { type: 'readWholePage' },
@@ -264,6 +264,62 @@ describe('Player', () => {
     );
     expect(voices).toEqual(['sofia', 'elena', 'pablo', 'mateo']);
     expect(textOf(toolbarButtons()[3] ?? null)).toBe('ES · Sofia');
+  });
+
+  it('lists the Mini voices: Diana in English, Lucia first and cross-lingual voices under "More voices" in Spanish', () => {
+    const items = () =>
+      [...player.shadowRoot.querySelectorAll<HTMLElement>('[data-voice]')].map((item) => item.dataset['voice']);
+    click(page, toolbarButtons()[3] ?? null);
+    player.render(view({ modelVariant: 'mini' }));
+    expect(items()).toContain('diana');
+    expect(items()).toHaveLength(11);
+
+    player.render(view({ modelVariant: 'mini', lang: 'es', langOverride: 'es', voiceByLang: { en: 'eleanor', es: 'lucia' } }));
+    expect(items()).toEqual(['lucia', 'carmen', 'javier', 'diego']);
+    expect(textOf(toolbarButtons()[3] ?? null)).toBe('ES · Lucia');
+    const more = player.shadowRoot.querySelector<HTMLElement>('[data-role="more"]');
+    expect(more?.hidden).toBe(false);
+    click(page, more);
+    expect(items()).toHaveLength(13);
+    expect(items()).toContain('eleanor');
+  });
+
+  it('falls back to the active model\'s default when the stored voice belongs to the other model', () => {
+    click(page, toolbarButtons()[3] ?? null);
+    // `lucia` is a Mini voice: under Nano the Spanish default (Sofia) is marked instead.
+    player.render(view({ lang: 'es', langOverride: 'es', voiceByLang: { en: 'eleanor', es: 'lucia' } }));
+    expect(player.shadowRoot.querySelector('[data-voice="sofia"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(textOf(toolbarButtons()[3] ?? null)).toBe('ES · Sofia');
+  });
+
+  it('offers a Nano/Mini choice in the consent prompt and sends the chosen model', () => {
+    player.render(
+      view({
+        state: 'downloadConsent',
+        showConsent: true,
+        downloadSizeBytes: 42 * 1_000_000,
+        recommendedModel: { variant: 'mini', reason: 'Recommended for your device (4 CPU threads, 8 GB memory): higher voice quality while staying fast.' },
+      }),
+    );
+    const area = player.shadowRoot.querySelector('[data-area="consent"]');
+    const pills = [...player.shadowRoot.querySelectorAll<HTMLElement>('[data-consent-model]')];
+    expect(pills.map((pill) => textOf(pill))).toEqual(['Nano (42 MB, fast)', 'Mini (95 MB, higher quality)Recommended']);
+    expect(textOf(area)).toContain('Recommended for your device (4 CPU threads, 8 GB memory)');
+    // The active model (nano) is pre-selected; the recommendation is only a hint.
+    expect(pills.map((pill) => pill.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+
+    click(page, pills[1] ?? null);
+    const after = [...player.shadowRoot.querySelectorAll<HTMLElement>('[data-consent-model]')];
+    expect(after.map((pill) => pill.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+    click(page, player.shadowRoot.querySelector('[data-action="consent"]'));
+    expect(actions).toEqual([{ type: 'consent', variant: 'mini' }]);
+  });
+
+  it('sends the active model when the user does not pick one in the consent prompt', () => {
+    player.render(view({ state: 'downloadConsent', showConsent: true }));
+    expect(textOf(player.shadowRoot.querySelector('[data-area="consent"]'))).not.toContain('Recommended');
+    click(page, player.shadowRoot.querySelector('[data-action="consent"]'));
+    expect(actions).toEqual([{ type: 'consent', variant: 'nano' }]);
   });
 
   it('debounces speed changes and sends only the final value (AC-SP-2)', () => {

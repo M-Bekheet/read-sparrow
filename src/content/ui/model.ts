@@ -6,9 +6,11 @@
  * "what is visible right now" rules testable without a DOM.
  */
 
-import { getVoice, type Lang } from '../../shared/languages';
+import type { ModelVariant } from '../../engine/download';
+import { getVoice, normalizeVoiceForLang, type Lang } from '../../shared/languages';
 import type { PlaybackError, PlaybackState } from '../../shared/messages';
 import { clampSpeed, type LangOverride, type PlayerPosition } from '../../shared/settings';
+import type { ModelRecommendation } from '../../shared/system-check';
 import { downloadRateText } from '../../shared/rate';
 
 export { downloadRateText };
@@ -45,6 +47,10 @@ export interface PlayerViewInput {
   lang: Lang;
   langOverride: LangOverride;
   voiceByLang: Record<Lang, string>;
+  /** The active model, whose voices the picker lists (default nano). */
+  modelVariant?: ModelVariant;
+  /** Spec-based suggestion shown in the first-run prompt; null/omitted shows none. */
+  recommendedModel?: ModelRecommendation | null;
   speed: number;
   autoScrollPaused: boolean;
   theme: PlayerTheme;
@@ -80,6 +86,8 @@ export interface PlayerView {
   lang: Lang;
   langOverride: LangOverride;
   voiceByLang: Record<Lang, string>;
+  modelVariant: ModelVariant;
+  recommendedModel: ModelRecommendation | null;
   theme: PlayerTheme;
   minimized: boolean;
   ratingPrompt: boolean;
@@ -119,13 +127,13 @@ export function downloadProgressText(loaded: number, total: number, bytesPerSeco
   return `Downloading the voice, ${loadedMb} of ${totalMb} MB${rate === '' ? '' : ` · ${rate}`}`;
 }
 
-export function voiceLabelOf(lang: Lang, voiceId: string): string {
-  const voice = getVoice(voiceId);
+export function voiceLabelOf(lang: Lang, voiceId: string, variant: ModelVariant = 'nano'): string {
+  const voice = getVoice(voiceId, variant, lang);
   return `${lang.toUpperCase()} · ${voice?.label ?? voiceId}`;
 }
 
-export function voiceAriaLabelOf(lang: Lang, voiceId: string): string {
-  const voice = getVoice(voiceId);
+export function voiceAriaLabelOf(lang: Lang, voiceId: string, variant: ModelVariant = 'nano'): string {
+  const voice = getVoice(voiceId, variant, lang);
   const language = lang === 'es' ? 'Spanish' : 'English';
   return `Voice and language: ${language}, ${voice?.label ?? voiceId}`;
 }
@@ -185,7 +193,8 @@ export function defaultBubblePosition(
 
 export function buildPlayerView(input: PlayerViewInput): PlayerView {
   const speed = clampSpeed(input.speed);
-  const voice = input.voiceByLang[input.lang];
+  const variant = input.modelVariant ?? 'nano';
+  const voice = normalizeVoiceForLang(input.voiceByLang[input.lang], input.lang, variant);
   const busy = input.state === 'loadingModel' || input.state === 'buffering';
   const playing =
     input.state === 'playing' ||
@@ -223,13 +232,15 @@ export function buildPlayerView(input: PlayerViewInput): PlayerView {
     stopped: input.stopped,
     noContent: input.noContent,
     backToReading: input.autoScrollPaused,
-    voiceLabel: voiceLabelOf(input.lang, voice),
-    voiceAriaLabel: voiceAriaLabelOf(input.lang, voice),
+    voiceLabel: voiceLabelOf(input.lang, voice, variant),
+    voiceAriaLabel: voiceAriaLabelOf(input.lang, voice, variant),
     speed,
     speedLabel: formatSpeed(speed),
     lang: input.lang,
     langOverride: input.langOverride,
     voiceByLang: input.voiceByLang,
+    modelVariant: variant,
+    recommendedModel: input.recommendedModel ?? null,
     theme: input.theme,
     minimized: input.minimized,
     ratingPrompt: input.ratingPrompt === true,

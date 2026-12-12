@@ -9,7 +9,9 @@
  * to chrome.storage (options pages have it).
  */
 
+import type { ModelVariant } from '../engine/download';
 import { selectableVoices, curatedVoices, type Lang } from '../shared/languages';
+import { MODEL_CHOICES } from '../shared/system-check';
 import { DONATE_URL, PORTFOLIO_URL, PRIVACY_URL, PRODUCT_NAME, REPO_URL } from '../shared/brand';
 import { CONTACT_REASONS, contactUrl, type ContactReason } from '../shared/feedback';
 import {
@@ -19,6 +21,7 @@ import {
   getSyncSettings,
   isHighlightStyle,
   isLangOverride,
+  resolveVoice,
   setLocalSettings,
   setSyncSettings,
   type IdleUnloadMinutes,
@@ -93,11 +96,11 @@ function wirePages(): void {
 
 // --- reading ---------------------------------------------------------------------------------
 
-function fillVoiceSelect(select: HTMLSelectElement, lang: Lang): void {
-  const curated = new Set(curatedVoices(lang).map((voice) => voice.id));
+function fillVoiceSelect(select: HTMLSelectElement, lang: Lang, variant: ModelVariant): void {
+  const curated = new Set(curatedVoices(lang, variant).map((voice) => voice.id));
   const main = el('optgroup', { label: 'Recommended' });
   const more = el('optgroup', { label: 'More voices' });
-  for (const voice of selectableVoices(lang)) {
+  for (const voice of selectableVoices(lang, variant)) {
     const option = el('option', { value: voice.id, text: `${voice.label} (${voice.description})` });
     (curated.has(voice.id) ? main : more).append(option);
   }
@@ -108,15 +111,23 @@ async function renderReading(): Promise<void> {
   const [sync, local] = await Promise.all([getSyncSettings(), getLocalSettings()]);
   const lang = byId<HTMLSelectElement>('lang');
   if (lang !== null) lang.value = sync.langOverride;
+  const variant = local.modelVariant;
+  const voiceFor = (code: Lang): string => resolveVoice(sync, code, variant);
   for (const code of ['en', 'es'] as const) {
     const select = byId<HTMLSelectElement>(`voice-${code}`);
-    if (select !== null) select.value = sync.voiceByLang[code];
+    if (select === null) continue;
+    // The lists differ per model (Mini has Diana and other Spanish voices); rebuild on a switch.
+    if (select.dataset['variant'] !== variant) {
+      fillVoiceSelect(select, code, variant);
+      select.dataset['variant'] = variant;
+    }
+    select.value = voiceFor(code);
   }
   const voiceLabel = (code: Lang): string =>
-    selectableVoices(code).find((voice) => voice.id === sync.voiceByLang[code])?.label ?? sync.voiceByLang[code];
+    selectableVoices(code, variant).find((voice) => voice.id === voiceFor(code))?.label ?? voiceFor(code);
   const voices = byId('voices');
   if (voices !== null) {
-    voices.textContent = `Reading English with ${voiceLabel('en')} and Spanish with ${voiceLabel('es')}. You can also switch voices in the player.`;
+    voices.textContent = `${MODEL_CHOICES[variant].name}: reading English with ${voiceLabel('en')} and Spanish with ${voiceLabel('es')}. You can also switch voices in the player.`;
   }
   const speed = byId<HTMLInputElement>('speed');
   if (speed !== null) speed.value = String(clampSpeed(sync.speed));
@@ -208,7 +219,6 @@ function wireReading(): void {
   for (const code of ['en', 'es'] as const) {
     const select = byId<HTMLSelectElement>(`voice-${code}`);
     if (select === null) continue;
-    fillVoiceSelect(select, code);
     select.addEventListener('change', () => {
       void (async () => {
         const sync = await getSyncSettings();
@@ -359,7 +369,17 @@ function main(): void {
   const modelsRoot = byId('models-panel');
   const system = systemRoot === null ? null : mountSystemPanel(systemRoot, { announce });
   void system?.refresh();
-  const models = modelsRoot === null ? null : mountModelsPanel(modelsRoot, { announce, onReport: () => openIssue('bug') });
+  const models =
+    modelsRoot === null
+      ? null
+      : mountModelsPanel(modelsRoot, {
+          announce,
+          onReport: () => openIssue('bug'),
+          onVariantChange: (variant) => {
+            void renderReading();
+            announce(`${MODEL_CHOICES[variant].name} selected.`);
+          },
+        });
 
   async function refreshModels(): Promise<void> {
     await models?.refresh();
@@ -371,6 +391,10 @@ function main(): void {
   // Another tab (or the player) changed a preference: show it.
   chrome.storage.onChanged.addListener((_changes, area) => {
     if (area === 'sync') void renderReading();
+  });
+  // The model was switched elsewhere (the player's first-run prompt): refresh the voice lists.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && 'modelVariant' in changes) void renderReading();
   });
 }
 

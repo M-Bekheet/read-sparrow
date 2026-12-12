@@ -213,6 +213,17 @@ export function onSyncSettingsChanged(
   return () => chrome.storage.onChanged.removeListener(listener);
 }
 
+/** Subscribes to changes of the chosen voice model (`local.modelVariant`); returns an unsubscribe function. */
+export function onModelVariantChanged(handler: (variant: ModelVariant) => void): () => void {
+  if (!hasStorage('local')) return () => {};
+  const listener = (changes: Record<string, chrome.storage.StorageChange>, areaName: string): void => {
+    if (areaName !== 'local' || !('modelVariant' in changes)) return;
+    handler(normalizeModelVariant(changes['modelVariant']?.newValue));
+  };
+  chrome.storage.onChanged.addListener(listener);
+  return () => chrome.storage.onChanged.removeListener(listener);
+}
+
 /** Resolves the language to synthesize with, honouring the manual override. */
 export function resolveLang(override: LangOverride, detected: Lang): Lang {
   return override === 'auto' ? detected : override;

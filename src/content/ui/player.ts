@@ -8,11 +8,13 @@
  */
 
 import {
-  LANGUAGES,
   curatedVoices,
   moreVoices,
+  normalizeVoiceForLang,
   type VoiceInfo,
 } from '../../shared/languages';
+import { MODEL_VARIANTS, type ModelVariant } from '../../engine/download';
+import { MODEL_CHOICES } from '../../shared/system-check';
 import type { LangOverride, PlayerPosition } from '../../shared/settings';
 import { MAX_SPEED, MIN_SPEED, SPEED_STEP } from '../../shared/settings';
 import { DebouncedValue } from './debounce';
@@ -25,6 +27,7 @@ import {
   clampBubblePosition,
   clampPlayerLeft,
   defaultBubblePosition,
+  consentPrompt,
   formatSpeed,
   stateAnnouncement,
   type PlayerView,
@@ -44,7 +47,8 @@ export type PlayerAction =
   | { type: 'setSpeed'; speed: number }
   | { type: 'setLangOverride'; langOverride: LangOverride }
   | { type: 'stop' }
-  | { type: 'consent' }
+  /** Accept the download of `variant` (the model chosen in the prompt). */
+  | { type: 'consent'; variant: ModelVariant }
   | { type: 'decline' }
   | { type: 'cancelDownload' }
   | { type: 'openSettings' }
@@ -113,6 +117,8 @@ export class Player {
   private readonly status: HTMLElement;
   private readonly consentText: HTMLElement;
   private readonly consentArea: HTMLElement;
+  private readonly consentChoices: HTMLElement;
+  private readonly consentHint: HTMLElement;
   private readonly ratingArea: HTMLElement;
   private readonly downloadArea: HTMLElement;
   private readonly progressFill: HTMLElement;
@@ -133,6 +139,9 @@ export class Player {
   private mounted = false;
   private openMenu: 'voice' | 'speed' | null = null;
   private moreVoices = false;
+  /** The model picked in the consent prompt; null until the user picks (then the active one counts). */
+  private consentVariant: ModelVariant | null = null;
+  private consentSignature = '';
   private voiceSignature = '';
   private lastAnnouncement = '';
   private mediaQuery: MediaQueryList | null = null;
@@ -233,10 +242,16 @@ export class Player {
     this.consentText = this.element('span');
     const consentArea = this.element('div', 'area strong');
     consentArea.dataset['area'] = 'consent';
+    this.consentChoices = this.element('div', 'consent-choices');
+    this.consentChoices.setAttribute('role', 'radiogroup');
+    this.consentChoices.setAttribute('aria-label', 'Voice model');
+    this.consentHint = this.element('span', 'consent-hint');
     consentArea.append(
       this.consentText,
+      this.consentChoices,
       this.actionButton('consent', 'Download', 'primary'),
       this.actionButton('decline', 'Cancel'),
+      this.consentHint,
     );
     this.consentArea = consentArea;
 
@@ -495,8 +510,7 @@ export class Player {
     this.speedButton.setAttribute('aria-label', `Speed: ${view.speedLabel}`);
     this.speedButton.title = `Speed: ${view.speedLabel}`;
 
-    this.consentText.textContent = view.consentText;
-    this.consentArea.hidden = !view.showConsent;
+    this.renderConsent(view);
 
     this.downloadArea.hidden = view.downloadText === null;
     if (view.downloadText !== null) {
@@ -740,6 +754,16 @@ export class Player {
     const target = event.target instanceof Element ? event.target : null;
     if (target === null) return;
 
+    const consentModel = target.closest<HTMLElement>('[data-consent-model]');
+    if (consentModel !== null) {
+      const picked = consentModel.dataset['consentModel'];
+      if (MODEL_VARIANTS.some((variant) => variant === picked)) {
+        this.consentVariant = picked as ModelVariant;
+        if (this.view !== null) this.renderConsent(this.view);
+      }
+      return;
+    }
+
     const voiceOption = target.closest<HTMLElement>('[data-voice]');
     if (voiceOption !== null && voiceOption.dataset['voice'] !== undefined) {
       this.onAction({ type: 'setVoice', voice: voiceOption.dataset['voice'] });
@@ -785,7 +809,7 @@ export class Player {
         break;
       case 'consent':
         this.closeMenus();
-        this.onAction({ type: 'consent' });
+        this.onAction({ type: 'consent', variant: this.consentVariant ?? this.view?.modelVariant ?? 'nano' });
         break;
       case 'decline':
         this.closeMenus();
@@ -932,12 +956,46 @@ export class Player {
     this.speedButton.setAttribute('aria-expanded', 'false');
   }
 
+  /** The first-run prompt: the question, a Nano/Mini choice with the device recommendation, Download. */
+  private renderConsent(view: PlayerView): void {
+    this.consentArea.hidden = !view.showConsent;
+    if (!view.showConsent) {
+      this.consentVariant = null;
+      return;
+    }
+    const chosen = this.consentVariant ?? view.modelVariant;
+    // The controller's size is for the model it proposes; the pills carry the sizes of both.
+    this.consentText.textContent = chosen === view.modelVariant ? view.consentText : consentPrompt();
+    const recommended = view.recommendedModel;
+    this.consentHint.hidden = recommended === null;
+    this.consentHint.textContent = recommended === null ? '' : recommended.reason;
+
+    const signature = [chosen, recommended?.variant ?? ''].join('|');
+    if (signature === this.consentSignature) return;
+    this.consentSignature = signature;
+    const focused = this.shadow.activeElement instanceof HTMLElement ? this.shadow.activeElement.dataset['consentModel'] : undefined;
+    this.consentChoices.replaceChildren(
+      ...MODEL_VARIANTS.map((variant) => {
+        const pill = this.element('button', 'pill');
+        pill.type = 'button';
+        pill.dataset['consentModel'] = variant;
+        pill.setAttribute('role', 'radio');
+        pill.setAttribute('aria-checked', String(variant === chosen));
+        pill.append(this.text('span', MODEL_CHOICES[variant].consent));
+        if (recommended?.variant === variant) pill.append(this.element('span', 'pill-badge', 'Recommended'));
+        return pill;
+      }),
+    );
+    if (focused !== undefined) this.consentChoices.querySelector<HTMLElement>(`[data-consent-model="${focused}"]`)?.focus();
+  }
+
   private voiceSignatureFor(view: PlayerView): string {
     return [
       view.lang,
       view.langOverride,
       view.voiceByLang.en,
       view.voiceByLang.es,
+      view.modelVariant,
       this.moreVoices ? 'more' : 'less',
     ].join('|');
   }
@@ -956,15 +1014,15 @@ export class Player {
         ? this.shadow.activeElement.dataset['voice']
         : undefined;
 
-    const current = view.voiceByLang[view.lang] ?? LANGUAGES[view.lang].defaultVoice;
-    const voices: VoiceInfo[] = curatedVoices(view.lang);
-    if (this.moreVoices) voices.push(...moreVoices(view.lang));
+    const current = normalizeVoiceForLang(view.voiceByLang[view.lang], view.lang, view.modelVariant);
+    const voices: VoiceInfo[] = curatedVoices(view.lang, view.modelVariant);
+    if (this.moreVoices) voices.push(...moreVoices(view.lang, view.modelVariant));
 
     this.voiceList.replaceChildren(
       ...voices.map((voice) => this.voiceMenuItem(voice, voice.id === current)),
     );
 
-    const hasMore = moreVoices(view.lang).length > 0;
+    const hasMore = moreVoices(view.lang, view.modelVariant).length > 0;
     this.moreButton.hidden = !hasMore;
     this.moreButton.textContent = this.moreVoices ? 'Fewer voices' : 'More voices';
 

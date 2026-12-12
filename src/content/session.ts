@@ -25,11 +25,13 @@ import type {
   StateMessage,
 } from '../shared/messages';
 import { createSessionId } from '../shared/ids';
+import { estimateLocalSystemInfo, recommendModel, type ModelRecommendation } from '../shared/system-check';
 import { OPEN_OPTIONS_CHANNEL } from '../shared/control';
 import { browserVersion, issueUrl, isSuccessfulSession, shouldShowRatingPrompt, storeUrl } from '../shared/feedback';
 import {
   clampSpeed,
   getLocalSettings,
+  onModelVariantChanged,
   onSyncSettingsChanged,
   setLocalSettings,
   setSyncSettings,
@@ -198,6 +200,9 @@ export class Session {
   private offEvent: (() => void) | null = null;
   private offDisconnect: (() => void) | null = null;
   private offSettings: (() => void) | null = null;
+  private offVariant: (() => void) | null = null;
+  /** Spec-based model suggestion for the first-run prompt, computed once from this browser's specs. */
+  private readonly recommendedModel: ModelRecommendation = recommendModel(estimateLocalSystemInfo());
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: SessionOptions) {
@@ -251,6 +256,12 @@ export class Session {
     this.offDisconnect = this.transport.onDisconnect(() => this.teardown({ notify: false }));
     // Settings changed in the options page or another tab apply to this live session too.
     this.offSettings = onSyncSettingsChanged((settings) => this.applyExternalSettings(settings));
+    // Switching Nano ↔ Mini in Settings changes which voices the picker lists.
+    this.offVariant = onModelVariantChanged((variant) => {
+      if (variant === this.settings.local.modelVariant) return;
+      this.settings.local = { ...this.settings.local, modelVariant: variant };
+      this.render();
+    });
 
     // Extract before any of our DOM exists, so page work never sees the player host.
     const prepared = this.prepare(from ?? selectionStart(this.document));
@@ -339,6 +350,8 @@ export class Session {
     this.offDisconnect = null;
     this.offSettings?.();
     this.offSettings = null;
+    this.offVariant?.();
+    this.offVariant = null;
     this.transport.close();
 
     this.seek.detach();
@@ -614,7 +627,9 @@ export class Session {
       case 'consent':
         this.consent = false;
         this.consentAnswered = true;
-        this.send({ type: 'consentDownload' });
+        // The model picked in the prompt becomes the active one (the controller saves it too).
+        this.settings.local = { ...this.settings.local, modelVariant: action.variant };
+        this.send({ type: 'consentDownload', variant: action.variant });
         this.render();
         break;
       case 'decline':
@@ -770,7 +785,7 @@ export class Session {
    * root that automation cannot click). Same action the button dispatches.
    */
   consentToDownload(): void {
-    if (this.active) this.handlePlayerAction({ type: 'consent' });
+    if (this.active) this.handlePlayerAction({ type: 'consent', variant: this.settings.local.modelVariant });
   }
 
   /** The player's Cancel during the model download (test hook and keyboard path). */
@@ -790,13 +805,14 @@ export class Session {
 
   private updateVoice(voice: string): void {
     const lang = this.activeLang();
-    const resolved = normalizeVoiceForLang(voice, lang);
+    const variant = this.settings.local.modelVariant;
+    const resolved = normalizeVoiceForLang(voice, lang, variant);
     if (this.settings.sync.voiceByLang[lang] === resolved) return;
     const voiceByLang = { ...this.settings.sync.voiceByLang, [lang]: resolved };
     this.settings.sync = { ...this.settings.sync, voiceByLang };
     this.persistSync({ voiceByLang });
     this.send({ type: 'setVoice', voice: resolved });
-    const label = getVoice(resolved)?.label ?? resolved;
+    const label = getVoice(resolved, variant, lang)?.label ?? resolved;
     // `flashNotice` renders, and the player announces the new notice through its live region.
     this.flashNotice(`Voice changed to ${label}`);
   }
@@ -1152,6 +1168,8 @@ export class Session {
       lang: this.activeLang(),
       langOverride: this.settings.sync.langOverride,
       voiceByLang: this.settings.sync.voiceByLang,
+      modelVariant: this.settings.local.modelVariant,
+      recommendedModel: this.recommendedModel,
       speed: this.settings.sync.speed,
       autoScrollPaused: this.autoScrollPaused,
       theme: this.theme,

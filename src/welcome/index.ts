@@ -63,9 +63,10 @@ function main(): void {
           compact: true,
           announce,
           onReport: () => openIssue('bug'),
-          onChange: (installed) => {
-            // One filled button per step: Download while the model is missing (Skip is secondary),
-            // then Next once it is installed.
+          onChange: (selectedInstalled, anyInstalled) => {
+            // One filled button per step: Download while no model is installed (Skip is secondary),
+            // then Next once the selected (or any) model is.
+            const installed = selectedInstalled || anyInstalled;
             if (next !== null) {
               next.textContent = installed ? 'Next' : 'Skip for now';
               next.classList.toggle('quiet', !installed);

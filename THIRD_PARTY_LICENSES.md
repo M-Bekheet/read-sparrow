@@ -12,6 +12,7 @@ The extension as a whole is distributed under GPL-3.0-or-later (see `LICENSE`).
 | [eSpeak NG](https://github.com/espeak-ng/espeak-ng) | GPL-3.0-or-later | Compiled to WebAssembly inside the phonemizer package (English pronunciation only). Its GPL-3.0-or-later license is why this extension is distributed under GPL-3.0-or-later. |
 | [ONNX Runtime Web (WASM binaries in ort/)](https://github.com/microsoft/onnxruntime) | MIT | ort-wasm-simd-threaded.{mjs,wasm} (CPU build), copied from the onnxruntime-web package. |
 | [Kitten TTS 2 nano model weights and voices (downloaded at runtime, not bundled)](https://huggingface.co/KittenML/kitten-tts-2-nano) | Apache-2.0 | KittenML/kitten-tts-2-nano: kitten_tts_2_nano_{en,es}.onnx and voices_{en,es}.npz, fetched at run time (huggingface.co at a pinned revision, or this repository's copy on the `models` branch, kitten-2-nano-0843ae6/) after the user agrees to the download. |
+| [Kitten TTS 2 mini model weights and voices (downloaded at runtime, not bundled)](https://huggingface.co/KittenML/kitten-tts-2-mini) | Apache-2.0 | KittenML/kitten-tts-2-mini: kitten_tts_2_mini.onnx and voices_{en,es}.npz, fetched at run time (huggingface.co at a pinned revision, or this repository's copy on the `models` branch, kitten-2-mini-8e89ae2/) after the user agrees to the download. |
 | [pdf.js standard fonts: Foxit (pdfjs/standard_fonts/Foxit*.pfb)](https://pdfium.googlesource.com/pdfium/) | BSD-3-Clause | Copied unmodified from pdfjs-dist; used by the PDF reader for PDFs that do not embed Times, Courier, Symbol or Dingbats. |
 | [pdf.js standard fonts: Liberation Sans (pdfjs/standard_fonts/LiberationSans-*.ttf)](https://github.com/liberationfonts/liberation-fonts) | GPL-2.0 with font exception | Font files copied unmodified from pdfjs-dist and loaded as data by the PDF reader for PDFs that do not embed Helvetica/Arial. Distributed alongside the extension as separate files. |
 | [OpenJPEG (pdfjs/wasm/openjpeg.wasm)](https://github.com/uclouvain/openjpeg) | BSD-2-Clause (decoder); Apache-2.0 (pdf.js wrapper) | JPEG 2000 image decoder compiled to WebAssembly, copied unmodified from pdfjs-dist. |
@@ -500,6 +501,14 @@ SOFTWARE.
 ## Kitten TTS 2 nano model weights and voices (downloaded at runtime, not bundled)
 
 License: Apache-2.0. Source: https://huggingface.co/KittenML/kitten-tts-2-nano
+
+```text
+Apache License 2.0 (same text as the phonemizer entry above).
+```
+
+## Kitten TTS 2 mini model weights and voices (downloaded at runtime, not bundled)
+
+License: Apache-2.0. Source: https://huggingface.co/KittenML/kitten-tts-2-mini
 
 ```text
 Apache License 2.0 (same text as the phonemizer entry above).

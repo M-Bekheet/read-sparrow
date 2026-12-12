@@ -341,6 +341,39 @@ input:focus-visible {
 .area.error { color: var(--danger); }
 .area.ok { color: var(--ok); }
 
+/* First-run prompt: Nano / Mini choice. */
+.consent-choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--fg);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.pill:hover { background: var(--chip-hover); }
+.pill[aria-checked="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+.pill-badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+.consent-hint { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+.consent-hint[hidden] { display: none; }
+
 .action {
   height: 32px;
   min-height: 32px;

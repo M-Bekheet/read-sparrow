@@ -11,6 +11,7 @@ import {
   formatMegabytes,
   formatSpeed,
   stateAnnouncement,
+  voiceAriaLabelOf,
   voiceLabelOf,
   type PlayerViewInput,
 } from '../ui/model';
@@ -73,6 +74,37 @@ describe('formatting', () => {
     expect(voiceLabelOf('en', 'eleanor')).toBe('EN · Eleanor');
     expect(voiceLabelOf('es', 'sofia')).toBe('ES · Sofia');
     expect(voiceLabelOf('en', 'unknown_voice')).toBe('EN · unknown_voice');
+  });
+
+  it('labels Mini voices and resolves cross-lingual ones in the requested language', () => {
+    expect(voiceLabelOf('es', 'lucia', 'mini')).toBe('ES · Lucia');
+    expect(voiceLabelOf('en', 'diana', 'mini')).toBe('EN · Diana');
+    expect(voiceAriaLabelOf('es', 'lucia', 'mini')).toBe('Voice and language: Spanish, Lucia');
+    expect(voiceAriaLabelOf('es', 'eleanor', 'mini')).toBe('Voice and language: Spanish, Eleanor');
+    // Not a Nano voice: the raw id shows.
+    expect(voiceLabelOf('es', 'lucia')).toBe('ES · lucia');
+  });
+
+  it('builds the view for the active model, mapping a voice of the other model to its default', () => {
+    const input = {
+      state: 'paused',
+      showConsent: false,
+      download: null,
+      notice: null,
+      error: null,
+      finished: false,
+      stopped: false,
+      noContent: false,
+      lang: 'es',
+      langOverride: 'auto',
+      voiceByLang: { en: 'eleanor', es: 'lucia' },
+      speed: 1,
+      autoScrollPaused: false,
+      theme: 'light',
+      minimized: false,
+    } as const;
+    expect(buildPlayerView({ ...input, modelVariant: 'mini' })).toMatchObject({ voiceLabel: 'ES · Lucia', modelVariant: 'mini' });
+    expect(buildPlayerView(input)).toMatchObject({ voiceLabel: 'ES · Sofia', modelVariant: 'nano', recommendedModel: null });
   });
 
   it('clamps the dragged player inside the viewport', () => {
