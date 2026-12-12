@@ -14,6 +14,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch backup models branch
+        run: git fetch --no-tags --depth=1 origin models:refs/remotes/origin/models
       - uses: actions/setup-node@v4
         with:
           node-version: 22

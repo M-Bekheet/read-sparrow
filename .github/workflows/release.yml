@@ -1,0 +1,80 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch backup models branch
+        run: git fetch --no-tags --depth=1 origin models:refs/remotes/origin/models
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run package
+      - name: Prepare checksums and release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$VERSION" != "$PKG_VERSION" ]; then
+            echo "Tag version ($VERSION) does not match package.json ($PKG_VERSION)" >&2
+            exit 1
+          fi
+          (
+            cd release
+            sha256sum \
+              "read-sparrow-${VERSION}-chrome.zip" \
+              "read-sparrow-${VERSION}-firefox.zip" \
+              "read-sparrow-${VERSION}-source.zip" \
+              > SHA256SUMS
+          )
+          node -e '
+            const fs = require("node:fs");
+            const version = process.env.TAG.replace(/^v/, "");
+            const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
+            const re = new RegExp(`^## \\[${version.replaceAll(".", "\\.")}\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|$)`, "m");
+            const match = changelog.match(re);
+            const section = match ? match[1].trim() : `Release ${version}.`;
+            const body = [
+              "## Install",
+              "",
+              "- **Chrome:** [Chrome Web Store](https://chromewebstore.google.com/detail/read-sparrow-offline-text/gigmmdpgokbbonpgbfmbffeicjklpjdb)",
+              "- **Firefox:** [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/read-sparrow/)",
+              "",
+              `The zips below are the packages submitted to the stores; \`read-sparrow-${version}-source.zip\` is the source upload for Mozilla (build steps in \`AMO_SOURCE.md\`). Checksums are in \`SHA256SUMS\`.`,
+              "",
+              `## What\x27s in ${version}`,
+              "",
+              section,
+              "",
+            ].join("\n");
+            fs.writeFileSync("release/RELEASE_NOTES.md", body);
+          '
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          gh release create "$TAG" \
+            "release/read-sparrow-${VERSION}-chrome.zip" \
+            "release/read-sparrow-${VERSION}-firefox.zip" \
+            "release/read-sparrow-${VERSION}-source.zip" \
+            "release/SHA256SUMS" \
+            --title "Read Sparrow ${VERSION}" \
+            --notes-file release/RELEASE_NOTES.md
