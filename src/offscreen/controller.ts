@@ -350,6 +350,9 @@ export class PlaybackController {
     if (command.generationId > scope.generationId) return;
 
     switch (command.type) {
+      case 'appendSentences':
+        this.appendSentences(command.sentences);
+        break;
       case 'play':
         this.play();
         break;
@@ -914,6 +917,17 @@ export class PlaybackController {
     this.transition({ type: 'reload' });
     this.ensureEngine();
     this.startEngineLoad();
+  }
+
+  /**
+   * Later pages of a PDF arrive while reading. Only grows the list: no interruption, no new
+   * generation, and a finished session stays finished.
+   */
+  private appendSentences(sentences: SessionSentence[]): void {
+    if (!Array.isArray(sentences) || sentences.length === 0) return;
+    this.sentences.push(...sentences);
+    const state = this.machine.state;
+    if (state === 'playing' || state === 'buffering' || state === 'paused') this.requestLookAhead();
   }
 
   // --- synthesis queue -----------------------------------------------------------------------

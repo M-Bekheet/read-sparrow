@@ -10,7 +10,7 @@ these matters to you.
   on-device voices only (`localService`), chosen in Settings or offered when the model can't be
   downloaded or run. Never the default, since those voices already work without the extension.
 - **British English voices**, if a Kitten release adds them.
-- **PDF reader:** password-protected PDFs, reading while later pages are still being prepared, OCR
+- **PDF reader:** password-protected PDFs, OCR
   for scanned PDFs (only if a local, lightweight option exists).
 - **An optional local companion backend** for bigger speech models (speech LLMs) running on the
   user's own machine, opt-in and never required.

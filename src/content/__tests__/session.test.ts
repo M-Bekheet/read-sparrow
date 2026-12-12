@@ -176,6 +176,69 @@ function isVisible(element: Element | null): boolean {
   return element !== null && (element as HTMLElement).hidden === false;
 }
 
+describe('Session.appendElements (progressive PDF pages)', () => {
+  function appendPage(page: TestPage, id: string, paragraphs: string[]): HTMLElement {
+    const section = page.document.createElement('section');
+    section.id = id;
+    for (const text of paragraphs) {
+      const p = page.document.createElement('p');
+      p.textContent = text;
+      section.append(p);
+    }
+    page.document.body.append(section);
+    return section as HTMLElement;
+  }
+
+  it('sends appendSentences with continuing ids and ignores a duplicate offer', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const start = harness.startCommand();
+    const before = harness.transport.sent.length;
+
+    const section = appendPage(page, 'late', [
+      'Appended page paragraph one is here. And a second sentence follows it.',
+      'Another appended paragraph with enough words to read.',
+    ]);
+    harness.session.appendElements([section]);
+
+    const sent = harness.transport.sent.slice(before);
+    expect(sent).toHaveLength(1);
+    const append = sent[0];
+    if (append?.type !== 'appendSentences') throw new Error('expected appendSentences');
+    expect(append.sessionId).toBe(start.sessionId);
+    expect(append.generationId).toBe(start.generationId);
+    expect(append.sentences.length).toBeGreaterThanOrEqual(3);
+    expect(append.sentences[0]?.id).toBe(`s${start.sentences.length}`);
+    expect(append.sentences[0]?.text).toContain('Appended page paragraph one');
+    const ids = new Set([...start.sentences, ...append.sentences].map((sentence) => sentence.id));
+    expect(ids.size).toBe(start.sentences.length + append.sentences.length);
+
+    harness.session.appendElements([section]);
+    expect(harness.transport.sent.slice(before)).toHaveLength(1);
+    harness.cleanup();
+  });
+
+  it('skips an element whose text the session already maps', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    const before = harness.transport.sent.length;
+    const article = page.document.querySelector('article') as Element;
+    harness.session.appendElements([article]);
+    expect(harness.transport.sent.length).toBe(before);
+    harness.cleanup();
+  });
+
+  it('does nothing once the session is torn down', () => {
+    const page = loadFixture('news-article.html');
+    const harness = createHarness(page);
+    harness.session.teardown({ notify: false });
+    const section = appendPage(page, 'idle', ['Nothing should be sent for this appended page now.']);
+    const before = harness.transport.sent.length;
+    harness.session.appendElements([section]);
+    expect(harness.transport.sent.length).toBe(before);
+  });
+});
+
 describe('Session start and toggle', () => {
   it('mounts the player with exactly one host element and sends a scoped startSession', () => {
     const page = loadFixture('news-article.html');

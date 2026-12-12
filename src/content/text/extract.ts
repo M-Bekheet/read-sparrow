@@ -15,8 +15,10 @@ import type {
   ExtractMode,
   ExtractOptions,
   Extraction,
+  PageLanguageInfo,
   Sentence,
 } from './types';
+import type { Lang } from '../../shared/languages';
 import {
   commonAncestorOfTextNodes,
   forEachTextNode,
@@ -298,4 +300,98 @@ export function extract(document: Document, options: ExtractOptions = {}): Extra
     textLength,
     wordCount,
   };
+}
+
+/**
+ * Extracts only the given, newly appended elements (the PDF reader's later `<section class="page">`
+ * batches) with the whole-page rules. Ids continue after `blockOffset` / `sentenceOffset` and
+ * `blockIndex` is global, so the result can go straight into `SegmentMap.append`. Never mutates
+ * the page or any earlier block.
+ */
+export function extractAppendedElements(
+  document: Document,
+  elements: readonly Element[],
+  options: { blockOffset: number; sentenceOffset: number; pageLang: Lang },
+): { blocks: Block[]; sentences: Sentence[] } {
+  const wordSet = collectWordSet(elements.map((element) => element.textContent ?? '').join(' '));
+  const dom = new LiveDomContext(document, { root: null, wordSet });
+  const contexts = new DomContexts(
+    dom,
+    (tree) => new LiveDomContext(tree.nodeType === 9 ? (tree as Document) : (tree.ownerDocument ?? document), { root: null, wordSet }),
+  );
+  const enter = (host: Element, frame: boolean): boolean => {
+    if (contexts.isEmbedded(host)) return !contexts.forNode(host).isHostSkipped(host, frame);
+    return !dom.isHostSkipped(host, frame);
+  };
+  contexts.enter = enter;
+
+  const groups: BlockGroup[] = [];
+  const groupsByElement = new Map<Element, BlockGroup>();
+  for (const element of elements) {
+    walkComposed(
+      element,
+      (node, slot) => {
+        if (node.data.length === 0) return;
+        const info = contexts.blockInfoFor(node, slot);
+        if (info === null) return;
+        let group = groupsByElement.get(info.element);
+        if (group === undefined) {
+          group = { element: info.element, kind: info.kind, slices: [] };
+          if (info.headingLevel !== undefined) group.headingLevel = info.headingLevel;
+          groupsByElement.set(info.element, group);
+          groups.push(group);
+        }
+        group.slices.push({ node, start: 0, end: node.data.length });
+      },
+      enter,
+    );
+  }
+
+  const page: PageLanguageInfo = {
+    lang: options.pageLang,
+    detected: options.pageLang,
+    confidence: 1,
+    source: 'fallback',
+    tag: null,
+    unsupported: false,
+  };
+  const blocks: Block[] = [];
+  for (const group of groups) {
+    const normalized = normalizeSlices(group.slices, { wordSet });
+    if (normalized.text.length === 0) continue;
+    const langTag = contexts.forNode(group.element).langTagFor(group.element);
+    const info = resolveBlockLanguage(normalized.text, langTag, page);
+    const block: Block = {
+      id: `b${options.blockOffset + blocks.length}`,
+      kind: group.kind,
+      element: group.element,
+      text: normalized.text,
+      segments: normalized.segments,
+      lang: info.lang,
+      langTag,
+      langUnsupported: info.unsupported,
+    };
+    if (group.headingLevel !== undefined) block.headingLevel = group.headingLevel;
+    blocks.push(block);
+  }
+
+  const sentences: Sentence[] = [];
+  blocks.forEach((block, index) => {
+    let firstInBlock = true;
+    for (const piece of segmentSentences(block.text, block.lang)) {
+      sentences.push({
+        id: `s${options.sentenceOffset + sentences.length}`,
+        blockId: block.id,
+        blockIndex: options.blockOffset + index,
+        kind: block.kind,
+        text: piece.text,
+        lang: block.lang,
+        blockStart: firstInBlock,
+        start: piece.start,
+        end: piece.end,
+      });
+      firstInBlock = false;
+    }
+  });
+  return { blocks, sentences };
 }

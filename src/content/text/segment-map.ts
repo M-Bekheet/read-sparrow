@@ -137,6 +137,28 @@ export class SegmentMap implements SegmentMapLike {
     for (const list of this.byBlock.values()) list.sort((a, b) => a.start - b.start);
   }
 
+  /**
+   * Adds blocks and sentences of newly appended content (PDF pages built after the session began).
+   * Existing blocks, sentences and ranges are untouched; ids and `blockIndex` must continue the
+   * existing ones (`extractAppendedElements`). The arrays passed to the constructor grow too.
+   */
+  append(blocks: Block[], sentences: Sentence[]): void {
+    for (const block of blocks) {
+      this.blocks.push(block);
+      this.reindexBlock(block);
+    }
+    const touched = new Set<string>();
+    for (const sentence of sentences) {
+      this.allSentences.push(sentence);
+      this.byId.set(sentence.id, sentence);
+      const list = this.byBlock.get(sentence.blockId);
+      if (list === undefined) this.byBlock.set(sentence.blockId, [sentence]);
+      else list.push(sentence);
+      touched.add(sentence.blockId);
+    }
+    for (const id of touched) this.byBlock.get(id)?.sort((a, b) => a.start - b.start);
+  }
+
   get sentences(): readonly Sentence[] {
     return this.allSentences;
   }

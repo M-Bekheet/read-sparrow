@@ -36,6 +36,8 @@ interface InjectedApi {
   handleAction(action?: TabAction): void;
   /** Ends the session (the PDF reader calls it before replacing the document it shows). */
   stop(): void;
+  /** The PDF reader appended more pages to the document while a session runs. */
+  appendElements(elements: readonly Element[]): void;
 }
 
 /** One recorded controller event, for the e2e hook (never page text). */
@@ -256,7 +258,11 @@ const installTestHook: () => void = __FAKE_ENGINE__ || __TEST_HOOK__
   : () => {};
 
 function install(): void {
-  window[GLOBAL_KEY] = { handleAction, stop: () => session?.stopReading() };
+  window[GLOBAL_KEY] = {
+    handleAction,
+    stop: () => session?.stopReading(),
+    appendElements: (elements) => session?.appendElements(elements),
+  };
   // Chrome does not say where the menu was opened; remember the caret of each right-click here.
   contextPoint = new ContextMenuPoint({
     document,

@@ -17,7 +17,7 @@
  * so it never fetches anything remote. Embedded fonts are loaded from the PDF's own bytes.
  */
 
-import { GlobalWorkerOptions, getDocument, type PDFDocumentLoadingTask } from 'pdfjs-dist';
+import { GlobalWorkerOptions, getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist';
 import { PRODUCT_NAME } from '../shared/brand';
 import { BROWSER_NAME } from '../shared/platform';
 import { takePdf } from '../shared/pdf-handoff';
@@ -25,6 +25,7 @@ import { offerAccess } from './access';
 import { parseReaderParams, pdfDisplayName } from '../shared/pdf-reader';
 import { detectTextLanguage } from '../content/text/language';
 import { runningHeadSignatures } from './layout';
+import { BACKGROUND_BATCH_PAGES, INITIAL_BATCH_PAGES, isProgressive } from './progressive';
 import {
   CSS_UNITS,
   CanvasScheduler,
@@ -220,7 +221,7 @@ function setZoom(mode: 'fit' | number): void {
  * on screen when the PDF has no text (the error explains why it cannot be read); any other failure
  * after the old document was replaced closes the new one too.
  */
-async function show(bytes: Uint8Array, mine: number): Promise<void> {
+async function show(bytes: Uint8Array, mine: number): Promise<{ started: boolean }> {
   const task = getDocument({
     data: bytes,
     // Everything pdf.js needs to draw the file faithfully comes from the extension itself:
@@ -264,6 +265,10 @@ async function show(bytes: Uint8Array, mine: number): Promise<void> {
     views = built;
     const pages = new CanvasScheduler(() => zoom);
     scheduler = pages;
+    if (isProgressive(pdf.numPages)) {
+      await showProgressively(pdf, task, mine, declared, built, pages, empty, truncated);
+      return { started: true };
+    }
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
       setStatus(`Preparing page ${pageNumber} of ${pdf.numPages}…`);
       const view = await buildPage(pdf, pageNumber);
@@ -303,6 +308,7 @@ async function show(bytes: Uint8Array, mine: number): Promise<void> {
     const partial =
       truncated.length === 0 ? '' : ` ${describePages(truncated)} too much text to show in full; the rest of ${truncated.length === 1 ? 'it' : 'them'} is not read.`;
     setStatus(`${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'}.${skipped}${partial}`);
+    return { started: false };
   } catch (error) {
     // No text: keep the pages visible (the status says why). Anything else: close it.
     if (!(error instanceof ReaderError) && current === task) {
@@ -310,6 +316,130 @@ async function show(bytes: Uint8Array, mine: number): Promise<void> {
       if (!(error instanceof Superseded)) docEl.replaceChildren();
     }
     throw error;
+  }
+}
+
+/** Adds built pages to the document (after their last relayout) and to the canvas scheduler. */
+function appendViews(batch: readonly PageView[], built: PageView[], pages: CanvasScheduler): void {
+  for (const view of batch) {
+    built.push(view);
+    docEl.append(view.element);
+    // Fit width follows the widest page seen so far.
+    if (view.width > widest || built.length === 1) {
+      widest = Math.max(widest, view.width);
+      applyZoom();
+    }
+    pages.add(view);
+  }
+}
+
+function describeSkipped(empty: number[], truncated: number[]): string {
+  const skipped = empty.length === 0 ? '' : ` ${describePages(empty)} no text (images only) and ${empty.length === 1 ? 'is' : 'are'} skipped.`;
+  const partial =
+    truncated.length === 0 ? '' : ` ${describePages(truncated)} too much text to show in full; the rest of ${truncated.length === 1 ? 'it' : 'them'} is not read.`;
+  return `${skipped}${partial}`;
+}
+
+function countReadable(view: PageView): number {
+  return view.layout.paragraphs.filter((paragraph) => paragraph.foreign !== true).length;
+}
+
+/**
+ * Large PDFs: build the first pages, start reading, then build the rest in the background and
+ * append them to the running session. A page is never touched after it is in `#document`
+ * (the content script holds live Ranges into it), so running heads are found on the initial
+ * batch and applied with `relayout` before each page is appended.
+ */
+async function showProgressively(
+  pdf: PDFDocumentProxy,
+  task: PDFDocumentLoadingTask,
+  mine: number,
+  declared: boolean,
+  built: PageView[],
+  pages: CanvasScheduler,
+  empty: number[],
+  truncated: number[],
+): Promise<void> {
+  const initial: PageView[] = [];
+  let readable = 0;
+  let nextPage = 1;
+  while (nextPage <= pdf.numPages && (nextPage <= INITIAL_BATCH_PAGES || readable === 0)) {
+    setStatus(`Preparing page ${nextPage} of ${pdf.numPages}…`);
+    const view = await buildPage(pdf, nextPage);
+    if (mine !== generation) throw new Superseded();
+    initial.push(view);
+    readable += countReadable(view);
+    nextPage += 1;
+  }
+  const runningHeads = runningHeadSignatures(initial.map((view) => view.layout.edgeSignatures));
+  let paragraphs = 0;
+  for (const view of initial) {
+    if (runningHeads.size > 0) relayout(view, runningHeads);
+    if (view.layout.paragraphs.length === 0) empty.push(view.number);
+    if (view.truncated) truncated.push(view.number);
+    paragraphs += view.layout.paragraphs.length;
+  }
+  readable = initial.reduce((sum, view) => sum + countReadable(view), 0);
+  appendViews(initial, built, pages);
+  if (nextPage > pdf.numPages) textLayersDone();
+
+  if (paragraphs === 0) {
+    throw new ReaderError(
+      'This PDF has no text to read. It is probably a scanned image; Read Sparrow does not do text recognition (OCR).',
+    );
+  }
+  if (readable === 0 || (!declared && isUnsupportedLanguage(initial))) {
+    throw new ReaderError(
+      "This PDF seems to be in a language Read Sparrow can't read yet. It reads English and Spanish.",
+    );
+  }
+  playButton.hidden = false;
+  startReading();
+  if (nextPage > pdf.numPages) {
+    setStatus(`${pdf.numPages} ${pdf.numPages === 1 ? 'page' : 'pages'}.${describeSkipped(empty, truncated)}`);
+    return;
+  }
+  setStatus(`Preparing page ${nextPage} of ${pdf.numPages}… (reading ready)`);
+  void buildRemaining(pdf, task, mine, nextPage, runningHeads, built, pages, empty, truncated);
+}
+
+/** Builds pages `from..numPages` in small batches, yielding between them, and appends each batch. */
+async function buildRemaining(
+  pdf: PDFDocumentProxy,
+  task: PDFDocumentLoadingTask,
+  mine: number,
+  from: number,
+  runningHeads: ReadonlySet<string>,
+  built: PageView[],
+  pages: CanvasScheduler,
+  empty: number[],
+  truncated: number[],
+): Promise<void> {
+  const alive = (): boolean => mine === generation && current === task;
+  try {
+    let nextPage = from;
+    while (nextPage <= pdf.numPages) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (!alive()) return;
+      const batch: PageView[] = [];
+      const last = Math.min(pdf.numPages, nextPage + BACKGROUND_BATCH_PAGES - 1);
+      for (; nextPage <= last; nextPage += 1) {
+        const view = await buildPage(pdf, nextPage);
+        if (!alive()) return;
+        if (runningHeads.size > 0) relayout(view, runningHeads);
+        if (view.layout.paragraphs.length === 0) empty.push(view.number);
+        if (view.truncated) truncated.push(view.number);
+        batch.push(view);
+      }
+      appendViews(batch, built, pages);
+      injectedApi()?.appendElements(batch.map((view) => view.element));
+      if (nextPage <= pdf.numPages) setStatus(`Preparing page ${nextPage} of ${pdf.numPages}… (reading ready)`);
+    }
+    textLayersDone();
+    setStatus(`${pdf.numPages} pages.${describeSkipped(empty, truncated)}`);
+  } catch {
+    // The document is already being read; keep what was built and say the rest is missing.
+    if (alive()) setStatus(`Only the first ${built.length} pages could be prepared.`, 'error');
   }
 }
 
@@ -350,6 +480,7 @@ function describePages(pages: number[]): string {
 interface InjectedApi {
   handleAction(): void;
   stop(): void;
+  appendElements(elements: readonly Element[]): void;
 }
 
 function injectedApi(): InjectedApi | undefined {
@@ -379,8 +510,9 @@ async function open(load: () => Promise<Uint8Array | null>, name: string): Promi
     setStatus('Opening the PDF…');
     const bytes = await load();
     if (bytes === null || mine !== generation) return;
-    await show(bytes, mine);
-    if (mine !== generation) return;
+    const { started } = await show(bytes, mine);
+    // Large PDFs began reading as soon as their first pages were ready.
+    if (mine !== generation || started) return;
     playButton.hidden = false;
     startReading();
   } catch (error) {

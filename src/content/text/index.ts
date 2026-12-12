@@ -5,7 +5,7 @@
  * unit-testable; `src/content/index.ts` owns the messaging glue.
  */
 
-export { extract } from './extract';
+export { extract, extractAppendedElements } from './extract';
 export { detectMainContent, MIN_MAIN_CONTENT_CHARS } from './readability';
 export {
   detectPageLanguage,

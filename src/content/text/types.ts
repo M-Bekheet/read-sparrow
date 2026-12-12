@@ -127,6 +127,8 @@ export interface SegmentMapLike {
   revalidate(sentenceId: string): boolean;
   getSentence(sentenceId: string): Sentence | undefined;
   blockOf(sentenceId: string): Block | undefined;
+  /** Adds blocks/sentences of newly appended content without touching existing ones. */
+  append?(blocks: Block[], sentences: Sentence[]): void;
 }
 
 export interface ExtractOptions {

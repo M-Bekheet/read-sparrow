@@ -59,6 +59,19 @@ describe('content command guards', () => {
     ).toBe(false);
   });
 
+  it('validates appendSentences', () => {
+    const append = {
+      type: 'appendSentences',
+      ...scope,
+      sentences: [{ id: 's2', blockId: 'b1', text: 'More text.', lang: 'en' }],
+    };
+    expect(isContentCommand(append)).toBe(true);
+    expect(isContentCommand({ ...append, sentences: 'nope' })).toBe(false);
+    expect(isContentCommand({ ...append, sentences: [{ id: 's2', text: 'x', lang: 'en' }] })).toBe(false);
+    const { sessionId: _sessionId, ...withoutSession } = append;
+    expect(isContentCommand(withoutSession)).toBe(false);
+  });
+
   it('accepts simple playback commands', () => {
     for (const type of [
       'play',

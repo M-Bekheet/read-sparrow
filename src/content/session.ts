@@ -39,7 +39,7 @@ import {
   type LocalSettings,
   type SyncSettings,
 } from '../shared/settings';
-import { extract, type Extraction, type Sentence } from './text';
+import { extract, extractAppendedElements, type Extraction, type SegmentMapLike, type Sentence } from './text';
 import { focusChain, sameOriginFrameDocuments } from './text/embedded';
 import { Highlighter, type HighlightApi } from './highlight/highlighter';
 import { AutoScroll } from './scroll/auto-scroll';
@@ -166,6 +166,8 @@ export class Session {
   private readonly seek: DoubleClickSeek;
 
   private extraction: Extraction | null = null;
+  /** Elements already offered to `appendElements` (reset with each session). */
+  private appendedElements = new WeakSet<Element>();
   private sentencesById = new Map<string, Sentence>();
   private sessionId = createSessionId();
   private generationId = 0;
@@ -860,6 +862,53 @@ export class Session {
     this.player?.announce(label);
   }
 
+  /**
+   * PDF reader: pages built after the session began were appended to the document. Reads only
+   * those pages, adds them to the live segment map and tells the controller. Pages whose text the
+   * initial extraction already covers (it ran after they were appended) are skipped.
+   */
+  appendElements(elements: readonly Element[]): void {
+    const extraction = this.extraction;
+    if (!this.active || !this.sessionStarted || extraction === null || this.noContent) return;
+    const map = extraction.segmentMap;
+    if (map.append === undefined) return;
+    const fresh = elements.filter((element) => !this.coveredByExtraction(element, map));
+    if (fresh.length === 0) return;
+    const added = extractAppendedElements(this.document, fresh, {
+      blockOffset: extraction.blocks.length,
+      sentenceOffset: extraction.sentences.length,
+      pageLang: extraction.lang,
+    });
+    if (added.sentences.length === 0) return;
+    // `append` also grows `extraction.blocks` / `extraction.sentences` (shared arrays).
+    map.append(added.blocks, added.sentences);
+    const unsupported = new Set(added.blocks.filter((block) => block.langUnsupported).map((block) => block.id));
+    for (const sentence of added.sentences) this.sentencesById.set(sentence.id, sentence);
+    this.send({
+      type: 'appendSentences',
+      sentences: added.sentences.map((sentence) => ({
+        id: sentence.id,
+        blockId: sentence.blockId,
+        text: sentence.text,
+        lang: sentence.lang,
+        kind: sentence.kind,
+        blockStart: sentence.blockStart,
+        ...(unsupported.has(sentence.blockId) ? { langUnsupported: true } : {}),
+      })),
+    });
+  }
+
+  /** True when any text node under `element` is already mapped (or the element was appended before). */
+  private coveredByExtraction(element: Element, map: SegmentMapLike): boolean {
+    if (this.appendedElements.has(element)) return true;
+    this.appendedElements.add(element);
+    const walker = this.document.createTreeWalker(element, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if (map.locate(node, 0) !== null) return true;
+    }
+    return false;
+  }
+
   private send(payload: CommandPayload): void {
     this.transport.post({
       ...payload,
@@ -990,6 +1039,7 @@ export class Session {
     this.highlighter?.destroy();
 
     this.extraction = extraction;
+    this.appendedElements = new WeakSet();
     this.sentencesById = new Map(
       extraction.sentences.map((sentence) => [sentence.id, sentence]),
     );

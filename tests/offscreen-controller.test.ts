@@ -476,6 +476,64 @@ describe('controller: start and look-ahead', () => {
   });
 });
 
+describe('controller: appendSentences (progressive PDF pages)', () => {
+  const MORE: SessionSentence[] = [
+    { id: 's5', blockId: 'b4', text: 'Appended page sentence one.', lang: 'en', kind: 'paragraph', blockStart: true },
+    { id: 's6', blockId: 'b4', text: 'Appended page sentence two.', lang: 'en', kind: 'paragraph' },
+  ];
+
+  it('appends without interrupting playback or bumping the generation', async () => {
+    const h = await createHarness();
+    await h.start();
+    const generation = h.controller.getScope()?.generationId;
+    const sources = h.ctx.sources.slice();
+
+    h.command({ type: 'appendSentences', sentences: MORE });
+    await h.flush();
+
+    expect(h.controller.getScope()?.generationId).toBe(generation);
+    expect(h.lastState()).toBe('playing');
+    expect(h.controller.snapshot().index).toBe(0);
+    expect(sources.every((source) => h.ctx.sources.includes(source))).toBe(true);
+  });
+
+  it('ignores an empty list', async () => {
+    const h = await createHarness();
+    await h.start();
+    const posted = h.engine().posted.length;
+    h.command({ type: 'appendSentences', sentences: [] });
+    await h.flush();
+    expect(h.engine().posted.length).toBe(posted);
+    expect(h.lastState()).toBe('playing');
+  });
+
+  it('keeps playing past the original last sentence into the appended ones', async () => {
+    const h = await createHarness({ sentences: [SENTENCES[0] as SessionSentence, SENTENCES[1] as SessionSentence] });
+    await h.start();
+    h.command({ type: 'appendSentences', sentences: MORE });
+    await h.flush();
+    const requested = synthesizeRequests(h.engine()).map((job) => job.jobId?.split(':')[2]);
+    expect(requested).toEqual(expect.arrayContaining(['2']));
+
+    await h.advance(30);
+    expect(h.controller.snapshot().index).toBeGreaterThanOrEqual(2);
+  });
+
+  it('does not restart a finished session', async () => {
+    const h = await createHarness({ sentences: [SENTENCES[0] as SessionSentence] });
+    await h.start();
+    await h.flush();
+    await h.advance(5);
+    expect(h.lastState()).toBe('finished');
+    const posted = h.engine().posted.length;
+
+    h.command({ type: 'appendSentences', sentences: MORE });
+    await h.flush();
+    expect(h.lastState()).toBe('finished');
+    expect(h.engine().posted.length).toBe(posted);
+  });
+});
+
 describe('controller: model consent', () => {
   it('shows downloadConsent with the size and loads after consentDownload', async () => {
     const h = await createHarness({ cached: false });

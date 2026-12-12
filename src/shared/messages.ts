@@ -115,6 +115,15 @@ export interface StartSessionMessage extends Scope {
   startChar: number;
 }
 
+/**
+ * More sentences after the ones `startSession` carried (PDF pages prepared while reading). Not
+ * interrupting: playback, the generation and queued audio are untouched.
+ */
+export interface AppendSentencesMessage extends Scope {
+  type: 'appendSentences';
+  sentences: SessionSentence[];
+}
+
 export interface PlayMessage extends Scope {
   type: 'play';
 }
@@ -213,6 +222,7 @@ export interface CancelDownloadMessage extends Scope {
 
 export type ContentCommand =
   | StartSessionMessage
+  | AppendSentencesMessage
   | PlayMessage
   | PauseMessage
   | ResumeMessage
@@ -460,6 +470,12 @@ export function isContentCommand(value: unknown): value is ContentCommand {
         value.sentences.every(isSentence) &&
         isNumber(value.startSentence) &&
         isNumber(value.startChar)
+      );
+    case 'appendSentences':
+      return (
+        hasVariant(value, 'appendSentences') &&
+        Array.isArray(value.sentences) &&
+        value.sentences.every(isSentence)
       );
     case 'play':
     case 'pause':
